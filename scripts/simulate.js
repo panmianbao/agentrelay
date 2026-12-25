@@ -70,6 +70,7 @@ if (!claim2.conflicts.length) throw new Error('expected a conflict warning');
 await call(planner, 'release_files', { paths: ['src/utils/math.js'] });
 const claim3 = await call(builder, 'claim_files', { paths: ['src/utils/math.js'], task_id: task.id });
 log('Builder', `after release, claimed: ${claim3.claimed.join(', ')}`);
+if (!claim3.claimed.includes('src/utils/math.js')) throw new Error('release-then-claim must succeed');
 
 step(5, 'Builder delivers a structured result');
 const delivered = await call(builder, 'deliver_result', {

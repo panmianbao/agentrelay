@@ -228,7 +228,7 @@ export class Store {
   releaseFiles(agentId, paths = null) {
     return this.#tx(() => {
       const rows = paths
-        ? paths.map((p) => this.db.prepare('SELECT * FROM claims WHERE path = ? AND agent_id = ?').get(p)).filter(Boolean)
+        ? paths.map((p) => this.db.prepare('SELECT * FROM claims WHERE path = ? AND agent_id = ?').get(p, agentId)).filter(Boolean)
         : this.db.prepare('SELECT * FROM claims WHERE agent_id = ?').all(agentId);
       for (const r of rows) this.db.prepare('DELETE FROM claims WHERE path = ?').run(r.path);
       const released = rows.map((r) => r.path);
