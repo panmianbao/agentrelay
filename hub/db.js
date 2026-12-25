@@ -1,0 +1,284 @@
+// Event-sourced store on Node's built-in SQLite. Zero native dependencies.
+// All mutations append to `events` (append-only, replayable) and update
+// projection tables inside the same transaction.
+import { DatabaseSync } from 'node:sqlite';
+import { mkdirSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import path from 'node:path';
+import { assertTransition, assertActor } from './state.js';
+
+const now = () => new Date().toISOString();
+const shortId = (p) => `${p}-${randomUUID().slice(0, 8)}`;
+
+export class Store {
+  constructor(dataDir, onEvent = () => {}) {
+    mkdirSync(dataDir, { recursive: true });
+    this.onEvent = onEvent;
+    this.db = new DatabaseSync(path.join(dataDir, 'relay.db'));
+    this.db.exec('PRAGMA journal_mode = WAL;');
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS events (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        ts TEXT NOT NULL,
+        type TEXT NOT NULL,
+        payload TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS agents (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        harness TEXT NOT NULL,
+        workdir TEXT NOT NULL,
+        last_seen TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS tasks (
+        id TEXT PRIMARY KEY,
+        from_agent TEXT NOT NULL,
+        to_agent TEXT NOT NULL,
+        title TEXT NOT NULL,
+        description TEXT NOT NULL DEFAULT '',
+        files TEXT NOT NULL DEFAULT '[]',
+        deliverable TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL,
+        result TEXT,
+        reason TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS claims (
+        path TEXT PRIMARY KEY,
+        agent_id TEXT NOT NULL,
+        task_id TEXT,
+        claimed_at TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS decisions (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        agent_id TEXT NOT NULL,
+        text TEXT NOT NULL,
+        ts TEXT NOT NULL
+      );
+    `);
+    // Local auth token, generated once, never leaves the machine.
+    const tokenFile = path.join(dataDir, 'token.txt');
+    if (!existsSync(tokenFile)) writeFileSync(tokenFile, randomUUID(), 'utf8');
+    this.token = readFileSync(tokenFile, 'utf8').trim();
+  }
+
+  #emit(type, payload) {
+    const ts = now();
+    const info = this.db
+      .prepare('INSERT INTO events (ts, type, payload) VALUES (?, ?, ?)')
+      .run(ts, type, JSON.stringify(payload));
+    const event = { id: Number(info.lastInsertRowid), ts, type, payload };
+    this.onEvent(event);
+    return event;
+  }
+
+  #tx(fn) {
+    this.db.exec('BEGIN');
+    try {
+      const out = fn();
+      this.db.exec('COMMIT');
+      return out;
+    } catch (err) {
+      this.db.exec('ROLLBACK');
+      throw err;
+    }
+  }
+
+  touchAgent(agentId) {
+    this.db.prepare('UPDATE agents SET last_seen = ? WHERE id = ?').run(now(), agentId);
+  }
+
+  registerAgent({ id, name, harness, workdir }) {
+    return this.#tx(() => {
+      const existing = id
+        ? this.db.prepare('SELECT * FROM agents WHERE id = ?').get(id)
+        : this.db.prepare('SELECT * FROM agents WHERE name = ?').get(name);
+      const agent = {
+        id: existing?.id ?? shortId('agent'),
+        name: name ?? existing?.name,
+        harness: harness ?? existing?.harness ?? 'generic',
+        workdir: workdir ?? existing?.workdir ?? '',
+        last_seen: now(),
+      };
+      this.db
+        .prepare(`INSERT INTO agents (id, name, harness, workdir, last_seen)
+                  VALUES (?, ?, ?, ?, ?)
+                  ON CONFLICT(id) DO UPDATE SET name=excluded.name, harness=excluded.harness,
+                  workdir=excluded.workdir, last_seen=excluded.last_seen`)
+        .run(agent.id, agent.name, agent.harness, agent.workdir, agent.last_seen);
+      this.#emit('agent.registered', agent);
+      return agent;
+    });
+  }
+
+  listAgents() {
+    const agents = this.db.prepare('SELECT * FROM agents ORDER BY name').all();
+    return agents.map((a) => {
+      const busy = this.db
+        .prepare("SELECT COUNT(*) AS n FROM tasks WHERE to_agent = ? AND status = 'in_progress'")
+        .get(a.id).n;
+      const pending = this.db
+        .prepare("SELECT COUNT(*) AS n FROM tasks WHERE to_agent = ? AND status IN ('assigned','rework')")
+        .get(a.id).n;
+      return { ...a, status: busy > 0 ? 'busy' : pending > 0 ? 'pending' : 'idle' };
+    });
+  }
+
+  getAgent(id) {
+    return this.db.prepare('SELECT * FROM agents WHERE id = ?').get(id);
+  }
+
+  createTask({ from, to, title, description = '', files = [], deliverable = '' }) {
+    return this.#tx(() => {
+      if (!this.getAgent(from)) throw new Error(`Unknown dispatcher agent: ${from}`);
+      if (!this.getAgent(to)) throw new Error(`Unknown target agent: ${to}`);
+      if (from === to) throw new Error('Cannot assign a task to yourself');
+      const task = {
+        id: shortId('task'),
+        from_agent: from,
+        to_agent: to,
+        title,
+        description,
+        files: JSON.stringify(files),
+        deliverable,
+        status: 'assigned',
+        result: null,
+        reason: null,
+        created_at: now(),
+        updated_at: now(),
+      };
+      this.db
+        .prepare(`INSERT INTO tasks (id, from_agent, to_agent, title, description, files,
+                   deliverable, status, result, reason, created_at, updated_at)
+                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+        .run(task.id, task.from_agent, task.to_agent, task.title, task.description,
+          task.files, task.deliverable, task.status, task.result, task.reason,
+          task.created_at, task.updated_at);
+      this.#emit('task.assigned', this.getTask(task.id));
+      return this.getTask(task.id);
+    });
+  }
+
+  getTask(id) {
+    const t = this.db.prepare('SELECT * FROM tasks WHERE id = ?').get(id);
+    if (!t) return null;
+    return { ...t, files: JSON.parse(t.files), result: t.result ? JSON.parse(t.result) : null };
+  }
+
+  listTasks(filter = {}) {
+    let rows = this.db.prepare('SELECT id FROM tasks ORDER BY created_at').all();
+    let tasks = rows.map((r) => this.getTask(r.id));
+    if (filter.agent) {
+      tasks = tasks.filter((t) => t.from_agent === filter.agent || t.to_agent === filter.agent);
+    }
+    if (filter.status) tasks = tasks.filter((t) => t.status === filter.status);
+    return tasks;
+  }
+
+  transitionTask(id, to, agentId, extra = {}) {
+    return this.#tx(() => {
+      const task = this.getTask(id);
+      if (!task) throw new Error(`Unknown task: ${id}`);
+      assertTransition(task.status, to);
+      assertActor(task, to, agentId);
+      const result = to === 'delivered' ? JSON.stringify(extra.result ?? {}) : task.result ? JSON.stringify(task.result) : null;
+      const reason = extra.reason ?? task.reason;
+      this.db
+        .prepare('UPDATE tasks SET status = ?, result = ?, reason = ?, updated_at = ? WHERE id = ?')
+        .run(to, result, reason, now(), id);
+      const updated = this.getTask(id);
+      this.#emit(`task.${to}`, { ...updated, by: agentId });
+      return updated;
+    });
+  }
+
+  inbox(agentId) {
+    const actionable = this.listTasks({ agent: agentId }).filter(
+      (t) =>
+        (t.to_agent === agentId && ['assigned', 'rework'].includes(t.status)) ||
+        (t.from_agent === agentId && ['delivered', 'rejected', 'expired'].includes(t.status))
+    );
+    this.touchAgent(agentId);
+    return actionable;
+  }
+
+  claimFiles(agentId, paths, taskId = null) {
+    return this.#tx(() => {
+      const claimed = [];
+      const conflicts = [];
+      for (const p of paths) {
+        const holder = this.db.prepare('SELECT * FROM claims WHERE path = ?').get(p);
+        if (holder && holder.agent_id !== agentId) {
+          conflicts.push({ path: p, held_by: holder.agent_id, task_id: holder.task_id, since: holder.claimed_at });
+          continue;
+        }
+        this.db
+          .prepare(`INSERT INTO claims (path, agent_id, task_id, claimed_at) VALUES (?, ?, ?, ?)
+                    ON CONFLICT(path) DO UPDATE SET task_id=excluded.task_id, claimed_at=excluded.claimed_at`)
+          .run(p, agentId, taskId, now());
+        claimed.push(p);
+      }
+      if (conflicts.length) this.#emit('claim.conflict', { agent_id: agentId, conflicts });
+      if (claimed.length) this.#emit('claim.acquired', { agent_id: agentId, paths: claimed, task_id: taskId });
+      return { claimed, conflicts };
+    });
+  }
+
+  releaseFiles(agentId, paths = null) {
+    return this.#tx(() => {
+      const rows = paths
+        ? paths.map((p) => this.db.prepare('SELECT * FROM claims WHERE path = ? AND agent_id = ?').get(p)).filter(Boolean)
+        : this.db.prepare('SELECT * FROM claims WHERE agent_id = ?').all(agentId);
+      for (const r of rows) this.db.prepare('DELETE FROM claims WHERE path = ?').run(r.path);
+      const released = rows.map((r) => r.path);
+      if (released.length) this.#emit('claim.released', { agent_id: agentId, paths: released });
+      return { released };
+    });
+  }
+
+  listClaims() {
+    return this.db.prepare('SELECT * FROM claims ORDER BY path').all();
+  }
+
+  addDecision(agentId, text) {
+    return this.#tx(() => {
+      const ts = now();
+      const info = this.db
+        .prepare('INSERT INTO decisions (agent_id, text, ts) VALUES (?, ?, ?)')
+        .run(agentId, text, ts);
+      const decision = { id: Number(info.lastInsertRowid), agent_id: agentId, text, ts };
+      this.#emit('decision.logged', decision);
+      return decision;
+    });
+  }
+
+  listDecisions() {
+    return this.db.prepare('SELECT * FROM decisions ORDER BY id').all();
+  }
+
+  eventsSince(since = 0, limit = 500) {
+    return this.db
+      .prepare('SELECT * FROM events WHERE id > ? ORDER BY id LIMIT ?')
+      .all(since, limit)
+      .map((e) => ({ ...e, payload: JSON.parse(e.payload) }));
+  }
+
+  // Assignee never accepted within ttlMs -> expired (system transition).
+  expireStaleTasks(ttlMs) {
+    const cutoff = Date.now() - ttlMs;
+    const stale = this.listTasks({ status: 'assigned' }).filter(
+      (t) => Date.parse(t.created_at) < cutoff
+    );
+    return stale.map((t) => this.transitionTask(t.id, 'expired', 'system', { reason: 'accept timeout' }));
+  }
+
+  snapshot() {
+    return {
+      agents: this.listAgents(),
+      tasks: this.listTasks(),
+      claims: this.listClaims(),
+      decisions: this.listDecisions(),
+    };
+  }
+}
