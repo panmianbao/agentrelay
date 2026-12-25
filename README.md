@@ -1,0 +1,187 @@
+# AgentRelay
+
+**Windows 优先的本地多智能体协作总线** —— 不改造任何 AI 工具，让本机的多个 coding agent（OpenCode、DSH、千问办公等任何 MCP 客户端）通过标准 MCP 互相**派任务、认领文件、交付结构化结果**，并用一块实时 Web 看板让协作过程可见、可回放。
+
+> 第九届传智杯 · AI 创新应用挑战赛（Vibe Coding）参赛作品。
+> 本仓库保留完整细粒度提交历史：每次提交对应一个功能模块的落地或一次与 AI 的核心协作修复。
+
+## 它解决什么问题
+
+同时使用多个 AI 编程工具时：
+
+1. 协作靠人肉复制粘贴——人成了「消息总线」；
+2. 两个 agent 同改一个仓库，互相覆盖没有任何提示；
+3. 谁在给谁派活、任务卡在哪、结果交付没有，全程黑盒。
+
+AgentRelay 用一个本机 Hub + 9 个标准 MCP 工具 + 一块看板解决这三件事。**零补丁、零侵入**：不给任何闭源客户端装 hook，任何支持 MCP 的工具加一行配置即可接入。
+
+## 核心特性
+
+- **任务级协作协议**：`assigned → accepted → in_progress → delivered → verified`，支持打回重做（rework）、拒绝（rejected）、超时重派（expired）；不是「发一段文字等回复」
+- **advisory 文件占用**：改文件前先声明，冲突时返回明确警告与占用方（警告而非强制锁，避免 Windows 跨进程死锁）
+- **决策日志**：agent 之间不共享上下文，但共享长期决策
+- **事件溯源**：全部协作事件 append-only 落 SQLite，看板可完整回放
+- **实时看板**：Agent 状态墙 / 任务看板 / 文件占用表 / 协作时间线，WebSocket 推送
+- **Windows-first**：全程 127.0.0.1 TCP，不依赖 Unix domain socket / chmod
+- **零原生依赖**：存储用 Node 24 内置 `node:sqlite`，`npm install` 无需任何编译工具链
+
+## 10 分钟极速复现指南
+
+### 环境要求
+
+| 项 | 要求 |
+|---|---|
+| 操作系统 | Windows 10/11（macOS/Linux 亦可运行） |
+| Node.js | **≥ 24**（必须，内置 `node:sqlite`） |
+| 依赖安装 | 联网执行一次 `npm install`（仅 3 个直接依赖：MCP 官方 SDK、ws、zod） |
+| AI 工具 | **不需要**。内置双模拟 agent，走真实 MCP stdio 链路复现全部协作流程 |
+
+### 第 1 步：安装（约 1 分钟）
+
+```bash
+git clone <本仓库地址>
+cd agentrelay
+npm install
+```
+
+### 第 2 步：跑单元测试（约 10 秒）
+
+```bash
+npm test
+# 预期：5 pass / 0 fail（任务状态机 + 操作者角色校验）
+```
+
+### 第 3 步：启动 Hub（常驻，开一个终端）
+
+```bash
+npm run hub
+# [AgentRelay] hub    http://127.0.0.1:8790
+# [AgentRelay] board  http://127.0.0.1:8790/
+# 首次启动自动生成 data/relay.db 与 data/token.txt（本地鉴权 token）
+```
+
+### 第 4 步：端到端演示（另开一个终端，约 10 秒）
+
+```bash
+npm run sim
+```
+
+脚本会启动 **两个真实 MCP stdio 客户端**（Planner / Builder），完整走一遍：
+
+1. 互相发现（`list_agents`）
+2. Planner 占用文件并派单（`claim_files` + `assign_task`）
+3. Builder 收件箱领单、认领、开工（`poll_inbox` + `update_task`）
+4. **冲突演示**：Builder 尝试占用 Planner 持有的文件 → 收到明确冲突警告；Planner 释放后 Builder 成功占用
+5. Builder 交付结构化结果（`deliver_result`，自动释放占用）
+6. Planner 验收关闭（`update_task verify`）
+7. 记录长期决策（`log_decision`）
+8. 从事件日志回放全部协作时间线
+
+预期结尾输出：`E2E OK: ... events, task verified, conflict warning demonstrated.`
+
+### 第 5 步：打开看板
+
+浏览器访问 **http://127.0.0.1:8790/**（token 自动注入，无需登录）。
+点击「回放」可重看全部协作事件；再跑一次 `npm run sim`，可观察卡片与时间线的实时推送。
+
+## 接入真实 AI 工具
+
+任何 MCP 客户端把 `mcp/server.js` 配成 stdio server 即可上线（Hub 需先启动）。
+
+通用 `mcpServers` 配置（DSH / 千问办公 / Claude 系等按各自文档放入对应位置）：
+
+```json
+{
+  "mcpServers": {
+    "agentrelay": {
+      "command": "node",
+      "args": ["<仓库绝对路径>/mcp/server.js"],
+      "env": {
+        "AGENT_NAME": "我的DSH",
+        "AGENT_HARNESS": "dsh"
+      }
+    }
+  }
+}
+```
+
+OpenCode（项目根 `opencode.json`）：
+
+```json
+{
+  "mcp": {
+    "agentrelay": {
+      "type": "local",
+      "command": ["node", "<仓库绝对路径>/mcp/server.js"],
+      "environment": { "AGENT_NAME": "我的OpenCode", "AGENT_HARNESS": "opencode" }
+    }
+  }
+}
+```
+
+接入后在任一工具里说「列出总线上的 agent」「把 X 任务派给 Y」即可驱动协作；看板实时可见。
+注意：agent 在**轮次自然结束时**调用 `poll_inbox` 领单（异步收件箱设计，不打断、不注入、不需要对方客户端保持前台）。
+
+## MCP 工具一览（9 个）
+
+| 工具 | 说明 |
+|---|---|
+| `register_agent` | 注册/刷新身份（启动时自动调用） |
+| `list_agents` | 发现本机 agent 与状态（idle / pending / busy） |
+| `assign_task` | 派结构化任务单：目标、描述、涉及文件、期望交付格式 |
+| `poll_inbox` | 拉取待办任务与交付通知 |
+| `update_task` | accept / reject / start（worker）；verify / rework（dispatcher） |
+| `deliver_result` | 交付摘要 + 变更文件清单 + 验证方式，自动通知并释放占用 |
+| `claim_files` | 声明文件占用，返回冲突警告（advisory） |
+| `release_files` | 释放占用（全部或指定路径） |
+| `log_decision` | 记录长期决策供其他 agent 查询 |
+
+## 环境变量
+
+| 变量 | 默认 | 作用 |
+|---|---|---|
+| `RELAY_PORT` | `8790` | Hub 端口（仅绑定 127.0.0.1） |
+| `RELAY_DATA_DIR` | `<仓库>/data` | SQLite 与 token 存放目录 |
+| `RELAY_TASK_TTL_MS` | `600000` | 任务未认领超时（到期自动 expired） |
+| `RELAY_URL` | `http://127.0.0.1:8790` | MCP 适配层指向的 Hub 地址 |
+| `RELAY_TOKEN` | 读 `data/token.txt` | API 鉴权 token（首次启动自动生成） |
+| `AGENT_NAME` / `AGENT_HARNESS` / `AGENT_WORKDIR` | 自动 | 接入方身份标识 |
+
+## 架构
+
+```
+MCP 客户端(任意) ──stdio──> mcp/server.js(薄适配) ──HTTP──> hub/server.js(厚Hub)
+                                                          │ 状态机/占用表/决策/事件溯源
+                                                          │ node:sqlite + WebSocket
+                                                          └──> public/(实时看板)
+```
+
+- **薄适配、厚 Hub**：MCP 层只做协议翻译，业务规则全部在 Hub，模块边界清晰
+- **状态机先行**：非法转换与越权操作（worker/dispatcher 角色）在 Hub 强制拒绝
+- **事件溯源**：`events` 表 append-only，看板回放与可复现性论证共用同一数据源
+
+```
+hub/state.js      任务状态机 + 角色校验（纯函数，可单测）
+hub/db.js         事件溯源存储（事务内投影更新）
+hub/server.js     REST + WS + 静态看板 + token 鉴权 + 超时清扫
+mcp/server.js     stdio MCP 适配层（9 工具，零业务逻辑）
+scripts/simulate.js  双模拟 agent 端到端（真实 MCP 链路）
+public/           零构建实时看板
+test/             状态机单元测试
+```
+
+## 安全边界
+
+- Hub 只绑定 `127.0.0.1`，所有 API 与 WebSocket 需本地 token；无外网暴露
+- 不读取任何 agent 的对话内容，不修改任何客户端配置；文件占用是提示性协议，不触碰文件系统
+- Hub 自身不调用大模型，费用由各 agent 自理
+
+## 已知边界（设计取舍）
+
+- 异步收件箱：对方不领单时任务会在 TTL 后 expired，看板高亮供人工重派——这是「不打断闭源客户端」的代价
+- 单机范围：跨机器协作留作后续版本
+- advisory 占用非强制锁：恶意/异常 agent 仍可绕过，靠看板仲裁
+
+## License
+
+MIT
