@@ -122,6 +122,13 @@ OpenCode（项目根 `opencode.json`）：
 接入后在任一工具里说「列出总线上的 agent」「把 X 任务派给 Y」即可驱动协作；看板实时可见。
 注意：agent 在**轮次自然结束时**调用 `poll_inbox` 领单（异步收件箱设计，不打断、不注入、不需要对方客户端保持前台）。
 
+### 已验证的真实组合（2026-12-25 实测）
+
+- **OpenCode 1.18.15**（Kimi K2.6）：全局 `opencode.jsonc` 加上面的 `mcp` 块，`opencode run` 无头模式即可派单/验收
+- **DSH 0.2.2-rc.5 桌面端**（DeepSeek 账号登录）：`cordis.patch.yml` 追加 `integrations/dsh-agentrelay.patch.yml` 中的 `mcp-manager` 条目，重启桌面端开新会话即可领单干活
+- 实测闭环：OpenCode 派单 → DSH 真实重构代码并自测 → `deliver_result` 交付 → OpenCode 复核后 `verify` + `log_decision`
+- 已知限制：DSH `headless` 模式不共享桌面端账号登录（需 API key），故演示用桌面端；`integrations/` 内附可直接 `dsh --patch` 使用的覆盖层
+
 ## MCP 工具一览（9 个）
 
 | 工具 | 说明 |

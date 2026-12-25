@@ -1,0 +1,19 @@
+# AgentRelay 接入覆盖层（dsh --patch 用，不修改任何既有 profile）
+- id: agent-default-model
+  name: "@deepseek-ai/dsh-agent-default-model"
+  config:
+    provider: deepseek-account
+    model: deepseek-flash
+    reasoningEffort: high
+- id: mcp-manager
+  name: "@deepseek-ai/dsh-mcp-manager"
+  config:
+    servers:
+      agentrelay:
+        transport: stdio
+        command: node
+        args:
+          - C:/Users/mianbao/.qwenworkcn/workspace/2026-12-25/my2nn4tnodzslmn2/agentrelay/mcp/server.js
+        env:
+          AGENT_NAME: DSH
+          AGENT_HARNESS: dsh
