@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>AgentRelay · 协作看板</title>
+<link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+<header>
+  <div class="brand">Agent<span>Relay</span></div>
+  <div class="sub">本地多智能体协作总线 · 实时看板</div>
+  <div id="conn" class="conn off">连接中…</div>
+</header>
+
+<main>
+  <section class="panel" id="agents-panel">
+    <h2>Agent 状态墙</h2>
+    <div id="agents" class="agents"></div>
+  </section>
+
+  <section class="panel">
+    <h2>任务看板</h2>
+    <div id="board" class="board"></div>
+  </section>
+
+  <div class="row">
+    <section class="panel">
+      <h2>文件占用</h2>
+      <div id="claims" class="claims"></div>
+    </section>
+    <section class="panel">
+      <h2>决策记录</h2>
+      <div id="decisions" class="decisions"></div>
+    </section>
+  </div>
+
+  <section class="panel">
+    <h2>协作时间线 <button id="replay" class="btn">回放</button></h2>
+    <div id="timeline" class="timeline"></div>
+  </section>
+</main>
+
+<script>window.RELAY_TOKEN = "{{TOKEN}}";</script>
+<script type="module" src="/app.js"></script>
+</body>
+</html>

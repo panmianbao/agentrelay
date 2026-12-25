@@ -1,0 +1,84 @@
+:root {
+  --bg: #0b0e17;
+  --panel: #131726;
+  --panel-2: #1a1f33;
+  --line: #262c45;
+  --text: #e8eaf6;
+  --dim: #8b91b0;
+  --violet: #7c6cf6;
+  --cyan: #4dd6c1;
+  --amber: #f5b84d;
+  --red: #f26d6d;
+  --green: #5fd68b;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body {
+  background: var(--bg); color: var(--text);
+  font: 14px/1.6 "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+  min-height: 100vh;
+}
+header {
+  display: flex; align-items: baseline; gap: 14px;
+  padding: 18px 28px; border-bottom: 1px solid var(--line);
+}
+.brand { font-size: 22px; font-weight: 700; letter-spacing: .5px; }
+.brand span { color: var(--violet); }
+.sub { color: var(--dim); font-size: 13px; }
+.conn { margin-left: auto; font-size: 12px; padding: 3px 12px; border-radius: 20px; border: 1px solid var(--line); }
+.conn.on { color: var(--green); border-color: var(--green); }
+.conn.off { color: var(--red); border-color: var(--red); }
+
+main { padding: 20px 28px; display: flex; flex-direction: column; gap: 18px; max-width: 1400px; margin: 0 auto; }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; }
+.panel h2 { font-size: 14px; color: var(--dim); font-weight: 600; margin-bottom: 12px; display: flex; align-items: center; gap: 10px; }
+.row { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+
+.agents { display: flex; flex-wrap: wrap; gap: 12px; }
+.agent {
+  background: var(--panel-2); border: 1px solid var(--line); border-radius: 10px;
+  padding: 10px 16px; min-width: 170px;
+}
+.agent .name { font-weight: 600; }
+.agent .meta { color: var(--dim); font-size: 12px; }
+.badge { display: inline-block; font-size: 11px; padding: 1px 10px; border-radius: 12px; margin-top: 4px; }
+.badge.idle { color: var(--dim); border: 1px solid var(--line); }
+.badge.pending { color: var(--amber); border: 1px solid var(--amber); }
+.badge.busy { color: var(--cyan); border: 1px solid var(--cyan); }
+
+.board { display: grid; grid-template-columns: repeat(5, 1fr); gap: 12px; }
+.col { background: var(--panel-2); border-radius: 10px; padding: 10px; min-height: 90px; }
+.col h3 { font-size: 12px; color: var(--dim); margin-bottom: 8px; text-align: center; }
+.card {
+  background: var(--panel); border: 1px solid var(--line); border-left: 3px solid var(--violet);
+  border-radius: 8px; padding: 8px 10px; margin-bottom: 8px; font-size: 12px;
+  animation: pop .25s ease;
+}
+.card .t { font-weight: 600; font-size: 13px; }
+.card .flow { color: var(--dim); }
+.card.s-delivered { border-left-color: var(--cyan); }
+.card.s-verified { border-left-color: var(--green); }
+.card.s-rework, .card.s-rejected { border-left-color: var(--red); }
+.card.s-expired { border-left-color: var(--amber); opacity: .7; }
+@keyframes pop { from { transform: scale(.95); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+
+.claims table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.claims th, .claims td { text-align: left; padding: 5px 8px; border-bottom: 1px solid var(--line); }
+.claims th { color: var(--dim); font-weight: 500; }
+.claims code { color: var(--cyan); }
+.empty { color: var(--dim); font-size: 12px; padding: 6px 2px; }
+
+.decisions .item { padding: 6px 0; border-bottom: 1px solid var(--line); font-size: 13px; }
+.decisions .who { color: var(--violet); font-size: 12px; }
+
+.timeline { max-height: 320px; overflow-y: auto; font-size: 12.5px; }
+.ev { display: flex; gap: 10px; padding: 4px 2px; border-bottom: 1px dashed var(--line); animation: pop .25s ease; }
+.ev .ts { color: var(--dim); flex: none; }
+.ev .type { flex: none; min-width: 130px; color: var(--cyan); }
+.ev.conflict .type { color: var(--red); font-weight: 700; }
+.ev .detail { color: var(--text); word-break: break-all; }
+
+.btn {
+  background: var(--panel-2); color: var(--text); border: 1px solid var(--line);
+  border-radius: 8px; padding: 2px 14px; font-size: 12px; cursor: pointer;
+}
+.btn:hover { border-color: var(--violet); color: var(--violet); }

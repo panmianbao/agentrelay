@@ -1,0 +1,123 @@
+// AgentRelay board: snapshot + live WebSocket events. No build step.
+const TOKEN = window.RELAY_TOKEN;
+const $ = (id) => document.getElementById(id);
+
+const STATUS_LABEL = {
+  assigned: '待认领', accepted: '已认领', in_progress: '进行中',
+  delivered: '已交付', verified: '已验收', rework: '打回重做',
+  rejected: '已拒绝', expired: '已超时',
+};
+const COLUMNS = [
+  ['assigned', '待认领'], ['accepted', '已认领'], ['in_progress', '进行中'],
+  ['delivered', '待验收'], ['verified', '已验收'],
+];
+const EVENT_LABEL = {
+  'agent.registered': '注册接入', 'task.assigned': '派发任务', 'task.accepted': '认领任务',
+  'task.in_progress': '开工', 'task.delivered': '交付结果', 'task.verified': '验收通过',
+  'task.rework': '打回重做', 'task.rejected': '拒绝任务', 'task.expired': '超时过期',
+  'claim.acquired': '占用文件', 'claim.released': '释放文件', 'claim.conflict': '⚠ 文件冲突',
+  'decision.logged': '记录决策',
+};
+
+let agentNames = {};
+
+async function fetchState() {
+  const res = await fetch(`/api/state?token=${TOKEN}`);
+  return res.json();
+}
+
+function renderAgents(agents) {
+  agentNames = Object.fromEntries(agents.map((a) => [a.id, a.name]));
+  $('agents').innerHTML = agents.length
+    ? agents.map((a) => `
+      <div class="agent">
+        <div class="name">${esc(a.name)}</div>
+        <div class="meta">${esc(a.harness)} · ${esc(a.workdir || '—')}</div>
+        <span class="badge ${a.status}">${{ idle: '空闲', pending: '有单待领', busy: '忙碌' }[a.status]}</span>
+      </div>`).join('')
+    : '<div class="empty">暂无 agent 接入。在任意 MCP 客户端配置 mcp/server.js 即可上线。</div>';
+}
+
+function renderBoard(tasks) {
+  const extras = tasks.filter((t) => ['rework', 'rejected', 'expired'].includes(t.status));
+  $('board').innerHTML = COLUMNS.map(([status, label]) => {
+    const items = tasks.filter((t) => t.status === status || (status === 'assigned' && t.status === 'rework'));
+    return `<div class="col"><h3>${label} (${items.length})</h3>${items.map(card).join('')}</div>`;
+  }).join('') + (extras.length ? '' : '');
+}
+
+function card(t) {
+  return `<div class="card s-${t.status}">
+    <div class="t">${esc(t.title)}</div>
+    <div class="flow">${name(t.from_agent)} → ${name(t.to_agent)}</div>
+    <div class="flow">${t.id} · ${STATUS_LABEL[t.status]}</div>
+    ${t.result ? `<div class="flow">📦 ${esc(t.result.summary ?? '')}</div>` : ''}
+    ${t.status === 'rework' && t.reason ? `<div class="flow">↩ ${esc(t.reason)}</div>` : ''}
+  </div>`;
+}
+
+function renderClaims(claims) {
+  $('claims').innerHTML = claims.length
+    ? `<table><tr><th>文件</th><th>占用方</th><th>任务</th></tr>${claims.map((c) =>
+        `<tr><td><code>${esc(c.path)}</code></td><td>${name(c.agent_id)}</td><td>${esc(c.task_id ?? '—')}</td></tr>`).join('')}</table>`
+    : '<div class="empty">当前没有文件被占用。</div>';
+}
+
+function renderDecisions(decisions) {
+  $('decisions').innerHTML = decisions.length
+    ? decisions.map((d) => `<div class="item"><span class="who">${name(d.agent_id)}</span> ${esc(d.text)}</div>`).join('')
+    : '<div class="empty">暂无决策记录。</div>';
+}
+
+function eventLine(e) {
+  const div = document.createElement('div');
+  div.className = 'ev' + (e.type === 'claim.conflict' ? ' conflict' : '');
+  div.innerHTML = `<span class="ts">${e.ts.slice(11, 19)}</span>
+    <span class="type">${EVENT_LABEL[e.type] ?? e.type}</span>
+    <span class="detail">${esc(detail(e))}</span>`;
+  return div;
+}
+
+function detail(e) {
+  const p = e.payload;
+  switch (e.type) {
+    case 'agent.registered': return `${p.name} (${p.harness}) 接入总线`;
+    case 'task.assigned': return `${name(p.from_agent)} → ${name(p.to_agent)}：${p.title}`;
+    case 'claim.acquired': return `${name(p.agent_id)} 占用 ${p.paths.join(', ')}`;
+    case 'claim.released': return `${name(p.agent_id)} 释放 ${p.paths.join(', ')}`;
+    case 'claim.conflict': return `${name(p.agent_id)} 尝试占用被拒：` + p.conflicts.map((c) => `${c.path}（${name(c.held_by)} 持有）`).join('；');
+    case 'decision.logged': return `${name(p.agent_id)}：${p.text}`;
+    case 'task.delivered': return `${name(p.by)} 交付 ${p.id}：${p.result?.summary ?? ''}`;
+    default: return `${p.id ?? ''} ${p.title ?? ''} ${p.by ? 'by ' + name(p.by) : ''} ${p.reason ?? ''}`;
+  }
+}
+
+const name = (id) => agentNames[id] ?? id ?? '—';
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+async function refresh() {
+  const s = await fetchState();
+  renderAgents(s.agents); renderBoard(s.tasks); renderClaims(s.claims); renderDecisions(s.decisions);
+}
+
+function connectWS() {
+  const ws = new WebSocket(`ws://${location.host}/ws?token=${TOKEN}`);
+  ws.onopen = () => { $('conn').textContent = '实时连接'; $('conn').className = 'conn on'; };
+  ws.onclose = () => { $('conn').textContent = '已断开 · 重连中'; $('conn').className = 'conn off'; setTimeout(connectWS, 2000); };
+  ws.onmessage = async (msg) => {
+    const { event } = JSON.parse(msg.data);
+    await refresh();
+    $('timeline').prepend(eventLine(event));
+  };
+}
+
+$('replay').onclick = async () => {
+  const res = await fetch(`/api/events?since=0&token=${TOKEN}`);
+  const events = await res.json();
+  $('timeline').innerHTML = '';
+  for (const e of events) $('timeline').prepend(eventLine(e));
+};
+
+await refresh();
+$('replay').click();
+connectWS();
