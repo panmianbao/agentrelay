@@ -203,6 +203,15 @@ output {padding:13px 14px;font-size:13px}
 .client small.known {color:var(--accent);font-weight:600}
 .client small.known:before {content:"";display:inline-block;background:currentColor;width:6px;height:6px;border-radius:50%;margin:0 6px 2px 0}
 .connection .code-cap,.connection .buttons {flex-wrap:wrap;gap:7px}
+.channel-panel {display:flex;align-items:center;justify-content:space-between;gap:14px;padding:16px var(--pad);margin-bottom:var(--gap)}
+.channel-heading,.channel-panel .buttons {display:flex;flex-wrap:wrap;align-items:center;gap:9px}
+.channel-panel .buttons {flex-shrink:0;justify-content:flex-end;max-width:42%}
+.channel-panel p {font-size:13px;line-height:1.7;margin-top:5px}
+dialog label.channel-consent {display:flex;align-items:flex-start;gap:9px;padding:13px;border-radius:10px;background:#fff8e9;line-height:1.65}
+.channel-consent input {flex:none;width:16px;height:16px;accent-color:var(--accent);margin:3px 0}
+dialog form summary {color:var(--accent);cursor:pointer}
+dialog form details .pair {margin-top:10px}
+@media(max-width:960px){.channel-panel{align-items:stretch;flex-direction:column}.channel-panel .buttons{max-width:100%;justify-content:flex-start}}
 .connection .btn[hidden] {display:none}
 .connection .guidebook ol {margin-bottom:0}
 .connection .guidebook li:last-child {margin-bottom:0}

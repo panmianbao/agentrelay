@@ -2,7 +2,8 @@
 // The setup form and the live view are separate. Incoming work never replaces
 // a focused text area or re-enables a provider the user just turned off.
 function createTeamBoard({current,events,visible,sync,toast,problem}){
-  const labels={codex:'Codex',opencode:'OpenCode',ollama:'Ollama',lmstudio:'LM Studio'};
+  const labels={codex:'Codex',opencode:'OpenCode',ollama:'Ollama',lmstudio:'LM Studio',
+    qwenwork:'千问办公',dsh:'DeepSeek Harness'};
   const stages={planning:['在做计划','blue'],working:['正在处理','blue'],reviewing:['正在检查','blue'],
     merging:['正在整合','blue'],final:['最后检查','blue'],exporting:['保存文件','blue'],
     done:['已完成','green'],failed:['需要关注','red'],paused:['已暂停','gold'],waiting:['等你补充','gold']};
@@ -15,6 +16,8 @@ function createTeamBoard({current,events,visible,sync,toast,problem}){
   const chips=(count,items)=>items.map((it,i)=>'<span class="'+(count>i?'past':count===i?'here':'')+'"><i>'+
     (count>i?icon('check',13):i+1)+'</i>'+it+'</span>').join('');
   let selected='',newProject=false,brief='',answer='',loading=false,busy=false,options,catalog,epoch=0,last='';
+  let channelKey='';
+  const links=()=>JSON.stringify(source().channels||{});
   const owner=()=>options?.leader;
   function remember(){
     if($('team-brief'))brief=$('team-brief').value;
@@ -29,20 +32,34 @@ function createTeamBoard({current,events,visible,sync,toast,problem}){
   async function scan(force=false){
     if(loading)return;
     loading=true;
+    channelKey=links();
     const mark=++epoch;
     try{
       const info=await window.relay.team('catalog');
       if(mark!==epoch)return;
       catalog=info.catalog;
       if(!options||force)options=info.prefs;
+      else{
+        const ready=id=>catalog.some(c=>c.id===id&&c.ready);
+        if(!ready(options.leader))options.leader='';
+        options.members=options.members.filter(ready);
+        options.models={...info.prefs.models,...options.models};
+      }
     }catch(e){if(mark===epoch){catalog=[];problem(e);}}
     finally{
-      if(mark===epoch){loading=false;if(visible()&&$('team-options'))showOptions();}
+      if(mark===epoch){
+        loading=false;
+        if(visible()&&$('team-options')){
+          if(links()!==channelKey)catalog=null;
+          showOptions();
+        }
+      }
     }
   }
   function showOptions(){
     const box=$('team-options');
     if(!box)return;
+    if(!busy&&links()!==channelKey)catalog=null;
     if(!catalog){
       box.innerHTML='<p role="status">正在检查这台电脑上的 AI…</p>';
       scan();return;
@@ -60,19 +77,22 @@ function createTeamBoard({current,events,visible,sync,toast,problem}){
         return '<div class="crew-card'+(chosen?' allowed':'')+(c.ready?'':' off')+'"><label>'+
           '<input type="checkbox" data-team-id="'+esc(c.id)+'"'+(chosen?' checked':'')+(lead||!c.ready?' disabled':'')+'>'+
           '<span><strong>'+esc(c.name)+'</strong>'+ (lead?pill('负责人','green'):'')+'<small>'+esc(c.hint)+'</small></span></label>'+
+          (!c.ready&&ChannelView.handles(c.id)?button('channelSetup','去连接 '+c.name,'connect','link',c.id):'')+
           (c.local&&chosen?'<select data-team-model="'+esc(c.id)+'" aria-label="'+esc(c.name)+' 的模型">'+
             c.models.map(m=>'<option'+(m===options.models[c.id]?' selected':'')+'>'+esc(m)+'</option>').join('')+'</select>':'')+'</div>';
       }).join('')+'</div>'+
       (!ready.length?'<div class="caution">未检测到能带队的 AI。请按上方提示准备任意一项，再重新检测。</div>':'')+
       '<div class="crew-policy">'+icon('shield',17)+'<div>'+
-      (member('opencode')||member('codex')?'所选在线服务会收到任务资料，请勿粘贴密码或密钥。':'只选本地模型时，请确认本机模型服务的设置。')+
+      (options.members.some(id=>!['ollama','lmstudio'].includes(id))?'所选在线服务会收到任务资料，请勿粘贴密码或密钥。':'只选本地模型时，请确认本机模型服务的设置。')+
       (member('opencode')?' 可能启动 OpenCode 桌面版，免费模型受限时不会自动付费。':'')+
       (member('codex')?' Codex 使用已登录账号的额度。':'')+
-      (options?.members.length===1?' 只有一位成员，会分开会话执行和检查。':'')+
+      (member('qwenwork')||member('dsh')?' 千问办公或 DeepSeek Harness 可能消耗额度或余额，返工和检查也会计轮。':'')+
+      (options.members.some(id=>source().channels?.[id]?.mode==='chat')?' 接班时的工作和验收共用这条聊天，请保持聊天运行。':'')+
+      (options?.members.length===1?' 只有一位成员，会分轮执行和检查。':'')+
       ' 只生成文字和文件，不会自动执行程序。</div></div>'+
       '<div class="crew-actions"><div class="buttons">'+button('team-save','记住这组选择','pin','link','',!owner()||busy)+
       '<small>开始时也会保存</small></div>'+button('team-start',busy?'启动中…':'开始自动分工','play','primary','',!owner()||busy||!!source().busy)+'</div>'+
-      '<p class="crew-tip">千问办公、DSH 等仍可通过「接入工具」查看和补充共享记录，需要在各自的会话里操作。</p>';
+      '<p class="crew-tip">参与这个项目无需开启额外接单。想让 AI 在项目外接收其他成员派来的任务，请到「接入工具」单独开启。</p>';
   }
   function setup(){
     return '<section class="panel team-create"><div class="between"><h2>想让 AI 做什么？</h2>'+
@@ -125,6 +145,9 @@ function createTeamBoard({current,events,visible,sync,toast,problem}){
       (j.question?'<textarea id="team-reply" rows="2" maxlength="2000" placeholder="在这里补充资料…" aria-label="补充资料">'+esc(answer)+'</textarea>':'')+
       (done?'':held?button('team-resume',j.question?'补充并继续':'继续处理','play','primary slim',j.id,busy||!!inactive):
         button('team-pause','暂停','pause','slim',j.id,busy))+'</div>'+
+      (held?j.members.filter(id=>ChannelView.handles(id)&&!source().channels?.[id]?.ready&&
+        (id===j.leader||!j.steps.length||j.steps.some(s=>s.owner===id&&s.phase!=='verified')))
+        .map(id=>button('channelSetup','重新连接 '+label(id),'connect','link',id)).join(''):'')+
       (held&&j.review?.changes?'<p>总验收意见　'+esc(j.review.changes)+'</p>':'')+
       (j.passes?revisions(j.root,'root'):'')+manifest(j)+'</section>'+
       (done?'<section class="panel team-result"><div class="between"><h2>'+icon('done',20)+' 最终成果</h2>'+
@@ -162,7 +185,11 @@ function createTeamBoard({current,events,visible,sync,toast,problem}){
   }
   function update(){
     if(!visible()||last===JSON.stringify(source()))return;
-    if($('team-brief')||$('team-reply'))return;
+    if($('team-brief')){
+      if(!busy&&links()!==channelKey&&!loading)showOptions();
+      return;
+    }
+    if($('team-reply'))return;
     const expanded=[...document.querySelectorAll('#team-view details[open]')].map(d=>d.dataset.open);
     const scroll=$('body').scrollTop;
     mount();

@@ -198,7 +198,7 @@ function connectPage() {
     '<div class="client-tabs" aria-label="客户端">'+Object.entries(clients).map(([key,c])=>
       '<button data-act="client" data-value="'+key+'" class="panel client" aria-pressed="'+(key===selected)+'">'+
       icon(c[4],20)+'<span><strong>'+esc(c[0])+'</strong><small id="registered-'+key+'"></small></span></button>').join('')+'</div>'+
-    '<div class="columns connection"><section class="panel padded">'+
+    '<div id="channel-action"></div><div class="columns connection"><section class="panel padded">'+
     '<div class="pair"><label>客户端<select id="format">'+Object.entries(clients).map(([key,c])=>
       '<option value="'+key+'"'+(key===selected?' selected':'')+'>'+esc(c[0])+'</option>').join('')+'</select></label>'+
     '<label>成员名称<input id="agentName" value="'+esc(alias(selected))+'" maxlength="60" required></label></div>'+
@@ -223,20 +223,21 @@ function selectClient(key) {
 }
 function connectionState() {
   if (!$('memberStatus')) return;
+  $('channel-action').innerHTML=ChannelView.card(selected,live.auto);
   for (const [key,c] of Object.entries(clients)) {
     const el=$('registered-'+key);
     const known=live.agents.some(a=>a.harness.toLowerCase()===c[3] && a.name===alias(key).trim());
-    el.textContent=known?'已登记':c[2]+' 配置';
+    el.textContent=live.auto?.channels?.[key]?.ready?'可自动分工':known?'已登记':c[2]+' 配置';
     el.classList.toggle('known',known);
   }
   const name=$('agentName').value.trim();
   const a=live.agents.find(a=>a.name===name);
   const conflict=a && a.harness.toLowerCase()!==clients[selected][3];
   const valid=name && name!==state.self && !conflict && !/[\x00-\x1f\x7f]/.test(name);
-  const quick=valid&&!a&&live.auto?.available&&['codex','opencode'].includes(selected);
+  const quick=valid&&!a&&live.auto?.available&&PickupView.supports({harness:selected},live.auto);
   const label=!valid?'请更换名称':a?'成员已登记':'等待首次调用';
   const help=!valid?(conflict?'这个名字已被其他客户端使用，请给新成员另取名字。':'请填写有效的 AI 成员名。'):
-    a?'最近活动 '+stamp(a.last_seen,'long')+'。'+(PickupView.supports(a)?'派发时可直接选择自动接单。':'请在客户端主动查收任务。'):
+    a?'最近活动 '+stamp(a.last_seen,'long')+'。'+(PickupView.supports(a,live.auto)?'派发时可直接选择自动接单。':'请在客户端主动查收任务。'):
     quick?'可以直接登记为文字任务接单人，无需先去聊天里发指令。登记本身不启动模型。':
       '检测到成员后，就能在这里派发任务。仅导入配置不会自动开始工作。';
   $('memberStatus').innerHTML='<div class="between"><h3>工作区成员</h3>'+pill(label,!valid?'red':a?'green':'gray')+'</div>'+
@@ -324,7 +325,7 @@ function newAssignment(target) {
   }
   form('assign','<label>接单成员 *<select name="to" required>'+agents.map(a=>
     '<option value="'+esc(a.id)+'"'+(a.id===target?' selected':'')+'>'+esc(a.name)+
-    (PickupView.supports(a)&&live.auto?.available?' · 可自动接单':'')+'</option>').join('')+'</select></label>'+
+    (PickupView.supports(a,live.auto)&&live.auto?.available?' · 可自动接单':'')+'</option>').join('')+'</select></label>'+
     '<div id="pickup-options"></div>'+
     '<label>任务标题 *<input name="title" placeholder="例如，核对名单里有多少人报名" maxlength="120" required></label>'+
     longInput('任务说明','description','背景、限制和处理要求',false,3000)+
@@ -333,7 +334,7 @@ function newAssignment(target) {
   assignmentMode($('modal').querySelector('form'),true);
 }
 function pickupOrder(a){
-  return a.harness?.toLowerCase()==='codex'?0:PickupView.supports(a)?1:2;
+  return a.harness?.toLowerCase()==='codex'?0:PickupView.supports(a,live.auto)?1:2;
 }
 function assignmentMode(el,reset){
   const a=live.agents.find(x=>x.id===el.elements.to.value);
@@ -352,7 +353,7 @@ function detail(id,refresh=false) {
   const available=possibleActions(t);
   const history=live.events.filter(e=>(e.type.startsWith('task.') && e.payload.id===id) ||
     (e.type==='memory.added' && e.payload.task_id===id));
-  const fields=taskSummary(t,who)+(live.auto?.available?PickupView.session(t,live.agents.find(a=>a.id===t.to_agent)):'')+
+  const fields=taskSummary(t,who)+(live.auto?.available?PickupView.session(t,live.agents.find(a=>a.id===t.to_agent),live.auto):'')+
     '<div class="note-tools between">'+(t.memory?
       '<div class="buttons">'+button('memory','补充记录','plus','primary slim',id)+
       button('share-task','复制给 AI 查看','copy','slim',id)+'</div>':
@@ -547,6 +548,11 @@ async function act(action,data) {
       toast(action==='retryPickup'?'已重新排队，无需再发指令。':'自动处理已停止，记录会保留。');
       return;
     }
+    if(action==='connectChannel'||action==='disconnectChannel'){
+      toast(action==='disconnectChannel'?'本次自动处理已停止。':
+        result.copied?'已复制。两分钟内粘贴到对应客户端的新聊天并发送。':'本次已启用，可以去自动分工中选择。');
+      return;
+    }
     if(action==='armPickup'||action==='connectPickup'){
       toast(action==='connectPickup'?'已连接 OpenCode。免费额度以实际请求为准。':
         data.enabled?'本次运行可以自动接收新任务。':'已经停止接收其他 AI 的任务。');
@@ -574,14 +580,31 @@ async function click(key,value) {
     case 'page': pageNo=Number(value);results();$('body').scrollTop=0;return;
     case 'clear': return go(page);
     case 'new': return newAssignment(value);
+    case 'channelSetup':
+      if(!ChannelView.handles(value))return;
+      selected=value;return go('connect');
+    case 'channelTeam':
+      go('team');
+      if(!live.team?.busy)return teams.show('');
+      return teams.show(live.team.busy);
+    case 'channelIntake': {
+      const el=$('memberStatus');
+      if(!el)return;
+      el.scrollIntoView({block:'center'});
+      (el.querySelector('[data-act="arm"],[data-act="disarm"],[data-act="joinPickup"]')||$('agentName')).focus({preventScroll:true});
+      return;
+    }
+    case 'channelNative': return ChannelView.open(value,false,modal);
+    case 'channelChat': return ChannelView.open(value,true,modal);
+    case 'channelStop': return ChannelView.stop(value,modal);
     case 'joinPickup': return act('joinPickup',{name:$('agentName').value,driver:selected});
     case 'stopPickup': return act('stopPickup',{id:value});
     case 'retryPickup': {
       const t=live.tasks.find(t=>t.id===value);
       const a=live.agents.find(a=>a.id===t?.to_agent);
-      if(!PickupView.supports(a))throw Error('成员记录已变化，请刷新。');
+      if(!PickupView.supports(a,live.auto))throw Error('成员尚未就绪，请先在接入工具里连接。');
       modal('启动自动接单','<input type="hidden" name="id" value="'+esc(value)+'">'+field('任务',t.title)+
-        '<p>'+esc(PickupView.explain(a))+' 将开启专用会话读取本任务的文字记录，必要时会启动客户端。</p>',
+        '<p>'+esc(PickupView.explain(a,live.auto))+' 将读取本任务的文字记录，必要时会启动客户端。</p>',
         button('detail','返回任务','','',value)+'<button type="submit" class="btn primary">启动自动接单</button>','retryPickup');
       return;
     }
@@ -591,12 +614,12 @@ async function click(key,value) {
     case 'disarm': return act('armPickup',{id:value,enabled:false});
     case 'arm': {
       const a=live.agents.find(a=>a.id===value);
-      if(!PickupView.supports(a))throw Error('成员记录已变化，请刷新。');
+      if(!PickupView.supports(a,live.auto))throw Error('成员尚未就绪，请先在接入工具里连接。');
       modal('接收其他 AI 派来的任务','<input type="hidden" name="id" value="'+esc(value)+'">'+
         '<p>'+esc(a.name)+' 会自动接手其他 AI 新派给它的文字任务。每项可在补充资料或退回时继续，最多 5 轮。收至托盘仍有效。</p>'+
         '<label>接多少项？<select name="scope"><option value="three">先接 3 项</option>'+
-        '<option value="session">本次连接期间持续接收</option></select></label>'+
-        '<p class="pickup-warn">'+esc(PickupView.explain(a))+' 本机成员共用工作区，只有在信任所有已接入工具时才开启。不会处理旧任务或自动替你验收。</p>'+
+        (ChannelView.handles(a.harness.toLowerCase())?'':'<option value="session">本次连接期间持续接收</option>')+'</select></label>'+
+        '<p class="pickup-warn">'+esc(PickupView.explain(a,live.auto))+' 本机成员共用工作区，只有在信任所有已接入工具时才开启。不会处理旧任务或自动替你验收。</p>'+
         '<small>可以在这里随时停止。退出或切换工作区后会关闭。</small>',
         button('dismiss','取消')+'<button type="submit" class="btn primary">本次开启</button>','armPickup');
       return;
@@ -705,6 +728,12 @@ document.addEventListener('submit',async e=>{
       throw Error('你已填写相关文件。请选择「只放收件箱」并保留文件，或清空文件后再自动接单。');
     }
     if(form.dataset.action==='armPickup')input.enabled=true;
+    if(form.dataset.action==='connectChannel'){
+      input.consent=input.consent==='on';
+      for(const key of ['appId','token','agentId','modeId'])if(input[key])input[key]=input[key].trim();
+      if(form.elements.token)form.elements.token.value='';
+      if(input.driver==='dsh'&&input.mode==='native')toast('正在检查本机 Harness 登录状态，不发送任务。');
+    }
     if (typeof input.files==='string') input.files=input.files.split(/\r?\n/).map(v=>v.trim()).filter(Boolean);
     await act(form.dataset.action,input);
   } catch (err) {problem(err);}
@@ -738,7 +767,13 @@ document.addEventListener('keydown',e=>{
     e.preventDefault();$('search').focus();$('search').select();
   }
 });
-$('modal').addEventListener('close',()=>{if (!$('modal').open) detailId=undefined;});
+$('modal').addEventListener('close',()=>{
+  if (!$('modal').open){
+    detailId=undefined;
+    const form=$('modal').querySelector('form[data-action="connectChannel"]');
+    if(form)form.reset();
+  }
+});
 relay.onStatus(status);
 relay.onNavigate(go);
 let debounce;
