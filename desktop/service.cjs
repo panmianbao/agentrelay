@@ -181,18 +181,37 @@ function paths(value) {
   if (!Array.isArray(value) || value.length > 100) throw new Error('文件清单最多 100 行。');
   return [...new Set(value.map(p => required(p, 1024).replaceAll('\\', '/')))];
 }
-function mcpConfig(runtime, config, name, format) {
+const formats = {opencode:'opencode', generic:'mcp', codex:'codex', qwenwork:'qwenwork', dsh:'dsh'};
+function clientSpec(runtime, config, name, format) {
+  if (typeof format !== 'string' || !Object.hasOwn(formats,format)) throw new Error('请选择支持的客户端。');
   name = required(name, 60);
-  if (name === SELF) throw new Error('请给工具另取一个名字。');
+  if (name === SELF || /[\x00-\x1f\x7f]/.test(name)) throw new Error('请给工具另取一个名字。');
   const env = {
-    ELECTRON_RUN_AS_NODE: '1', RELAY_DATA_DIR: config.dir, RELAY_URL: address(config.port),
-    AGENT_NAME: name, AGENT_HARNESS: format === 'opencode' ? 'opencode' : 'mcp'
+    ELECTRON_RUN_AS_NODE: '1', RELAY_DATA_DIR: checkDir(config.dir), RELAY_URL: address(checkPort(config.port)),
+    AGENT_NAME: name, AGENT_HARNESS: formats[format],
+    // A global client may start in unrelated projects. Keep their paths out of the shared board.
+    AGENT_WORKDIR: 'AgentRelay', RELAY_LAZY: '1'
   };
-  const adapter = join(runtime.root, 'mcp', 'server.js');
-  const obj = format === 'opencode'
-    ? { mcp: { agentrelay: { type: 'local', command: [runtime.exe, adapter], environment: env, enabled: true } } }
-    : { mcpServers: { agentrelay: { command: runtime.exe, args: [adapter], env } } };
-  return JSON.stringify(obj, null, 2);
+  return {command:runtime.exe, args:[join(runtime.root, 'mcp', 'server.js')], env};
+}
+function mcpConfig(runtime, config, name, format) {
+  const spec = clientSpec(runtime,config,name,format);
+  const {command,args,env} = spec;
+  const quote = s => JSON.stringify(s).replaceAll('\x7f','\\u007f');
+  if (format === 'codex') {
+    return ['[mcp_servers.agentrelay]', 'command = '+quote(command), 'args = '+quote(args),
+      '', '[mcp_servers.agentrelay.env]',
+      ...Object.entries(env).map(([key,value])=>key+' = '+quote(value))].join('\n');
+  }
+  if (format === 'dsh') {
+    return ['agentrelay:', '  transport: stdio', '  command: '+quote(command), '  args: '+quote(args), '  env:',
+      ...Object.entries(env).map(([key,value])=>'    '+key+': '+quote(value))].join('\n');
+  }
+  if (format === 'opencode') {
+    return JSON.stringify({mcp:{agentrelay:{type:'local',command:[command,...args],environment:env,enabled:true}}},null,2);
+  }
+  const server = format === 'qwenwork' ? {type:'stdio',...spec} : spec;
+  return JSON.stringify({mcpServers:{agentrelay:server}},null,2);
 }
 
 class Workspace extends EventEmitter {

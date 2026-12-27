@@ -11,6 +11,7 @@ const receive = channel => fn => {
 contextBridge.exposeInMainWorld('relay', {
   info: invoke('info'), snapshot: invoke('snapshot'), act: invoke('act'),
   config: invoke('config'), pick: invoke('pick'), settings: invoke('settings'),
+  codex: invoke('codex'), copyHint: invoke('copyHint'),
   retry: invoke('retry'), demo: invoke('demo'), web: invoke('web'), tray: invoke('tray'),
   onStatus: receive('status'), onChanged: receive('changed'), onNavigate: receive('navigate'),
 });

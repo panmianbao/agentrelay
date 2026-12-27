@@ -54,7 +54,7 @@ async function run() {
       config:{
         appId:'io.github.panmianbao.agentrelay',productName:'AgentRelay',directories:{output:'dist'},
         electronDist:dirname(require('electron')),npmRebuild:false,asar:true,
-        files:['main.cjs','preload.cjs','service.cjs','ui/*.html','ui/*.css','ui/*.js',
+        files:['main.cjs','preload.cjs','service.cjs','clients.cjs','ui/*.html','ui/*.css','ui/*.js',
           'assets/icon.png','assets/icon.ico','package.json'],
         afterPack:async ({appOutDir})=>{
           // extraResources normally drops node_modules. The stdio adapters

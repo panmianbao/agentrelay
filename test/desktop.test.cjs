@@ -6,6 +6,8 @@ const fs = require('node:fs/promises');
 const { join, resolve } = require('node:path');
 const { tmpdir } = require('node:os');
 const { Workspace, demo, loadSettings, saveSettings, mcpConfig, checkPort, isSelf } = require('../desktop/service.cjs');
+const { planCodex, saveCodex } = require('../desktop/clients.cjs');
+const { parse } = require('node:module').createRequire(resolve(__dirname,'../desktop/package.json'))('smol-toml');
 
 const runtime = {
   exe: process.env.TEST_RELAY_RUNTIME || process.execPath,
@@ -49,6 +51,101 @@ test('workspace settings persist locally, MCP snippets contain no secrets', asyn
   const generic = JSON.parse(mcpConfig(runtime,config,'Builder','generic')).mcpServers.agentrelay;
   assert.equal(generic.env.AGENT_NAME, 'Builder');
   assert.ok(!('RELAY_TOKEN' in generic.env));
+});
+
+test('client presets share a workspace, have distinct names and cannot inject extra TOML', async t => {
+  const {config}=await setup(t);
+  const name='评审 "甲" \\ [mcp_servers.other]';
+  const from=kind=>mcpConfig(runtime,config,name,kind);
+  const codex=parse(from('codex')).mcp_servers;
+  const qwen=JSON.parse(from('qwenwork')).mcpServers.agentrelay;
+  const open=JSON.parse(from('opencode')).mcp.agentrelay;
+  assert.deepEqual(Object.keys(codex),['agentrelay']);
+  assert.equal(codex.agentrelay.env.AGENT_NAME,name);
+  assert.equal(codex.agentrelay.env.AGENT_HARNESS,'codex');
+  assert.equal(qwen.type,'stdio');
+  assert.equal(qwen.env.AGENT_HARNESS,'qwenwork');
+  assert.equal(qwen.env.RELAY_DATA_DIR,config.dir);
+  assert.equal(qwen.env.RELAY_URL,codex.agentrelay.env.RELAY_URL);
+  assert.deepEqual([qwen.command,...qwen.args],open.command);
+  assert.equal(qwen.env.RELAY_LAZY,'1');
+  assert.equal(qwen.env.AGENT_WORKDIR,'AgentRelay');
+  assert.match(from('dsh'),/transport: stdio/);
+  assert.match(from('dsh'),/AGENT_HARNESS: "dsh"/);
+  for (const kind of ['qwenwork','codex','opencode','dsh','generic']) {
+    assert.doesNotMatch(from(kind),/RELAY_TOKEN|token\.txt/);
+  }
+  assert.throws(()=>from('__proto__'));
+  assert.throws(()=>mcpConfig(runtime,config,'new\n[section]','codex'));
+  assert.throws(()=>mcpConfig(runtime,config,'桌面用户','qwenwork'));
+});
+
+test('Codex setup preserves unrelated bytes and backs up, never replaces an existing service', async t => {
+  const {config,dir}=await setup(t);
+  const file=join(dir,'config.toml');
+  const before='# 已有设置\r\n[mcp_servers.other]\r\ncommand = "sample"\r\n';
+  await fs.writeFile(file,before);
+  const plan=(name='Codex')=>planCodex(dir,runtime,config,name);
+  const first=await plan();
+  assert.equal(first.status,'add');
+  const {backup}=await saveCodex(first);
+  assert.equal(await fs.readFile(backup,'utf8'),before);
+  const added=await fs.readFile(file,'utf8');
+  assert.ok(added.startsWith(before));
+  assert.equal(parse(added).mcp_servers.other.command,'sample');
+  assert.equal((await plan()).status,'configured');
+  assert.equal((await plan('另一个成员')).status,'conflict');
+  await assert.rejects(saveCodex(first),/变化/);
+  await assert.rejects(saveCodex(await plan('另一个成员')),/未覆盖/);
+  assert.equal(await fs.readFile(file,'utf8'),added);
+});
+
+test('Codex setup rejects malformed or concurrently edited settings and can start with no config', async t=>{
+  const {dir,config}=await setup(t);
+  const file=join(dir,'config.toml');
+  const plan=()=>planCodex(dir,runtime,config,'Codex');
+  const first=await plan();
+  await fs.writeFile(file,'[broken');
+  await assert.rejects(saveCodex(first),/变化/);
+  await assert.rejects(plan(),/安全合并/);
+  assert.equal(await fs.readFile(file,'utf8'),'[broken');
+  const added=await saveCodex(await planCodex(join(dir,'new'),runtime,config,'Codex'));
+  assert.equal(added.backup,null);
+  assert.equal(parse(await fs.readFile(join(dir,'new','config.toml'),'utf8')).mcp_servers.agentrelay.env.AGENT_NAME,'Codex');
+});
+
+test('QwenWork and Codex STDIO clients can start before Hub, then exchange, deliver and verify a task', {timeout:35000}, async t=>{
+  const { Client } = await import('@modelcontextprotocol/sdk/client/index.js');
+  const { StdioClientTransport } = await import('@modelcontextprotocol/sdk/client/stdio.js');
+  const {hub,config}=await setup(t);
+  const open=async spec=>{
+    const client=new Client({name:spec.env.AGENT_HARNESS,version:'1'});
+    t.after(()=>client.close());
+    await client.connect(new StdioClientTransport({...spec,stderr:'pipe'}));
+    assert.equal((await client.listTools()).tools.length,9);
+    return async (name,args={})=>{
+      const result=await client.callTool({name,arguments:args});
+      if (result.isError) throw new Error(result.content[0].text);
+      return JSON.parse(result.content[0].text);
+    };
+  };
+  const qwen=await open(JSON.parse(mcpConfig(runtime,config,'千问办公','qwenwork')).mcpServers.agentrelay);
+  const codex=await open(parse(mcpConfig(runtime,config,'Codex','codex')).mcp_servers.agentrelay);
+  await assert.rejects(qwen('poll_inbox'),/AgentRelay/);
+  assert.equal((await hub.open(config)).phase,'ready');
+  assert.equal((await hub.snapshot()).agents.length,0);
+  await qwen('list_agents');
+  await codex('poll_inbox');
+  const dispatch=await codex('assign_task',{to:'千问办公',title:'检查数字',description:'3 + 4'});
+  const task_id=dispatch.id;
+  assert.equal((await qwen('poll_inbox'))[0].id,task_id);
+  await qwen('update_task',{task_id,action:'accept'});
+  await qwen('update_task',{task_id,action:'start'});
+  await qwen('deliver_result',{task_id,summary:'7',verification:'3 + 4 = 7'});
+  assert.equal((await codex('poll_inbox'))[0].result.summary,'7');
+  assert.equal((await codex('update_task',{task_id,action:'verify'})).status,'verified');
+  assert.equal((await hub.snapshot()).agents.length,2);
+  assert.deepEqual(await codex('poll_inbox'),[]);
 });
 
 test('reuses only the matching Hub, detaches on close and preserves events after restart', {timeout:30000}, async t => {

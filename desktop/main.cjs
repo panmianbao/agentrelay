@@ -2,6 +2,7 @@ const { app, BrowserWindow, ipcMain, dialog, Menu, nativeImage, Tray, shell, ses
 const { join } = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { Workspace, checkDir, checkPort, demo, loadSettings, saveSettings, mcpConfig } = require('./service.cjs');
+const { planCodex, saveCodex } = require('./clients.cjs');
 
 app.setName('AgentRelay');
 app.setAppUserModelId('io.github.panmianbao.agentrelay');
@@ -16,6 +17,7 @@ const icon = join(__dirname, 'assets', 'icon.png');
 
 let win, tray, busy, pendingDir, runningDemo, abortDemo, exiting = false, closing = false;
 let config = defaults;
+let writingCodex = false;
 
 function publish(channel, value) {
   if (win && !win.isDestroyed() && !win.webContents.isDestroyed()) win.webContents.send(channel, value);
@@ -137,6 +139,34 @@ function setupIPC() {
     const snippet=mcpConfig(runtime,config,name,format);
     if (copy === true) clipboard.writeText(snippet);
     return snippet;
+  });
+  handle('codex',async (name,write)=>{
+    if (writingCodex || busy || hub.phase !== 'ready') throw new Error('请等待工作区就绪后再操作。');
+    const home=checkDir(process.env.CODEX_HOME || join(app.getPath('home'),'.codex'));
+    const active=config;
+    const plan=await planCodex(home,runtime,active,name);
+    if (!write || plan.status!=='add') return plan.status;
+    if (writingCodex) throw new Error('正在配置 Codex，请稍候。');
+    writingCodex=true;
+    try {
+      const {response}=await dialog.showMessageBox(win,{
+        title:'接入 Codex', type:'question', buttons:['添加服务','取消'],defaultId:1,cancelId:1,
+        message:'为本机 Codex 添加 AgentRelay？',
+        detail:'成员名为 '+name.trim()+'。Codex 的新会话将能查看本工作区的成员并操作任务。仅添加 agentrelay 服务，原配置如存在会在同目录备份。\n\n'+plan.file
+      });
+      if (response!==0) return 'cancelled';
+      if (active!==config || busy || hub.phase!=='ready') throw new Error('工作区已变化，请重新检查。');
+      await saveCodex(plan);
+      return 'added';
+    } finally {writingCodex=false;}
+  });
+  handle('copyHint',id=>{
+    if (id && (typeof id!=='string' || !/^task-[\w-]{1,64}$/.test(id))) throw new Error('任务编号无效。');
+    const check='请调用 AgentRelay 的 list_agents 查看成员，再用 poll_inbox 检查待办。';
+    const hint=id?'请用 AgentRelay 的 poll_inbox 查收任务 '+id+'。只处理该编号，先核对任务要求和权限，不执行其他任务。未找到时请报告，不要创建重复任务。':
+      check+'只汇报连接和待办数量，暂不执行任务。';
+    clipboard.writeText(hint);
+    return true;
   });
   handle('tray',()=>{ if (tray) win.hide(); });
   handle('demo',async()=>{
