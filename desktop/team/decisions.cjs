@@ -11,7 +11,7 @@ const read=define('read_project','先读取本项目的需求、分工和本轮�
 const ask=define('ask_owner','仅当缺少不可替代的信息时，暂停并用一句话指出需要用户补充的内容。',{question:word(400)});
 const plan=define('submit_plan','给出完整分工。owner 必须是可用成员标识。needs 是依赖的前序任务序号，从 1 开始，没有填空数组。',{
   title:word(64),goal:word(600),units:list(object({
-    title:word(100),brief:word(3000),owner:option('codex','opencode','ollama','lmstudio'),why:word(300),
+    title:word(100),brief:word(3000),owner:option('codex','opencode','ollama','lmstudio','qwenwork','dsh'),why:word(300),
     acceptance:word(800),needs:list({type:'integer',minimum:1,maximum:4},0,4)
   }),2,5)
 });
@@ -90,4 +90,4 @@ function decision(role,data,guard=()=>{}){
   return {toolset,call,directions:policy+'\n'+guidance[role],prompt:'请完成本轮工作并提交决定。实际资料在 read_project 中。',
     result:()=>answer};
 }
-module.exports={decision,validatePlan};
+module.exports={decision,validatePlan,check};

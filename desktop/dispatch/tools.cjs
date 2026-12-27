@@ -94,4 +94,4 @@ function taskTools({task,request,guard=()=>{},onRead=()=>{}}){
     return result;
   };
 }
-module.exports={tools,instructions,taskTools};
+module.exports={tools,instructions,taskTools,validate};
