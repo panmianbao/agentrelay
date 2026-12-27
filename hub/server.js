@@ -83,7 +83,21 @@ const routes = [
     send(res, 200, store.listTasks({
       agent: url.searchParams.get('agent') ?? undefined,
       status: url.searchParams.get('status') ?? undefined,
+      memory: url.searchParams.get('memory') === '1',
     }));
+  }],
+  ['GET', /^\/api\/tasks\/([\w-]+)\/memory$/, async (req,res,url,m) => {
+    const options={};
+    for (const k of ['before','after','limit']) {
+      if (!url.searchParams.has(k)) continue;
+      const value=url.searchParams.get(k);
+      if (!/^\d+$/.test(value) || url.searchParams.getAll(k).length!==1) return send(res,400,{error:'无效的分页参数。'});
+      options[k]=Number(value);
+    }
+    send(res,200,store.taskMemory(m[1],options));
+  }],
+  ['POST', /^\/api\/tasks\/([\w-]+)\/memory$/, async (req,res,url,m) => {
+    send(res,200,store.appendMemory(m[1],await readBody(req)));
   }],
   ['POST', /^\/api\/tasks\/([\w-]+)\/transition$/, async (req, res, url, m) => {
     const b = await readBody(req);

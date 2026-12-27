@@ -6,6 +6,7 @@ import { mkdirSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { assertTransition, assertActor } from './state.js';
+import { Journal } from './journal.js';
 
 const now = () => new Date().toISOString();
 const shortId = (p) => `${p}-${randomUUID().slice(0, 8)}`;
@@ -57,6 +58,7 @@ export class Store {
         ts TEXT NOT NULL
       );
     `);
+    this.journal = new Journal(this.db);
     // Local auth token, generated once, never leaves the machine.
     const tokenFile = path.join(dataDir, 'token.txt');
     if (!existsSync(tokenFile)) writeFileSync(tokenFile, randomUUID(), { encoding: 'utf8', flag: 'wx', mode: 0o600 });
@@ -180,7 +182,26 @@ export class Store {
       tasks = tasks.filter((t) => t.from_agent === filter.agent || t.to_agent === filter.agent);
     }
     if (filter.status) tasks = tasks.filter((t) => t.status === filter.status);
+    if (filter.memory) return tasks.map(t=>({...t, memory:this.journal.summary(t)}));
     return tasks;
+  }
+
+  taskMemory(id, options) {
+    const task = this.getTask(id);
+    if (!task) throw new Error('找不到该任务，请核对编号。');
+    return this.journal.read(task,options);
+  }
+
+  appendMemory(id, body) {
+    return this.#tx(()=>{
+      const task = this.getTask(id);
+      if (!task) throw new Error('找不到该任务，请核对编号。');
+      const author = typeof body.agent === 'string' && this.getAgent(body.agent);
+      if (!author) throw new Error('请先登记工作区成员。');
+      const entry=this.journal.append(task, author, body, (type, payload)=>this.#emit(type,payload));
+      this.touchAgent(author.id);
+      return entry;
+    });
   }
 
   transitionTask(id, to, agentId, extra = {}) {
@@ -298,7 +319,7 @@ export class Store {
   snapshot() {
     return {
       agents: this.listAgents(),
-      tasks: this.listTasks(),
+      tasks: this.listTasks({memory:true}),
       claims: this.listClaims(),
       decisions: this.listDecisions(),
     };

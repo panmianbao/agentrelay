@@ -9,7 +9,7 @@ const { version } = require('./package.json');
 const nsisVersion='1.2.1';
 const root=join(__dirname,'..');
 const source=[
-  'hub/server.js','hub/state.js','hub/db.js','mcp/server.js','scripts/simulate.js',
+  'hub/server.js','hub/state.js','hub/db.js','hub/journal.js','mcp/server.js','scripts/simulate.js',
   'public/index.html','public/app.js','public/style.css','LICENSE','package.json','package-lock.json'
 ];
 async function stage(dir) {

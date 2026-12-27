@@ -103,6 +103,101 @@ test('only unaccepted tasks expire, exactly once, and the event log survives a r
   } finally { copy.db.close(); }
 });
 
+test('shared notes are ordered, isolated and durable, including older deliveries and every rework round', t=>{
+  const {store,from,to,assign,dir}=setup(t);
+  const id=assign('Project A'), other=assign('Project B');
+  const third=store.registerAgent({name:'Reviewer'}).id;
+  const note=store.appendMemory(id,{agent:from,kind:'note',text:' 第一版范围 ',next_step:'核对表格'});
+  assert.equal(note.author,'Planner');
+  assert.equal(note.text,'第一版范围');
+  for (const status of ['accepted','in_progress']) store.transitionTask(id,status,to);
+  const progress=store.appendMemory(id,{agent:to,kind:'progress',percent:0,text:'已开始'});
+  assert.equal(store.taskMemory(id).memory.report.percent,0);
+  store.appendMemory(id,{agent:third,kind:'blocker',text:'还差一份表格'});
+  store.appendMemory(id,{agent:from,kind:'note',text:'准备中'});
+  assert.equal(store.taskMemory(id).memory.report.kind,'blocker');
+  store.appendMemory(id,{agent:to,kind:'progress',percent:100,text:'已补全'});
+  assert.equal(store.getTask(id).status,'in_progress');
+  assert.equal(store.taskMemory(id).memory.report.percent,100);
+  store.transitionTask(id,'delivered',to,{result:{summary:'v1'}});
+  assert.equal(store.taskMemory(id).memory.report,null);
+  store.transitionTask(id,'rework',from,{reason:'补一项'});
+  store.transitionTask(id,'in_progress',to);
+  assert.equal(store.taskMemory(id).memory.report,null);
+  store.transitionTask(id,'delivered',to,{result:{summary:'v2'}});
+  store.transitionTask(id,'verified',from);
+  const task=store.getTask(id);
+  const supplement=store.appendMemory(id,{agent:third,kind:'result',text:'第三人复核',author:'Planner',status:'rework'});
+  assert.equal(supplement.author,'Reviewer');
+  assert.deepEqual(store.getTask(id),task);
+  assert.deepEqual(store.inbox(from),[]);
+  assert.throws(()=>store.appendMemory(id,{agent:to,kind:'progress',text:'再改'}));
+  const memory=store.taskMemory(id,{limit:50});
+  assert.equal(memory.memory.count,6);
+  assert.equal(memory.task.result.summary,'v2');
+  assert.equal(memory.task.from_name,'Planner');
+  assert.deepEqual(memory.entries.filter(e=>e.result).map(e=>e.result.summary),['v1','v2']);
+  assert.deepEqual(memory.entries.filter(e=>e.reason).map(e=>e.reason),['补一项']);
+  assert.ok(memory.entries.every(e=>e.task_id===id));
+  assert.equal(store.taskMemory(other).entries.length,1);
+  assert.equal(store.taskMemory(other).memory.count,0);
+  const replay=store.taskMemory(id,{after:progress.id,limit:1});
+  assert.equal(replay.entries[0].author,'Reviewer');
+  assert.equal(replay.next_after,replay.entries[0].id);
+  const copy=new Store(dir);
+  try {assert.deepEqual(copy.taskMemory(id,{limit:50}),memory);} finally {copy.db.close();}
+});
+
+test('duplicate retries do not duplicate events, invalid input and changed retries write nothing',t=>{
+  const {store,from,to,assign,events}=setup(t);
+  const id=assign('Notes');
+  const base={agent:from,kind:'note',text:'合并内容',request_id:'id-123'};
+  const entry=store.appendMemory(id,base);
+  const count=events.length;
+  assert.ok(!('request_id' in entry));
+  assert.deepEqual(store.appendMemory(id,base),entry);
+  assert.throws(()=>store.appendMemory('task-missing',base));
+  const invalid=[{text:'不同'},{agent:'missing'},{percent:10},{text:' '},{text:123},{text:'末'.repeat(2001)},
+    {next_step:'空'.repeat(401)},{kind:'verified'},{request_id:'!/'},{kind:'progress',percent:50},
+    ...[-1,53.1,101,'50'].map(percent=>({kind:'progress',percent}))];
+  for (const patch of invalid) assert.throws(()=>store.appendMemory(id,{...base,...patch}));
+  for (const options of [{before:1,after:2},{limit:0},{limit:51},{after:-3},{before:0}]) {
+    assert.throws(()=>store.taskMemory(id,options));
+  }
+  assert.equal(events.length,count);
+  assert.equal(store.taskMemory(id).memory.count,1);
+  assert.notEqual(store.appendMemory(id,{...base,agent:to}).id,entry.id);
+  assert.equal(store.taskMemory(id).memory.count,2);
+});
+
+test('newest and incremental pages agree without duplicates during interleaved appends',t=>{
+  const {store,from,to,assign}=setup(t);
+  const id=assign('Long'), other=assign('Separate');
+  for (let i=0;i<56;i++) {
+    store.appendMemory(id,{agent:i%2?from:to,kind:'note',text:String(i)});
+    store.appendMemory(other,{agent:from,kind:'note',text:'unrelated'});
+  }
+  let page=store.taskMemory(id);
+  assert.equal(page.entries.length,15);
+  let seen=page.entries;
+  const cursor=seen.at(-1).id;
+  store.appendMemory(id,{agent:from,kind:'result',text:'after'});
+  while (page.next_before) {
+    page=store.taskMemory(id,{before:page.next_before});
+    seen=page.entries.concat(seen);
+  }
+  assert.deepEqual(seen.slice(1).map(e=>e.text),Array.from({length:56},(_,i)=>String(i)));
+  assert.equal(store.taskMemory(id,{after:cursor}).entries[0].text,'after');
+  let after=0,forward=[];
+  do {
+    const res=store.taskMemory(id,{after,limit:7});
+    forward.push(...res.entries);
+    after=res.next_after;
+  } while(after);
+  assert.deepEqual(seen,forward.slice(0,-1));
+  assert.equal(new Set(forward.map(e=>e.id)).size,58);
+});
+
 test('REST rejects missing token and client expiry while serving the local board', {timeout:15000}, async t => {
   const dir = tempData();
   const child = spawn(process.execPath, [fileURLToPath(new URL('../hub/server.js', import.meta.url))], {
@@ -137,4 +232,20 @@ test('REST rejects missing token and client expiry while serving the local board
   const transition = '/api/tasks/' + task.id + '/transition';
   assert.equal((await post(transition, {agent:'system', to:'expired'})).status, 403);
   assert.equal((await post(transition, {agent:to, to:'accepted'})).status, 200);
+  const journal='/api/tasks/'+task.id+'/memory';
+  assert.equal((await fetch(base+journal)).status,401);
+  assert.equal((await fetch(base+journal,{method:'POST',body:'{}'})).status,401);
+  assert.equal((await fetch(base+journal,{headers:{...headers,origin:'http://other.local'}})).status,403);
+  for (const q of ['?limit=0','?limit=5&limit=4','?before=x','?before=5&after=2']) {
+    assert.equal((await fetch(base+journal+q,{headers})).status,400);
+  }
+  const posts=await Promise.all(Array.from({length:20},(_,i)=>
+    post(journal,{agent:i%2?from:to,kind:'note',text:'并行 '+i,request_id:String(i)})));
+  for (const r of posts) assert.equal(r.status,200);
+  const view=await (await fetch(base+journal+'?limit=50',{headers})).json();
+  const notes=view.entries.filter(e=>e.kind==='note');
+  assert.equal(view.memory.count,20);
+  assert.equal(new Set(notes.map(n=>n.text)).size,20);
+  assert.equal(notes.filter(n=>n.author==='Worker').length,10);
+  assert.equal(view.task.status,'accepted');
 });
