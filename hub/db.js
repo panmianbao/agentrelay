@@ -210,6 +210,12 @@ export class Store {
       if (!task) throw new Error(`Unknown task: ${id}`);
       assertTransition(task.status, to);
       assertActor(task, to, agentId);
+      // Do not commit an automatic delivery based on a stale snapshot.
+      // Check the event watermark inside the same transaction as the write.
+      if (to === 'delivered' && extra.expected_last !== undefined &&
+          this.journal.read(task,{limit:1}).entries.at(-1)?.id !== extra.expected_last) {
+        throw new Error('刚收到新的共享记录，请重新读取再交付。');
+      }
       const result = to === 'delivered' ? JSON.stringify(extra.result ?? {}) : task.result ? JSON.stringify(task.result) : null;
       const reason = extra.reason ?? task.reason;
       this.db
@@ -218,10 +224,11 @@ export class Store {
       const updated = this.getTask(id);
       this.#emit(`task.${to}`, { ...updated, by: agentId });
       if (to === 'delivered') {
-        // Preserve advisory claims associated with other concurrent tasks.
+        // Text-only sessions never acquire files. Do not clear unscoped
+        // claims made by an ordinary chat under the same member name.
         const rows = this.db.prepare(
-          'SELECT path FROM claims WHERE agent_id = ? AND (task_id = ? OR task_id IS NULL)'
-        ).all(agentId, id);
+          'SELECT path FROM claims WHERE agent_id = ? AND (task_id = ? OR (? = 1 AND task_id IS NULL))'
+        ).all(agentId, id, extra.expected_last===undefined?1:0);
         this.#release(agentId, rows);
       }
       return updated;

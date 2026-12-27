@@ -310,6 +310,15 @@ class Workspace extends EventEmitter {
     if (!this.token) throw new Error('请先连接本机服务。');
     return readSnapshot(this.config.port, this.token, cursor);
   }
+  // Main process only. The closure expires when the workspace changes.
+  connection() {
+    const {serial,token,config}=this;
+    if (!token || this.phase!=='ready') throw new Error('请先连接本机服务。');
+    return (path,body)=>{
+      if(this.serial!==serial || this.token!==token || this.phase!=='ready') throw new Error('连接已变化。');
+      return api(config.port,token,path,body);
+    };
+  }
   async act(action, input = {}) {
     if (!this.token) throw new Error('请先连接本机服务。');
     const request = api.bind(null, this.config.port, this.token);
