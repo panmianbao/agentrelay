@@ -78,5 +78,6 @@ function memoryEditor(t) {
     '<label id="pct-field" hidden>实际进度（可不填）<input name="percent" type="number" min="0" max="100" step="1" disabled placeholder="0 到 100"></label></div>'+
     longInput('内容','text','例如，表格已核对，发现有两条重复报名。',true,2000,4)+
     longInput('下一步（可不填）','next_step','谁还要做什么？',false,400,2)+
-    '<small>只会新增一条记录。确认交付或验收，请使用任务页上的对应按钮。</small>';
+    '<small>'+(t.pickup?.state==='waiting'?'请选择「补充说明」。保存后 AI 会自动读这条说明并继续工作。':
+    '只会新增一条记录。确认交付或验收，请使用任务页上的对应按钮。')+'</small>';
 }

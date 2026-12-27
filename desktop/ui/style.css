@@ -367,6 +367,27 @@ dialog.task-dialog {width:730px;scrollbar-gutter:stable}
 .reported progress::-webkit-progress-bar {background:#cfe8e2;border-radius:6px}
 .reported progress::-webkit-progress-value {background:var(--accent-step);border-radius:6px}
 .note-tools {margin:15px 0;flex-wrap:wrap}
+.pickup-mode {margin:0;padding:0;border:0;min-width:0}
+.pickup-mode legend {padding:0;font-size:13px;font-weight:600;margin-bottom:7px}
+.mode-options {display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.mode-options .mode-card {display:flex;flex-direction:row;align-items:flex-start;gap:9px;margin:0;
+  padding:11px;border:1px solid var(--line);border-radius:10px;cursor:pointer;background:#fff}
+.mode-options .mode-card input {width:15px;height:15px;min-height:0;margin:3px 0 0;accent-color:var(--accent);flex:none}
+.mode-card:has(input:checked) {background:#edfaf7;border-color:#57ad9e;color:#086558}
+.mode-card small {display:block;color:var(--soft);font-size:12px;margin-top:2px}
+.pickup-hint,.pickup-status p,.pickup-status details,.pickup-settings p {font-size:12.5px;line-height:1.65;color:var(--soft);margin-top:7px}
+.pickup-status {margin-top:13px;border-radius:12px;background:#eff7ff;border:1px solid #cee2f5;padding:13px 16px}
+.pickup-status .between,.task-dialog .bottom {flex-wrap:wrap;gap:7px}
+.pickup-status :is(code,summary) {font-size:12px}
+.pickup-status .between strong {font-size:13px;color:#24577b}
+.pickup-status:is(.failed,.waiting) {border-color:#f3d7ac;background:#fff9ec}
+.pickup-status:is(.failed,.waiting) strong {color:#91410f}
+.pickup-status:is(.delivered,.closed) {background:#f6f9fc;border-color:var(--line)}
+.pickup-settings {margin-top:16px;border-top:1px solid var(--line);padding-top:15px}
+.pickup-settings .buttons {margin-top:12px}
+.pickup-status details[open] summary {margin-bottom:5px}
+.pickup-status summary {cursor:pointer}
+.pickup-warn {margin:0;padding:10px 12px;background:#fff4e6;border-radius:10px;font-size:13px;color:#8b481e}
 .note-tools code {font-size:12px;color:var(--soft)}
 #more-task {padding:12px 15px;background:#f6f8fa;border-radius:10px}
 #more-task summary {color:var(--soft)}

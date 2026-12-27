@@ -8,7 +8,7 @@ const nav={
 const empty=()=>({tasks:[],agents:[],events:[],claims:[],decisions:[]});
 let live=empty(), names=new Map(), me, state={phase:'starting'}, page='home';
 let filter='', term='', pageNo=0, directory, generation=0, syncError='';
-let loading=true, inFlight=false, pending=false, editing=false, detailId, toastTimer;
+let loading=true, inFlight=false, pending=false, editing=false, detailId, toastTimer, syncDone;
 let example, replay, player, demoBusy=false, demoError='', configuration=0;
 const limit=40;
 const ready=()=>state.phase==='ready';
@@ -72,7 +72,7 @@ function newTask() {
 function overview() {
   if (!live.agents.length && !live.events.length) return title('工作区总览','本机服务已就绪，可以开始协作。')+onboarding();
   const tasks=sortedTasks(),todo=mine();
-  const priority=tasks.find(t=>t.memory?.report?.kind==='blocker') ||
+  const priority=tasks.find(t=>['failed','waiting'].includes(t.pickup?.state)||t.memory?.report?.kind==='blocker') ||
     tasks.find(t=>possibleActions(t).length) || tasks[0];
   const recent=live.events.filter(e=>e.type!=='agent.registered');
   const cards=[
@@ -231,13 +231,17 @@ function connectionState() {
   const a=live.agents.find(a=>a.name===name);
   const conflict=a && a.harness.toLowerCase()!==clients[selected][3];
   const valid=name && name!==state.self && !conflict && !/[\x00-\x1f\x7f]/.test(name);
+  const quick=valid&&!a&&live.auto?.available&&['codex','opencode'].includes(selected);
   const label=!valid?'请更换名称':a?'成员已登记':'等待首次调用';
   const help=!valid?(conflict?'这个名字已被其他客户端使用，请给新成员另取名字。':'请填写有效的 AI 成员名。'):
-    a?'最近活动 '+stamp(a.last_seen,'long')+'。登记记录会保留，请在客户端主动查收任务。':
-    '检测到成员后，就能在这里派发任务。仅导入配置不会自动开始工作。';
+    a?'最近活动 '+stamp(a.last_seen,'long')+'。'+(PickupView.supports(a)?'派发时可直接选择自动接单。':'请在客户端主动查收任务。'):
+    quick?'可以直接登记为文字任务接单人，无需先去聊天里发指令。登记本身不启动模型。':
+      '检测到成员后，就能在这里派发任务。仅导入配置不会自动开始工作。';
   $('memberStatus').innerHTML='<div class="between"><h3>工作区成员</h3>'+pill(label,!valid?'red':a?'green':'gray')+'</div>'+
     '<p class="example">'+esc(help)+'</p><div class="buttons">'+
-    (a&&valid?button('new','派发任务','plus','primary slim',a.id):'')+button('checkClient','重新检查','refresh','slim')+'</div>';
+    (quick?button('joinPickup','登记为接单人','plus','primary slim'):'')+
+    (a&&valid?button('new','派发任务','plus','primary slim',a.id):'')+button('checkClient','重新检查','refresh','slim')+'</div>'+
+    (a&&valid?PickupView.settings(a,live.auto):'');
   document.querySelector('[data-act="copy"]').disabled=!valid;
   return !!valid;
 }
@@ -310,18 +314,29 @@ function form(action,inner,id='',remark='') {
 }
 function newAssignment(target) {
   const agents=recentMembers().filter(a=>a.id!==me?.id);
+  if(live.auto?.available&&!target)agents.sort((a,b)=>pickupOrder(a)-pickupOrder(b));
   if (target && !agents.some(a=>a.id===target)) throw new Error('该成员已变更，请重新选择。');
   if (!agents.length) {
     modal('派发任务',blank('connect','需要一位接单成员','先连接编程工具，再向它派发任务。',jump('connect','接入工具','connect','primary')));
     return;
   }
   form('assign','<label>接单成员 *<select name="to" required>'+agents.map(a=>
-    '<option value="'+esc(a.id)+'"'+(a.id===target?' selected':'')+'>'+esc(a.name)+' · '+esc(a.harness)+'</option>').join('')+'</select></label>'+
-    '<label>任务标题 *<input name="title" placeholder="例如，为日期工具补充边界测试" maxlength="120" required></label>'+
+    '<option value="'+esc(a.id)+'"'+(a.id===target?' selected':'')+'>'+esc(a.name)+
+    (PickupView.supports(a)&&live.auto?.available?' · 可自动接单':'')+'</option>').join('')+'</select></label>'+
+    '<div id="pickup-options"></div>'+
+    '<label>任务标题 *<input name="title" placeholder="例如，核对名单里有多少人报名" maxlength="120" required></label>'+
     longInput('任务说明','description','背景、限制和处理要求',false,3000)+
     longInput('相关文件','files','每行一个相对路径',false,4000,2)+
-    longInput('交付要求','deliverable','期望结果和验收方式',false,2000,2),'',
-    '以“桌面用户”名义派发。派单后请让对方查收，默认 10 分钟内未认领会超时。');
+    longInput('交付要求','deliverable','期望结果和验收方式',false,2000,2));
+  assignmentMode($('modal').querySelector('form'),true);
+}
+function pickupOrder(a){
+  return a.harness?.toLowerCase()==='codex'?0:PickupView.supports(a)?1:2;
+}
+function assignmentMode(el,reset){
+  const a=live.agents.find(x=>x.id===el.elements.to.value);
+  if(reset)$('pickup-options').innerHTML=PickupView.mode(a,live.auto,el.elements.files.value.trim()?'inbox':'auto');
+  PickupView.update(el,a,live.auto);
 }
 function detail(id,refresh=false) {
   const t=live.tasks.find(t=>t.id===id);
@@ -335,7 +350,7 @@ function detail(id,refresh=false) {
   const available=possibleActions(t);
   const history=live.events.filter(e=>(e.type.startsWith('task.') && e.payload.id===id) ||
     (e.type==='memory.added' && e.payload.task_id===id));
-  const fields=taskSummary(t,who)+
+  const fields=taskSummary(t,who)+(live.auto?.available?PickupView.session(t,live.agents.find(a=>a.id===t.to_agent)):'')+
     '<div class="note-tools between">'+(t.memory?
       '<div class="buttons">'+button('memory','补充记录','plus','primary slim',id)+
       button('share-task','复制给 AI 查看','copy','slim',id)+'</div>':
@@ -345,7 +360,8 @@ function detail(id,refresh=false) {
     field('任务说明',t.description||t.title)+field('交付要求',t.deliverable)+filesList(t.files)+
     field('核对方法',t.result?.verification)+filesList(t.result?.changed_files)+'</details>'+
     journalList(history,who,journalView);
-  const pickup=['assigned','rework'].includes(t.status) && t.to_agent!==me?.id;
+  const pickup=['assigned','rework'].includes(t.status) && t.to_agent!==me?.id &&
+    !['queued','running','waiting'].includes(t.pickup?.state);
   modal('任务进展',fields,button('task-events','查看完整过程','clock','link',id)+
     (pickup?button('hint','复制查收指令','copy','primary',id):'')+
     available.map((action,i)=>button(action,actions[action],'',i===available.length-1?'primary':'',id)).join('')+
@@ -439,8 +455,12 @@ async function runDemo() {
 async function sync() {
   if (!ready()) return;
   pending=true;
-  if (inFlight) return;
+  // A submitted form needs the *next* snapshot even when a background
+  // refresh started just before the server created the new task.
+  if (inFlight) return syncDone;
   inFlight=true;
+  let complete;
+  syncDone=new Promise(done=>{complete=done;});
   try {
     while (pending && ready()) {
       pending=false;
@@ -467,7 +487,8 @@ async function sync() {
           if (page==='tasks' || page==='events') results();
           if (page==='connect') connectionState();
         }
-        if ($('modal').open && current && data.events.some(e=>e.payload.id===current.id || e.payload.task_id===current.id)) {
+        if ($('modal').open && current && (data.events.some(e=>e.payload.id===current.id || e.payload.task_id===current.id) ||
+            JSON.stringify(current.pickup)!==JSON.stringify(data.tasks.find(t=>t.id===current.id)?.pickup))) {
           detail(current.id,true);
         }
       } catch (err) {
@@ -477,7 +498,7 @@ async function sync() {
         problem(err);
       }
     }
-  } finally {inFlight=false;}
+  } finally {inFlight=false;complete();}
 }
 function status(next) {
   state={...state,...next};
@@ -506,7 +527,25 @@ async function act(action,data) {
     }
     if (action==='assign') {
       go('tasks');
-      toast('已派发给 '+who(result.to_agent)+'。可在任务详情复制查收指令。');
+      if(result.automatic&&live.tasks.some(t=>t.id===result.id))detail(result.id);
+      const issue=live.tasks.find(t=>t.id===result.id)?.pickup?.problem;
+      toast(issue||(result.pickupError?'任务已派发，但自动接单未启动。请查看原任务，不要重复派发。':
+        result.automatic?'已派发给 '+who(result.to_agent)+'，无需另发查收指令。':
+        '已放入 '+who(result.to_agent)+' 的收件箱，等待对方查收。'),!!result.pickupError||!!issue);
+      return;
+    }
+    if(['retryPickup','stopPickup'].includes(action)){
+      if(live.tasks.some(t=>t.id===data.id))detail(data.id);
+      toast(action==='retryPickup'?'已重新排队，无需再发指令。':'自动处理已停止，记录会保留。');
+      return;
+    }
+    if(action==='armPickup'||action==='connectPickup'){
+      toast(action==='connectPickup'?'已连接 OpenCode。免费额度以实际请求为准。':
+        data.enabled?'本次运行可以自动接收新任务。':'已经停止接收其他 AI 的任务。');
+      return;
+    }
+    if(action==='joinPickup'){
+      toast('已登记 '+result.name+'，现在可以派发文字任务。');
       return;
     }
     if (action==='claim' && result.conflicts?.length) {
@@ -525,6 +564,33 @@ async function click(key,value) {
     case 'page': pageNo=Number(value);results();$('body').scrollTop=0;return;
     case 'clear': return go(page);
     case 'new': return newAssignment(value);
+    case 'joinPickup': return act('joinPickup',{name:$('agentName').value,driver:selected});
+    case 'stopPickup': return act('stopPickup',{id:value});
+    case 'retryPickup': {
+      const t=live.tasks.find(t=>t.id===value);
+      const a=live.agents.find(a=>a.id===t?.to_agent);
+      if(!PickupView.supports(a))throw Error('成员记录已变化，请刷新。');
+      modal('启动自动接单','<input type="hidden" name="id" value="'+esc(value)+'">'+field('任务',t.title)+
+        '<p>'+esc(PickupView.explain(a))+' 将开启专用会话读取本任务的文字记录，必要时会启动客户端。</p>',
+        button('detail','返回任务','','',value)+'<button type="submit" class="btn primary">启动自动接单</button>','retryPickup');
+      return;
+    }
+    case 'connectPickup':
+      toast('正在连接 OpenCode，首次连接会启动客户端。');
+      return act('connectPickup',{});
+    case 'disarm': return act('armPickup',{id:value,enabled:false});
+    case 'arm': {
+      const a=live.agents.find(a=>a.id===value);
+      if(!PickupView.supports(a))throw Error('成员记录已变化，请刷新。');
+      modal('接收其他 AI 派来的任务','<input type="hidden" name="id" value="'+esc(value)+'">'+
+        '<p>'+esc(a.name)+' 会自动接手其他 AI 新派给它的文字任务。每项可在补充资料或退回时继续，最多 5 轮。收至托盘仍有效。</p>'+
+        '<label>接多少项？<select name="scope"><option value="three">先接 3 项</option>'+
+        '<option value="session">本次连接期间持续接收</option></select></label>'+
+        '<p class="pickup-warn">'+esc(PickupView.explain(a))+' 本机成员共用工作区，只有在信任所有已接入工具时才开启。不会处理旧任务或自动替你验收。</p>'+
+        '<small>可以在这里随时停止。退出或切换工作区后会关闭。</small>',
+        button('dismiss','取消')+'<button type="submit" class="btn primary">本次开启</button>','armPickup');
+      return;
+    }
     case 'dismiss': return $('modal').close();
     case 'detail': return detail(value);
     case 'older': {
@@ -625,6 +691,10 @@ document.addEventListener('submit',async e=>{
       return;
     }
     const input=Object.fromEntries(new FormData(form));
+    if(form.dataset.action==='assign'&&input.mode==='auto'&&form.elements.files?.value.trim()){
+      throw Error('你已填写相关文件。请选择「只放收件箱」并保留文件，或清空文件后再自动接单。');
+    }
+    if(form.dataset.action==='armPickup')input.enabled=true;
     if (typeof input.files==='string') input.files=input.files.split(/\r?\n/).map(v=>v.trim()).filter(Boolean);
     await act(form.dataset.action,input);
   } catch (err) {problem(err);}
@@ -636,6 +706,9 @@ document.addEventListener('input',e=>{
   if (e.target.id==='agentName') { aliases[selected]=e.target.value; preview().catch(problem); }
 });
 document.addEventListener('change',e=>{
+  if(e.target.form?.dataset.action==='assign'&&['mode','to'].includes(e.target.name)){
+    assignmentMode(e.target.form,e.target.name==='to');
+  }
   if (e.target.id==='journal-filter' && detailId) {
     journalView={filter:e.target.value,limit:8};
     detail(detailId,true);

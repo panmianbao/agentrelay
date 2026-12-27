@@ -40,10 +40,28 @@ globalThis.TaskStory=(()=>{
       }
       if (suggestion) next=suggestion;
     }
+    const run=t.pickup;
+    if(!done&&!reviewing&&!stopped&&run){
+      if(run.state==='queued'){
+        now='等 '+to+' 自动开始';next='已排队，无需再去聊天里查收。';
+      }else if(run.state==='running'){
+        now=run.session?to+' 正在处理':'正在连接 '+to;
+        next='可以收至托盘，结果会自动回到这项任务。';
+        if(blocked&&current?.kind==='note')what=current.author+' · '+current.text;
+      }else if(run.state==='waiting'){
+        now=to+' 在等补充资料';
+        next=(suggestion?suggestion+' ':'')+'点「补充记录」写一条说明，保存后会自动继续。';
+      }else if(run.state==='failed'){
+        now=to+' 的自动处理已暂停';what=run.problem;next='查看任务详情后可以重试。';
+      }else if(run.state==='stopped'){
+        now='自动处理已停止';next='可以重新启动，或由接单方手动处理。';
+      }
+    }
     const labels=stages.slice();
     if(t.status==='rework') labels[2]='待修改';
     if(stopped) labels[0]=t.status==='expired'?'已超时':'未接手';
-    return {now, what, next, pct, stopped, done, blocked, labels,
+    const attention=blocked&&!['queued','running'].includes(run?.state)||['failed','waiting'].includes(run?.state);
+    return {now, what, next, pct, stopped, done, blocked:attention, labels,
       stage:phases[t.status] || 0, date:date(t), report, latest};
   }
   function line(entry) {
