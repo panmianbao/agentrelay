@@ -3,6 +3,7 @@ const { join } = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { Workspace, checkDir, checkPort, demo, loadSettings, saveSettings, mcpConfig } = require('./service.cjs');
 const { planCodex, saveCodex } = require('./clients.cjs');
+const { TrayPanel, launchIntent } = require('./tray.cjs');
 
 app.setName('AgentRelay');
 app.setAppUserModelId('io.github.panmianbao.agentrelay');
@@ -18,6 +19,9 @@ const icon = join(__dirname, 'assets', 'icon.png');
 let win, tray, busy, pendingDir, runningDemo, abortDemo, exiting = false, closing = false;
 let config = defaults;
 let writingCodex = false;
+const intent=launchIntent(process.argv.slice(1));
+let resume=null, lastDemo=null;
+const panel=new TrayPanel(createWindow,show);
 
 function publish(channel, value) {
   if (win && !win.isDestroyed() && !win.webContents.isDestroyed()) win.webContents.send(channel, value);
@@ -32,10 +36,14 @@ function setupTray() {
   const img = nativeImage.createFromPath(icon).resize({width:32,height:32});
   tray = new Tray(img);
   tray.setToolTip('AgentRelay · AI 编程协作看板');
-  tray.on('click',show);
+  tray.on('double-click',()=>panel.open());
   tray.setContextMenu(Menu.buildFromTemplate([
-    { label:'显示 AgentRelay', click:show },
-    { label:'工作区设置', click:()=>{show();publish('relay:navigate','settings');} },
+    { label:'显示 AgentRelay', click:()=>panel.open() },
+    { label:'工作区设置', click:()=>{
+      resume={page:'settings'};
+      if (panel.view && panel.ready) publish('relay:navigate','settings');
+      panel.open();
+    } },
     { type:'separator' },
     { label:'退出 AgentRelay', click:()=>app.quit() }
   ]));
@@ -57,9 +65,15 @@ function createWindow() {
   win.webContents.on('before-input-event',(e,input)=>{
     if (input.type === 'keyDown' && input.control && input.key.toLowerCase() === 'q') app.quit();
   });
-  win.once('ready-to-show',show);
-  win.on('closed',()=>{win=null;});
-  return win.loadFile(page);
+  const view=win;
+  view.on('closed',()=>{if(win===view)win=null;});
+  view.loadFile(page).catch(()=>{
+    if (!view.isDestroyed() && !panel.parked && !closing) {
+      dialog.showErrorBox('AgentRelay','无法打开本地看板，请重启应用。');
+      app.quit();
+    }
+  });
+  return view;
 }
 async function connect(next, persist = false) {
   if (busy || closing) throw new Error('正在切换工作区，请稍候。');
@@ -115,7 +129,7 @@ function setupIPC() {
     publish('relay:status',s);
   });
   hub.on('changed',()=>publish('relay:changed'));
-  handle('info',()=>({ ...hub.info(), defaults, version:app.getVersion(), canHide:!!tray }));
+  handle('info',()=>({ ...hub.info(), defaults, version:app.getVersion(), canHide:!!tray, resume, lastDemo }));
   handle('snapshot',cursor=>hub.snapshot(cursor));
   handle('act',(action,fields)=>hub.act(action,fields));
   handle('retry',()=>connect(config));
@@ -168,12 +182,17 @@ function setupIPC() {
     clipboard.writeText(hint);
     return true;
   });
-  handle('tray',()=>{ if (tray) win.hide(); });
+  handle('tray',state=>{
+    if (!tray) throw new Error('托盘暂不可用。');
+    if (busy || writingCodex || runningDemo) throw new Error('请等当前操作完成后再收至托盘。');
+    resume=state;
+    panel.park();
+  });
   handle('demo',async()=>{
     if (runningDemo) return runningDemo;
     abortDemo = new AbortController();
     runningDemo = demo(runtime,abortDemo.signal);
-    try { return await runningDemo; } finally { runningDemo=null; abortDemo=null; }
+    try { lastDemo=await runningDemo;return lastDemo; } finally { runningDemo=null; abortDemo=null; }
   });
 }
 
@@ -181,26 +200,31 @@ async function boot() {
   Menu.setApplicationMenu(null);
   session.defaultSession.setPermissionRequestHandler((_wc,_permission,done)=>done(false));
   session.defaultSession.setPermissionCheckHandler(()=>false);
-  try { setupTray(); } catch { /* Closing the window still exits normally. */ }
+  try { setupTray(); } catch {
+    tray?.destroy();
+    tray=null;
+    if (intent==='tray') {app.quit();return;}
+  }
   setupIPC();
   let failure;
   try { config=await loadSettings(profile,defaults); } catch (e) { failure=e.message; }
   hub.config = config;
   if (failure) hub.status('offline',failure);
   else hub.status('starting');
-  await createWindow();
+  panel.start(intent==='tray');
   if (!failure && !closing) await connect(config);
 }
-if (!app.requestSingleInstanceLock()) {
+if (intent==='worker' || intent==='probe' || !app.requestSingleInstanceLock({intent})) {
   app.quit();
 } else {
-  app.on('second-instance',show);
-  app.on('window-all-closed',()=>app.quit());
+  app.on('second-instance',(_event,_argv,_cwd,data)=>panel.secondInstance(data));
+  app.on('window-all-closed',()=>{if(!panel.parked)app.quit();});
   app.on('before-quit',e=>{
     if (exiting) return;
     e.preventDefault();
     if (closing) return;
     closing=true;
+    panel.closing=true;
     tray?.destroy();
     tray=null;
     abortDemo?.abort();
@@ -210,7 +234,7 @@ if (!app.requestSingleInstanceLock()) {
     })().finally(()=>{exiting=true;app.quit();});
   });
   app.whenReady().then(boot).catch(err=>{
-    dialog.showErrorBox('AgentRelay 启动失败', String(err.message).slice(0,360));
+    if (intent!=='tray') dialog.showErrorBox('AgentRelay 启动失败', String(err.message).slice(0,360));
     app.quit();
   });
 }

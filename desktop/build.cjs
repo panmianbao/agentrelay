@@ -54,7 +54,7 @@ async function run() {
       config:{
         appId:'io.github.panmianbao.agentrelay',productName:'AgentRelay',directories:{output:'dist'},
         electronDist:dirname(require('electron')),npmRebuild:false,asar:true,
-        files:['main.cjs','preload.cjs','service.cjs','clients.cjs','ui/*.html','ui/*.css','ui/*.js',
+        files:['main.cjs','preload.cjs','service.cjs','clients.cjs','tray.cjs','ui/*.html','ui/*.css','ui/*.js',
           'assets/icon.png','assets/icon.ico','package.json'],
         afterPack:async ({appOutDir})=>{
           // extraResources normally drops node_modules. The stdio adapters
@@ -70,6 +70,7 @@ async function run() {
         toolsets:{winCodeSign:'1.1.0',nsis:nsisVersion},
         win:{icon:'assets/icon.ico',artifactName:'AgentRelay-'+version+'-win-x64.zip'},
         nsis:{
+          include:join(__dirname,'shortcuts.nsh'),
           oneClick:true,perMachine:false,packElevateHelper:false,createDesktopShortcut:true,createStartMenuShortcut:true,
           deleteAppDataOnUninstall:false,runAfterFinish:true,
           artifactName:'AgentRelay-Setup-'+version+'-x64.exe'

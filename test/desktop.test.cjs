@@ -7,12 +7,87 @@ const { join, resolve } = require('node:path');
 const { tmpdir } = require('node:os');
 const { Workspace, demo, loadSettings, saveSettings, mcpConfig, checkPort, isSelf } = require('../desktop/service.cjs');
 const { planCodex, saveCodex } = require('../desktop/clients.cjs');
+const { TrayPanel, launchIntent } = require('../desktop/tray.cjs');
 const { parse } = require('node:module').createRequire(resolve(__dirname,'../desktop/package.json'))('smol-toml');
 
 const runtime = {
   exe: process.env.TEST_RELAY_RUNTIME || process.execPath,
   root: process.env.TEST_RELAY_ROOT || resolve(__dirname, '..')
 };
+
+function testPanel() {
+  const created=[],shown=[];
+  const panel=new TrayPanel(()=>{
+    const view=new (require('node:events').EventEmitter)();
+    view.hide=()=>{view.hidden=true;};
+    view.isDestroyed=()=>!!view.destroyed;
+    view.destroy=()=>{view.destroyed=true;view.emit('closed');};
+    created.push(view);
+    return view;
+  },view=>shown.push(view));
+  return {created,shown,panel};
+}
+test('background entry points never request a visible dashboard',()=>{
+  assert.equal(launchIntent(['C:\\a b\\resources\\relay\\mcp\\server.js']),'worker');
+  assert.equal(launchIntent(['D:/test/hub/server.js','--show-agentrelay']),'worker');
+  assert.equal(launchIntent(['scripts/simulate.js']),'worker');
+  assert.equal(launchIntent(['--version']),'probe');
+  assert.equal(launchIntent(['--tray']),'tray');
+  assert.equal(launchIntent([]),'normal');
+  const {panel,created,shown}=testPanel();
+  panel.start(true);
+  for (let i=0;i<50;i++) {
+    for (const intent of ['normal','tray','worker','probe',undefined]) panel.secondInstance({intent});
+  }
+  assert.equal(created.length,0);
+  panel.secondInstance({intent:launchIntent(['--show-agentrelay'])});
+  assert.equal(created.length,1);
+  created[0].emit('ready-to-show');
+  assert.equal(shown.length,1);
+});
+test('tray mode removes the native panel; repeated launches remain silent until an explicit restore',async()=>{
+  const {panel,created,shown}=testPanel();
+  panel.start(false);
+  created[0].emit('ready-to-show');
+  panel.park();
+  assert.equal(created[0].hidden,true);
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(created[0].destroyed,true);
+  assert.equal(panel.view,null);
+  for (const intent of ['normal','tray','worker','probe',undefined]) panel.secondInstance({intent});
+  assert.equal(shown.length,1);
+  assert.equal(created.length,1);
+  panel.open();
+  created[1].emit('ready-to-show');
+  assert.deepEqual(shown,[created[0],created[1]]);
+});
+test('late renderer readiness, early restore and repeated requests cannot revive a closed panel',async()=>{
+  const pending=testPanel();
+  pending.panel.start(false);
+  pending.panel.park();
+  pending.created[0].emit('ready-to-show');
+  pending.panel.open();
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(pending.shown.length,1);
+  assert.equal(pending.created[0].isDestroyed(),false);
+  const {panel,created,shown}=testPanel();
+  panel.start(false);
+  panel.park();
+  created[0].emit('ready-to-show');
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(shown.length,0);
+  panel.open();
+  created[1].emit('ready-to-show');
+  panel.park();
+  panel.open();
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(created.length,2);
+  assert.equal(created[1].isDestroyed(),false);
+  panel.closing=true;
+  const count=shown.length;
+  panel.secondInstance({intent:'show'});
+  assert.equal(shown.length,count);
+});
 
 async function setup(t) {
   const dir = await fs.mkdtemp(join(tmpdir(), 'AgentRelay 复测 '));

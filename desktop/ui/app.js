@@ -263,7 +263,7 @@ function settingsPage() {
       (!ready()?button('retry','重新连接','refresh','','',state.phase==='starting'):'')+'</div></form></section>'+
     '<div class="stack"><section class="panel padded guidebook"><h2>使用说明</h2><h3>关闭与托盘</h3>'+
     '<p>点窗口右上角的 × 或按 Ctrl + Q 退出。退出只停止桌面端启动的服务。'+
-    (state.canHide?'需要保持连接时，点击顶部「收至托盘」，再点托盘图标恢复。':'')+'</p>'+
+    (state.canHide?'点「收至托盘」后服务继续运行。双击托盘图标，或右键选择「显示 AgentRelay」恢复。':'')+'</p>'+
     '<h3>工具连接</h3><p>切换端口、数据目录或移动程序后，请重新复制客户端配置，再重启客户端。</p>'+
     '<h3>保留数据</h3><p>备份前先退出使用该工作区的服务，复制整个数据目录。请妥善保管其中的令牌文件。</p></section>'+
     '<div class="footnote">'+icon('shield',16)+'仅监听本机 127.0.0.1，请勿转发端口。</div></div></div>';
@@ -482,7 +482,10 @@ async function click(key,value) {
     case 'event': return eventDetail(value);
     case 'sync': return sync();
     case 'web': return relay.web();
-    case 'tray': return relay.tray();
+    case 'tray': return relay.tray({
+      page:page==='history'?'events':page,filter,term,pageNo,selected,aliases,
+      exampleIndex:example?.index,dir:page==='settings'?directory:null,port:$('port')?.value
+    });
     case 'retry': return relay.retry();
     case 'run': return runDemo();
     case 'copy': return preview(true);
@@ -579,5 +582,22 @@ let debounce;
 relay.onChanged(()=>{
   if (!debounce) debounce=setTimeout(()=>{debounce=null;sync();},70);
 });
-relay.info().then(status).catch(err=>{$('body').textContent='连接应用失败，请重启 AgentRelay。';problem(err);});
+relay.info().then(info=>{
+  const saved=info.resume;
+  if (saved && Object.hasOwn(nav,saved.page)) {
+    page=saved.page;
+    filter=saved.filter||'';term=saved.term||'';pageNo=saved.pageNo||0;
+    if (Object.hasOwn(clients,saved.selected)) selected=saved.selected;
+    for (const key of Object.keys(clients)) if (typeof saved.aliases?.[key]==='string') aliases[key]=saved.aliases[key];
+  }
+  if (info.lastDemo) {
+    example=new Player(info.lastDemo,true);
+    example.index=Math.min(saved?.exampleIndex??0,example.events.length-1);
+  }
+  status(info);
+  if (page==='settings' && saved?.dir) {
+    $('directory').textContent=directory=saved.dir;
+    $('port').value=saved.port??info.port;
+  }
+}).catch(err=>{$('body').textContent='连接应用失败，请重启 AgentRelay。';problem(err);});
 })();
