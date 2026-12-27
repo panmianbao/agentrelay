@@ -111,12 +111,10 @@ server.registerTool('deliver_result', {
   },
 }, wrap(async (a) => {
   const me = await ensureRegistered();
-  const task = await hub('POST', `/api/tasks/${a.task_id}/transition`, {
+  return hub('POST', `/api/tasks/${a.task_id}/transition`, {
     to: 'delivered', agent: me,
     result: { summary: a.summary, changed_files: a.changed_files ?? [], verification: a.verification ?? '' },
   });
-  await hub('POST', '/api/claims/release', { agent: me }); // auto-release claims on delivery
-  return task;
 }));
 
 server.registerTool('claim_files', {
@@ -125,12 +123,12 @@ server.registerTool('claim_files', {
 }, wrap(async (a) => hub('POST', '/api/claims', { agent: await ensureRegistered(), paths: a.paths, task_id: a.task_id })));
 
 server.registerTool('release_files', {
-  description: 'Release your file claims (all, or the listed paths). Delivery releases automatically.',
+  description: 'Release your file claims (all, or the listed paths). Delivery releases unscoped claims and claims tied to that task.',
   inputSchema: { paths: z.array(z.string()).optional() },
 }, wrap(async (a) => hub('POST', '/api/claims/release', { agent: await ensureRegistered(), paths: a.paths })));
 
 server.registerTool('log_decision', {
-  description: 'Record a long-lived collaboration decision (e.g. "API format fixed to X") so other agents can query it later. Context is not shared between agents — decisions are.',
+  description: 'Record a long-lived collaboration decision (e.g. "API format fixed to X") for the dashboard and local API. Context is not shared between agents — decisions are.',
   inputSchema: { text: z.string() },
 }, wrap(async (a) => hub('POST', '/api/decisions', { agent: await ensureRegistered(), text: a.text })));
 

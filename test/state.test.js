@@ -35,5 +35,6 @@ test('actor enforcement: worker vs requester', () => {
   assert.throws(() => assertActor(task, 'accepted', 'planner'), /not the owner/);
   assert.doesNotThrow(() => assertActor(task, 'verified', 'planner'));
   assert.throws(() => assertActor(task, 'verified', 'builder'), /not the requester/);
-  assert.doesNotThrow(() => assertActor(task, 'expired', 'anyone'));
+  assert.throws(() => assertActor(task, 'expired', 'anyone'), /not the system/);
+  assert.doesNotThrow(() => assertActor(task, 'expired', 'system'));
 });

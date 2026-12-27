@@ -38,8 +38,8 @@ export const ACTOR = {
 
 export function assertActor(task, to, agentId) {
   const role = ACTOR[to];
-  if (role === 'system') return;
-  const expected = role === 'owner' ? task.to_agent : task.from_agent;
+  if (!role) throw new Error('Unknown transition role');
+  const expected = role === 'system' ? 'system' : role === 'owner' ? task.to_agent : task.from_agent;
   if (agentId !== expected) {
     throw new Error(`Agent ${agentId} is not the ${role} of task ${task.id} (expected ${expected})`);
   }

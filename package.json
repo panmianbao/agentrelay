@@ -11,7 +11,7 @@
     "hub": "node hub/server.js",
     "mcp": "node mcp/server.js",
     "sim": "node scripts/simulate.js",
-    "test": "node --test test/state.test.js"
+    "test": "node --test test/state.test.js test/hub.test.js"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.12.0",

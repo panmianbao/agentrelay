@@ -28,20 +28,33 @@ const send = (res, code, body) => {
 
 const readBody = async (req) => {
   const chunks = [];
-  for await (const c of req) chunks.push(c);
+  let total = 0;
+  for await (const c of req) {
+    total += c.length;
+    if (total > 1024 * 1024) throw new Error('Request body exceeds 1 MiB');
+    chunks.push(c);
+  }
   if (!chunks.length) return {};
-  return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+  const data = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+  if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('Expected a JSON object');
+  return data;
 };
 
 const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml' };
 
 async function serveStatic(res, url) {
   const rel = url.pathname === '/' ? 'index.html' : url.pathname.slice(1);
+  if (!['index.html', 'style.css', 'app.js'].includes(rel)) return send(res, 404, { error: 'not found' });
   const file = path.join(ROOT, 'public', rel);
-  if (!file.startsWith(path.join(ROOT, 'public'))) return send(res, 403, { error: 'forbidden' });
   try {
     let content = await readFile(file, 'utf8');
-    if (rel === 'index.html') content = content.replace('{{TOKEN}}', store.token);
+    if (rel === 'index.html') {
+      content = content.replace('{{TOKEN}}', () => encodeURIComponent(store.token));
+      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('Referrer-Policy', 'no-referrer');
+      res.setHeader('Content-Security-Policy',
+        "default-src 'self'; connect-src 'self' ws://" + url.host + "; frame-ancestors 'none'; base-uri 'none'; object-src 'none'");
+    }
     res.writeHead(200, { 'content-type': `${MIME[path.extname(file)] ?? 'application/octet-stream'}; charset=utf-8` });
     res.end(content);
   } catch {
@@ -71,17 +84,19 @@ const routes = [
   ['POST', /^\/api\/tasks\/([\w-]+)\/transition$/, async (req, res, url, m) => {
     const b = await readBody(req);
     if (!b.to || !b.agent) return send(res, 400, { error: 'to and agent are required' });
+    if (b.to === 'expired') return send(res, 403, { error: 'Only the Hub may expire tasks' });
     send(res, 200, store.transitionTask(m[1], b.to, b.agent, b));
   }],
   ['GET', /^\/api\/inbox\/([\w-]+)$/, async (req, res, url, m) => send(res, 200, store.inbox(m[1]))],
   ['POST', /^\/api\/claims$/, async (req, res) => {
     const b = await readBody(req);
-    if (!b.agent || !Array.isArray(b.paths)) return send(res, 400, { error: 'agent and paths[] are required' });
+    if (!b.agent || !Array.isArray(b.paths) || !b.paths.every(p => typeof p === 'string' && p.trim())) return send(res, 400, { error: 'agent and paths[] are required' });
     send(res, 200, store.claimFiles(b.agent, b.paths, b.task_id ?? null));
   }],
   ['POST', /^\/api\/claims\/release$/, async (req, res) => {
     const b = await readBody(req);
     if (!b.agent) return send(res, 400, { error: 'agent is required' });
+    if (b.paths != null && !Array.isArray(b.paths)) return send(res, 400, { error: 'Expected paths[]' });
     send(res, 200, store.releaseFiles(b.agent, b.paths ?? null));
   }],
   ['GET', /^\/api\/claims$/, async (req, res) => send(res, 200, store.listClaims())],
@@ -97,11 +112,25 @@ const routes = [
   ['GET', /^\/api\/state$/, async (req, res) => send(res, 200, store.snapshot())],
 ];
 
+// The board receives a local token. Accept only the intended loopback host
+// and, for browser requests, the same origin as the board.
+function localURL(req) {
+  const host = req.headers.host;
+  const port = req.socket.localPort;
+  const suffix = port === 80 ? '' : ':' + port;
+  if (host !== HOST + suffix && host !== 'localhost' + suffix) return null;
+  const origin = 'http://' + host;
+  if (req.headers.origin && req.headers.origin !== origin) return null;
+  const url = new URL(req.url, origin);
+  return url.origin === origin ? url : null;
+}
+
 const server = http.createServer(async (req, res) => {
-  const url = new URL(req.url, `http://${HOST}:${PORT}`);
   try {
+    const url = localURL(req);
+    if (!url) return send(res, 403, { error: 'Use the local board address' });
     if (url.pathname.startsWith('/api/')) {
-      const token = req.headers['x-relay-token'] ?? url.searchParams.get('token');
+      const token = req.headers['x-relay-token'];
       if (token !== store.token) return send(res, 401, { error: 'invalid token' });
       for (const [method, pattern, handler] of routes) {
         const m = url.pathname.match(pattern);
@@ -116,8 +145,9 @@ const server = http.createServer(async (req, res) => {
 });
 
 server.on('upgrade', (req, socket, head) => {
-  const url = new URL(req.url, `http://${HOST}:${PORT}`);
-  if (url.pathname !== '/ws' || url.searchParams.get('token') !== store.token) {
+  let url;
+  try { url = localURL(req); } catch { socket.destroy(); return; }
+  if (!url || url.pathname !== '/ws' || url.searchParams.get('token') !== store.token) {
     socket.destroy();
     return;
   }
@@ -130,7 +160,7 @@ const sweeper = setInterval(() => {
 sweeper.unref();
 
 server.listen(PORT, HOST, () => {
-  console.log(`[AgentRelay] hub    http://${HOST}:${PORT}`);
-  console.log(`[AgentRelay] board  http://${HOST}:${PORT}/  (token auto-injected)`);
+  console.log(`[AgentRelay] hub    http://${HOST}:${server.address().port}`);
+  console.log(`[AgentRelay] board  http://${HOST}:${server.address().port}/  (token auto-injected)`);
   console.log(`[AgentRelay] token  ${path.join(DATA_DIR, 'token.txt')}`);
 });

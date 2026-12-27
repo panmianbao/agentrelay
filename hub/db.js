@@ -59,9 +59,12 @@ export class Store {
     `);
     // Local auth token, generated once, never leaves the machine.
     const tokenFile = path.join(dataDir, 'token.txt');
-    if (!existsSync(tokenFile)) writeFileSync(tokenFile, randomUUID(), 'utf8');
+    if (!existsSync(tokenFile)) writeFileSync(tokenFile, randomUUID(), { encoding: 'utf8', flag: 'wx', mode: 0o600 });
     this.token = readFileSync(tokenFile, 'utf8').trim();
+    if (!this.token) throw new Error('Empty token.txt: start with a fresh data directory');
   }
+
+  #pending = [];
 
   #emit(type, payload) {
     const ts = now();
@@ -69,20 +72,24 @@ export class Store {
       .prepare('INSERT INTO events (ts, type, payload) VALUES (?, ?, ?)')
       .run(ts, type, JSON.stringify(payload));
     const event = { id: Number(info.lastInsertRowid), ts, type, payload };
-    this.onEvent(event);
+    this.#pending.push(event);
     return event;
   }
 
   #tx(fn) {
     this.db.exec('BEGIN');
+    let out;
     try {
-      const out = fn();
+      out = fn();
       this.db.exec('COMMIT');
-      return out;
     } catch (err) {
+      this.#pending.length = 0;
       this.db.exec('ROLLBACK');
       throw err;
     }
+    // Notify the board after the entire operation has committed.
+    for (const event of this.#pending.splice(0)) this.onEvent(event);
+    return out;
   }
 
   touchAgent(agentId) {
@@ -189,6 +196,13 @@ export class Store {
         .run(to, result, reason, now(), id);
       const updated = this.getTask(id);
       this.#emit(`task.${to}`, { ...updated, by: agentId });
+      if (to === 'delivered') {
+        // Preserve advisory claims associated with other concurrent tasks.
+        const rows = this.db.prepare(
+          'SELECT path FROM claims WHERE agent_id = ? AND (task_id = ? OR task_id IS NULL)'
+        ).all(agentId, id);
+        this.#release(agentId, rows);
+      }
       return updated;
     });
   }
@@ -205,6 +219,8 @@ export class Store {
 
   claimFiles(agentId, paths, taskId = null) {
     return this.#tx(() => {
+      if (!this.getAgent(agentId)) throw new Error('Unknown agent');
+      if (taskId && !this.getTask(taskId)) throw new Error('Unknown task');
       const claimed = [];
       const conflicts = [];
       for (const p of paths) {
@@ -230,11 +246,16 @@ export class Store {
       const rows = paths
         ? paths.map((p) => this.db.prepare('SELECT * FROM claims WHERE path = ? AND agent_id = ?').get(p, agentId)).filter(Boolean)
         : this.db.prepare('SELECT * FROM claims WHERE agent_id = ?').all(agentId);
-      for (const r of rows) this.db.prepare('DELETE FROM claims WHERE path = ?').run(r.path);
-      const released = rows.map((r) => r.path);
-      if (released.length) this.#emit('claim.released', { agent_id: agentId, paths: released });
-      return { released };
+      return this.#release(agentId, rows);
     });
+  }
+
+  #release(agentId, rows) {
+    const released = [...new Set(rows.map((r) => r.path))];
+    const del = this.db.prepare('DELETE FROM claims WHERE path = ? AND agent_id = ?');
+    for (const p of released) del.run(p, agentId);
+    if (released.length) this.#emit('claim.released', { agent_id: agentId, paths: released });
+    return { released };
   }
 
   listClaims() {
@@ -243,6 +264,7 @@ export class Store {
 
   addDecision(agentId, text) {
     return this.#tx(() => {
+      if (!this.getAgent(agentId)) throw new Error('Unknown agent');
       const ts = now();
       const info = this.db
         .prepare('INSERT INTO decisions (agent_id, text, ts) VALUES (?, ?, ?)')
