@@ -15,10 +15,14 @@ const TASK_TTL_MS = Number(process.env.RELAY_TASK_TTL_MS ?? 10 * 60 * 1000);
 const DATA_DIR = process.env.RELAY_DATA_DIR ?? path.join(ROOT, 'data');
 
 const wss = new WebSocketServer({ noServer: true });
-const store = new Store(DATA_DIR, (event) => {
+// Bind the port before opening SQLite. A second launcher must not touch
+// another workspace (or run a second expiry sweep) when the port is busy.
+let store;
+let sweeper;
+function broadcast(event) {
   const msg = JSON.stringify({ kind: 'event', event });
   for (const client of wss.clients) if (client.readyState === 1) client.send(msg);
-});
+}
 
 const send = (res, code, body) => {
   const json = JSON.stringify(body);
@@ -154,12 +158,45 @@ server.on('upgrade', (req, socket, head) => {
   wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws));
 });
 
-const sweeper = setInterval(() => {
-  try { store.expireStaleTasks(TASK_TTL_MS); } catch { /* keep sweeping */ }
-}, 30_000);
-sweeper.unref();
+let closing = false;
+function shutdown() {
+  if (closing) return;
+  closing = true;
+  clearInterval(sweeper);
+  for (const ws of wss.clients) ws.terminate();
+  wss.close();
+  server.close(() => {
+    store?.db.close();
+    if (process.connected) process.disconnect();
+  });
+  server.closeAllConnections();
+}
+function failed(err) {
+  if (process.connected) process.send({ kind: 'error', code: err.code ?? 'DATA_ERROR' });
+  console.error('[AgentRelay]', err.message);
+  process.exitCode = 1;
+  shutdown();
+}
+server.once('error', failed);
+process.once('SIGINT', shutdown);
+process.once('SIGTERM', shutdown);
+if (process.send) {
+  process.on('message', msg => { if (msg?.kind === 'stop') shutdown(); });
+  process.once('disconnect', shutdown);
+}
 
 server.listen(PORT, HOST, () => {
+  if (closing) return;
+  try {
+    store = new Store(DATA_DIR, broadcast);
+  } catch (err) {
+    return failed(err);
+  }
+  sweeper = setInterval(() => {
+    try { store.expireStaleTasks(TASK_TTL_MS); } catch { /* keep sweeping */ }
+  }, 30_000);
+  sweeper.unref();
+  if (process.connected) process.send({ kind: 'ready', port: server.address().port });
   console.log(`[AgentRelay] hub    http://${HOST}:${server.address().port}`);
   console.log(`[AgentRelay] board  http://${HOST}:${server.address().port}/  (token auto-injected)`);
   console.log(`[AgentRelay] token  ${path.join(DATA_DIR, 'token.txt')}`);
