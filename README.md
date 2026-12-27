@@ -6,7 +6,9 @@
 
 安装后打开 **AgentRelay → 协作演示 → 一键演示**。免安装版请先完整解压，再运行文件夹里的 `AgentRelay.exe`。两种版本都自带运行环境，内置演示无需 AI 账号。真实协作使用各客户端自己的账号和权限。安装包未签名，请核对校验值。
 
-桌面版 v0.3.0 增加了[五种接入配置、定向派单入口与查收指令](docs/desktop.md#接入编程工具)。v0.3.1 将托盘服务和看板窗口分开，避免工具在后台启动时弹出看板。已发布版本号以 Releases 为准。
+**v0.4.0** 在「任务看板」点开一项任务，就能看到谁接了、做到了哪一步、结果是什么、下一步找谁。点「补充记录」写进度或说明，点「复制给 AI 查看」把任务编号交给另一位成员。参见[共享记录指南](docs/shared-memory.md)。公开下载版本以 Releases 为准。
+
+桌面版保留了[五种接入配置、定向派单入口与查收指令](docs/desktop.md#接入编程工具)。托盘服务和看板窗口分开，避免工具在后台启动时弹出看板。
 
 ![独立演示中的第 9 步，Builder 申请 math.js 时收到 Planner 已占用文件的提醒](docs/desktop-demo.png)
 
@@ -26,13 +28,13 @@
 2. 两个 agent 同改一个仓库，互相覆盖没有任何提示；
 3. 谁在给谁派活、任务卡在哪、结果交付没有，全程黑盒。
 
-AgentRelay 由一个本机 Hub、9 个 MCP 工具和一块看板组成。客户端需要能用本地 stdio 启动服务，并能传入参数和环境变量。
+AgentRelay 由一个本机 Hub、12 个 MCP 工具和一块看板组成。客户端需要能用本地 stdio 启动服务，并能传入参数和环境变量。
 
 ## 核心特性
 
 - **任务级协作协议**：`assigned → accepted → in_progress → delivered → verified`，支持打回重做（rework）、拒绝（rejected）、超时重派（expired）；不是「发一段文字等回复」
 - **advisory 文件占用**：改文件前先声明，冲突时返回明确警告与占用方（警告而非强制锁，避免 Windows 跨进程死锁）
-- **决策日志**：agent 之间不共享上下文，但共享长期决策
+- **共享记录**　不同客户端可以按任务查阅、追加说明、进度、困难和补充结果。长期约定仍可写入全局决策日志。不会自动读取聊天记录。
 - **事件溯源**：全部协作事件 append-only 落 SQLite，看板可完整回放
 - **实时看板**：Agent 状态墙 / 任务看板 / 文件占用表 / 协作时间线，WebSocket 推送
 - **Windows-first**：全程 127.0.0.1 TCP，不依赖 Unix domain socket / chmod
@@ -154,7 +156,7 @@ Codex 通过本机 app-server 的 MCP 客户端派发了一项收件箱规则验
 - DSH 桌面端实测登录状态未共享给 headless 模式。使用 [DSH 示例](integrations/dsh-agentrelay.patch.yml) 前先把 `D:/projects/agentrelay` 替换为本机仓库目录，已有配置只合并 `servers.agentrelay`。在仓库根目录运行 PowerShell 命令 `(Resolve-Path .\mcp\server.js).Path.Replace('\','/')` 可取得完整路径。
 - 文件占用按路径字符串精确匹配。演示时请统一使用同一项目内的相对路径、大小写与正斜杠。并发任务请传 `task_id`，交付时释放本任务和未绑定任务的占用，保留明确绑定其他任务的占用。
 
-## MCP 工具一览（9 个）
+## MCP 工具一览（标准连接共 12 个）
 
 | 工具 | 说明 |
 |---|---|
@@ -167,6 +169,9 @@ Codex 通过本机 app-server 的 MCP 客户端派发了一项收件箱规则验
 | `claim_files` | 声明文件占用，返回冲突警告（advisory） |
 | `release_files` | 释放占用（全部或指定路径） |
 | `log_decision` | 写入长期决策，可在看板或通过本机 API 查看 |
+| `find_tasks` | 按任务标题或编号查找，包括已接手、未交付和已完成的任务 |
+| `read_task_memory` | 读取任务要求、当前阶段、最近汇报、正式交付和分批返回的历史记录 |
+| `append_task_memory` | 以当前成员身份追加说明、进度、困难或补充结果，无权借此代为交付或验收 |
 
 ## 环境变量
 
@@ -180,6 +185,7 @@ Codex 通过本机 app-server 的 MCP 客户端派发了一项收件箱规则验
 | `RELAY_URL` | `http://127.0.0.1:8790` | MCP 与模拟脚本访问的本机 Hub 地址，显式设置优先于 RELAY_PORT |
 | `RELAY_TOKEN` | 读 `data/token.txt` | 仅用于客户端覆盖，需与 Hub 首次启动生成的本地令牌一致 |
 | `RELAY_LAZY` | 关闭 | 设为 `1` 时，MCP 在首次工具调用时才连接工作区，适用于先打开客户端再打开 Hub 的场景 |
+| `RELAY_TASK_ID` | 不设置 | 仅为专用连接填写一个已有任务编号。该连接只列出五个相关工具并限制任务范围。范围说明见[共享记录指南](docs/shared-memory.md) |
 | `AGENT_NAME` / `AGENT_HARNESS` / `AGENT_WORKDIR` | 自动 | 接入方身份标识 |
 
 ## 架构
@@ -199,7 +205,8 @@ MCP 客户端(任意) ──stdio──> mcp/server.js(薄适配) ──HTTP─�
 hub/state.js      任务状态机 + 角色校验（纯函数，可单测）
 hub/db.js         事件溯源存储（事务内投影更新）
 hub/server.js     REST + WS + 静态看板 + token 鉴权 + 超时清扫
-mcp/server.js     stdio MCP 适配层（9 工具，零业务逻辑）
+hub/journal.js    按任务查询历史，记录多人进展与结果
+mcp/server.js     stdio MCP 适配层（标准连接 12 个工具）
 scripts/simulate.js  双模拟 agent 端到端（真实 MCP 链路）
 public/           零构建实时看板
 desktop/          Windows 客户端、受限 IPC、演示与打包脚本
