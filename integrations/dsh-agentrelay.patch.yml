@@ -1,4 +1,5 @@
-# AgentRelay 接入覆盖层（dsh --patch 用，不修改任何既有 profile）
+# 示例：请把下方 args 中的示例路径替换成自己克隆仓库的绝对路径。
+# 若已有模型及 mcp-manager 配置，请只合并 servers 下的 agentrelay 块。
 - id: agent-default-model
   name: "@deepseek-ai/dsh-agent-default-model"
   config:
@@ -13,7 +14,7 @@
         transport: stdio
         command: node
         args:
-          - C:/Users/mianbao/.qwenworkcn/workspace/2026-12-25/my2nn4tnodzslmn2/agentrelay/mcp/server.js
+          - D:/projects/agentrelay/mcp/server.js
         env:
           AGENT_NAME: DSH
           AGENT_HARNESS: dsh

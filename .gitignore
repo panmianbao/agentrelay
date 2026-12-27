@@ -1,4 +1,13 @@
 node_modules/
 data/
+data-test/
 *.log
 .env
+.env.*
+!.env.example
+*.db
+*.db-shm
+*.db-wal
+token.txt
+/dsh-schema.json
+/dsh-schema.err

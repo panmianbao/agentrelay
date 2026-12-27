@@ -5,6 +5,10 @@
 > 第九届传智杯 · AI 创新应用挑战赛（Vibe Coding）参赛作品。
 > 本仓库保留完整细粒度提交历史：每次提交对应一个功能模块的落地或一次与 AI 的核心协作修复。
 
+**评审入口**　[技术文档](docs/tech-doc.md) · [Prompt 历史与提交映射](docs/prompt-snapshots.md) · [环境变量模板](.env.example)
+
+当前交付包括本地 Hub、MCP 适配层、浏览器看板和演示脚本。无需 Electron 或模型账号。桌面安装包列在赛后计划中。
+
 ## 它解决什么问题
 
 同时使用多个 AI 编程工具时：
@@ -39,16 +43,19 @@ AgentRelay 用一个本机 Hub + 9 个标准 MCP 工具 + 一块看板解决这�
 ### 第 1 步：安装（约 1 分钟）
 
 ```bash
-git clone <本仓库地址>
+git clone https://github.com/panmianbao/agentrelay.git
 cd agentrelay
-npm install
+node --version
+npm ci
 ```
 
-### 第 2 步：跑单元测试（约 10 秒）
+建议在新目录用 `npm ci` 按锁文件安装，也可用 `npm install`。默认配置开箱即用，无需复制任何令牌。若端口已占用，可在两个终端都先执行 PowerShell 命令 `$env:RELAY_PORT="8791"`，再将看板地址改为相同端口。请勿让两个 Hub 进程共用同一份数据库，独立演示请在两个终端设置相同的 `RELAY_DATA_DIR` 绝对路径。
+
+### 第 2 步：跑单元与集成测试（约 10 秒）
 
 ```bash
 npm test
-# 预期：5 pass / 0 fail（任务状态机 + 操作者角色校验）
+# 预期：9 pass / 0 fail（状态机、角色、文件占用、收件箱、持久化和 REST 集成）
 ```
 
 ### 第 3 步：启动 Hub（常驻，开一个终端）
@@ -77,7 +84,9 @@ npm run sim
 7. 记录长期决策（`log_decision`）
 8. 从事件日志回放全部协作时间线
 
-预期结尾输出：`E2E OK: ... events, task verified, conflict warning demonstrated.`
+预期结尾输出：`E2E OK: 16 events, task verified, conflict warning demonstrated.`（新数据目录，只有两个模拟客户端）。重复运行会累加，第二轮通常显示 32。检查 `CONFLICT`、`after release, claimed: src/utils/math.js` 和 `verified`，不需要匹配固定任务 ID。
+
+模拟脚本使用真实 MCP 通信和 SQLite，文件名及交付说明为示例，不写入源文件、不调用外部模型。真实工具联调是下文的另一项验证。
 
 ### 第 5 步：打开看板
 
@@ -120,14 +129,15 @@ OpenCode（项目根 `opencode.json`）：
 ```
 
 接入后在任一工具里说「列出总线上的 agent」「把 X 任务派给 Y」即可驱动协作；看板实时可见。
-注意：agent 在**轮次自然结束时**调用 `poll_inbox` 领单（异步收件箱设计，不打断、不注入、不需要对方客户端保持前台）。
+请给各客户端配置不同的 `AGENT_NAME`，同名注册会复用身份。接单方需主动调用 `poll_inbox`，可在新一轮提示中要求“先检查待办”。总线不会自动唤醒客户端。状态墙显示已注册身份及任务状态，不代表进程仍在线。
 
 ### 已验证的真实组合（2026-12-25 实测）
 
 - **OpenCode 1.18.15**（Kimi K2.6）：全局 `opencode.jsonc` 加上面的 `mcp` 块，`opencode run` 无头模式即可派单/验收
 - **DSH 0.2.2-rc.5 桌面端**（DeepSeek 账号登录）：`cordis.patch.yml` 追加 `integrations/dsh-agentrelay.patch.yml` 中的 `mcp-manager` 条目，重启桌面端开新会话即可领单干活
 - 实测闭环：OpenCode 派单 → DSH 真实重构代码并自测 → `deliver_result` 交付 → OpenCode 复核后 `verify` + `log_decision`
-- 已知限制：DSH `headless` 模式不共享桌面端账号登录（需 API key），故演示用桌面端；`integrations/` 内附可直接 `dsh --patch` 使用的覆盖层
+- DSH 桌面端实测登录状态未共享给 headless 模式。使用 [DSH 示例](integrations/dsh-agentrelay.patch.yml) 前先把 `D:/projects/agentrelay` 替换为本机仓库目录，已有配置只合并 `servers.agentrelay`。在仓库根目录运行 PowerShell 命令 `(Resolve-Path .\mcp\server.js).Path.Replace('\','/')` 可取得完整路径。
+- 文件占用按路径字符串精确匹配。演示时请统一使用同一项目内的相对路径、大小写与正斜杠。并发任务请传 `task_id`，交付时释放本任务和未绑定任务的占用，保留明确绑定其他任务的占用。
 
 ## MCP 工具一览（9 个）
 
@@ -141,17 +151,19 @@ OpenCode（项目根 `opencode.json`）：
 | `deliver_result` | 交付摘要 + 变更文件清单 + 验证方式，自动通知并释放占用 |
 | `claim_files` | 声明文件占用，返回冲突警告（advisory） |
 | `release_files` | 释放占用（全部或指定路径） |
-| `log_decision` | 记录长期决策供其他 agent 查询 |
+| `log_decision` | 写入长期决策，可在看板或通过本机 API 查看 |
 
 ## 环境变量
+
+[.env.example](.env.example) 提供可复制的模板。默认 npm 脚本读取进程环境，**不会自动加载 .env**。可按上面的 PowerShell 方法设置，或复制模板为 `.env` 后在两个终端分别运行 `node --env-file=.env hub/server.js` 与 `node --env-file=.env scripts/simulate.js`。客户端也要使用相同端口和数据目录。
 
 | 变量 | 默认 | 作用 |
 |---|---|---|
 | `RELAY_PORT` | `8790` | Hub 端口（仅绑定 127.0.0.1） |
 | `RELAY_DATA_DIR` | `<仓库>/data` | SQLite 与 token 存放目录 |
 | `RELAY_TASK_TTL_MS` | `600000` | 任务未认领超时（到期自动 expired） |
-| `RELAY_URL` | `http://127.0.0.1:8790` | MCP 适配层指向的 Hub 地址 |
-| `RELAY_TOKEN` | 读 `data/token.txt` | API 鉴权 token（首次启动自动生成） |
+| `RELAY_URL` | `http://127.0.0.1:8790` | MCP 与模拟脚本访问的本机 Hub 地址，显式设置优先于 RELAY_PORT |
+| `RELAY_TOKEN` | 读 `data/token.txt` | 仅用于客户端覆盖，需与 Hub 首次启动生成的本地令牌一致 |
 | `AGENT_NAME` / `AGENT_HARNESS` / `AGENT_WORKDIR` | 自动 | 接入方身份标识 |
 
 ## 架构
@@ -179,13 +191,14 @@ test/             状态机单元测试
 
 ## 安全边界
 
-- Hub 只绑定 `127.0.0.1`，所有 API 与 WebSocket 需本地 token；无外网暴露
+- Hub 只绑定 `127.0.0.1`。REST 使用 `x-relay-token` 请求头，WebSocket 在本机握手时校验令牌。请勿将服务转发到公网。
+- 仅适合单机可信环境。看板自动取得共享令牌，角色检查依赖客户端报告的身份，不提供多用户安全隔离。请勿共享 data 目录、令牌、完整请求日志或含私人路径的录屏。
 - 不读取任何 agent 的对话内容，不修改任何客户端配置；文件占用是提示性协议，不触碰文件系统
 - Hub 自身不调用大模型，费用由各 agent 自理
 
 ## 已知边界（设计取舍）
 
-- 异步收件箱：对方不领单时任务会在 TTL 后 expired，看板高亮供人工重派——这是「不打断闭源客户端」的代价
+- 异步收件箱：Hub 每 30 秒清扫一次超过 TTL 仍未认领的任务，标记 expired 后由派单方另建任务——这是「不打断闭源客户端」的代价
 - 单机范围：跨机器协作留作后续版本
 - advisory 占用非强制锁：恶意/异常 agent 仍可绕过，靠看板仲裁
 
