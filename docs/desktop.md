@@ -2,6 +2,10 @@
 
 [查看已发布版本](https://github.com/panmianbao/agentrelay/releases/latest) · [命令行复现](../README.md#10-分钟极速复现指南) · [参赛提交时的版本](https://github.com/panmianbao/agentrelay/tree/05292025cf924bd518cef4a8ae3e16d6e24240e4)
 
+## 只提一个需求
+
+点左侧「自动分工」，写下目标和资料，选择负责人和成员，点「开始自动分工」。要看谁在做什么、为什么退回或最后的文件放在哪，回到这个项目即可。下次会沿用这组选择。可以只用 OpenCode 或本地模型。详见[自动分工指南](team-projects.md)。
+
 ## 看懂任务进展
 
 点开「任务看板」中的任务。上方显示已派发、已接手、处理中、已交付、已确认五步。百分比来自成员填写。下面的「大家的记录」可按进度、说明、结果筛选。点「补充记录」可以加上自己的发现，点「复制给 AI 查看」可让新会话按编号读取已有工作。原交付和验收结论不会被追加的说明改写。
@@ -12,17 +16,17 @@
 
 ## 第一次打开
 
-请在 Windows x64 上选择一种方式。以下文件名以 v0.5.0 为例。左下角可查看当前版本。
+请在 Windows x64 上选择一种方式。以下文件名以 v0.6.0 为例。左下角可查看当前版本。
 
 | 文件 | 如何启动 |
 | --- | --- |
-| `AgentRelay-Setup-0.5.0-x64.exe` | 双击安装到当前用户。通过桌面或开始菜单的 AgentRelay 快捷方式打开。 |
-| `AgentRelay-0.5.0-win-x64.zip` | 解压到一个固定的本地文件夹，双击其中的 `AgentRelay.exe`。请保留同目录的 DLL、资源和子文件夹。 |
+| `AgentRelay-Setup-0.6.0-x64.exe` | 双击安装到当前用户。通过桌面或开始菜单的 AgentRelay 快捷方式打开。 |
+| `AgentRelay-0.6.0-win-x64.zip` | 解压到一个固定的本地文件夹，双击其中的 `AgentRelay.exe`。请保留同目录的 DLL、资源和子文件夹。 |
 
-两个包都自带运行环境。本版未使用代码签名证书。请从本仓库 Releases 获取下载文件和 `SHA256SUMS.txt`，在文件所在目录运行下方 PowerShell 命令，将对应文件的哈希与发布值逐字核对。若不一致，请勿运行。
+两个包都自带运行环境。本版未使用代码签名证书。请在文件所在目录运行下方 PowerShell 命令，将对应文件的哈希与同一版本的 `SHA256SUMS.txt` 逐字核对。若不一致，请勿运行。公开版本以 Releases 为准。
 
 ```powershell
-Get-FileHash -Algorithm SHA256 -Path .\AgentRelay*0.5.0*x64.*
+Get-FileHash -Algorithm SHA256 -Path .\AgentRelay*0.6.0*x64.*
 ```
 
 首次启动时左下角显示本机服务状态。默认地址为 `127.0.0.1:8790`。桌面版自行启动 Hub，无需再运行命令行脚本。右上角「网页看板」可以在默认浏览器中打开同一工作区。
