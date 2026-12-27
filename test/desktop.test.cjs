@@ -7,7 +7,10 @@ const { join, resolve } = require('node:path');
 const { tmpdir } = require('node:os');
 const { Workspace, demo, loadSettings, saveSettings, mcpConfig, checkPort, isSelf } = require('../desktop/service.cjs');
 
-const runtime = { exe: process.env.TEST_RELAY_RUNTIME || process.execPath, root: resolve(__dirname, '..') };
+const runtime = {
+  exe: process.env.TEST_RELAY_RUNTIME || process.execPath,
+  root: process.env.TEST_RELAY_ROOT || resolve(__dirname, '..')
+};
 
 async function setup(t) {
   const dir = await fs.mkdtemp(join(tmpdir(), 'AgentRelay 复测 '));
@@ -129,4 +132,40 @@ test('real MCP demo uses a disposable Hub and leaves live workspace unchanged', 
   assert.equal(d.tasks[0].status,'verified');
   assert.equal(d.claims.length,0);
   assert.deepEqual(await hub.snapshot(), before);
+});
+
+test('desktop file claims flag conflicts, respect ownership and release only selected paths', async t => {
+  const { hub, config } = await setup(t);
+  await hub.open(config);
+  await hub.act('join');
+  const other = await worker(config,'agents/register',{name:'Reviewer'});
+  await worker(config,'claims',{agent:other.id,paths:['held.js']});
+  await assert.rejects(hub.act('claim',{files:[]}));
+  await assert.rejects(hub.act('claim',{files:['wrong.js'],task:'unknown'}));
+  const out = await hub.act('claim',{files:['held.js','mine.js','mine.js']});
+  assert.deepEqual(out.claimed,['mine.js']);
+  assert.equal(out.conflicts[0].held_by,other.id);
+  await assert.rejects(hub.act('release',{id:'held.js'}));
+  await hub.act('release',{id:'mine.js'});
+  assert.deepEqual((await hub.snapshot()).claims.map(c=>c.path),['held.js']);
+});
+
+test('a generated configuration starts the MCP adapter and discovers the desktop user', {timeout:30000}, async t => {
+  const { Client } = await import('@modelcontextprotocol/sdk/client/index.js');
+  const { StdioClientTransport } = await import('@modelcontextprotocol/sdk/client/stdio.js');
+  const { hub, config } = await setup(t);
+  await hub.open(config);
+  const self = await hub.act('join');
+  const cfg = JSON.parse(mcpConfig(runtime,config,'Tool A','generic')).mcpServers.agentrelay;
+  const client = new Client({name:'desktop-test',version:'1.0.0'});
+  try {
+    await client.connect(new StdioClientTransport({...cfg,stderr:'pipe'}));
+    assert.equal((await client.listTools()).tools.length,9);
+    const res = await client.callTool({name:'list_agents',arguments:{}});
+    const agents = JSON.parse(res.content[0].text);
+    assert.ok(agents.some(a=>a.id===self.id));
+    assert.ok(agents.some(a=>a.name==='Tool A'));
+  } finally {
+    await client.close();
+  }
 });

@@ -11,3 +11,9 @@ data-test/
 token.txt
 /dsh-schema.json
 /dsh-schema.err
+/data-*/
+/desktop/dist/
+/desktop/.stage*/
+/desktop/.cache/
+/desktop/.runtime/
+/desktop/.artifacts/

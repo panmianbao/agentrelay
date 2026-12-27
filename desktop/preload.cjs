@@ -1,0 +1,16 @@
+const { contextBridge, ipcRenderer } = require('electron');
+const invoke = channel => async (...args) => {
+  const result = await ipcRenderer.invoke('relay:' + channel, ...args);
+  if (!result.ok) throw new Error(result.error);
+  return result.data;
+};
+const receive = channel => fn => {
+  if (typeof fn !== 'function') return;
+  ipcRenderer.on('relay:' + channel, (_event, value) => fn(value));
+};
+contextBridge.exposeInMainWorld('relay', {
+  info: invoke('info'), snapshot: invoke('snapshot'), act: invoke('act'),
+  config: invoke('config'), pick: invoke('pick'), settings: invoke('settings'),
+  retry: invoke('retry'), demo: invoke('demo'), web: invoke('web'), tray: invoke('tray'),
+  onStatus: receive('status'), onChanged: receive('changed'), onNavigate: receive('navigate'),
+});

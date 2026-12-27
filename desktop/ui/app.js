@@ -1,0 +1,501 @@
+'use strict';
+(() => {
+const relay=window.relay;
+const nav={
+  home:['工作区总览','home'], tasks:['任务看板','tasks'], events:['事件回放','clock'],
+  files:['文件与决策','files'], demo:['协作演示','demo'], connect:['接入工具','connect'], settings:['工作区设置','settings']
+};
+const empty=()=>({tasks:[],agents:[],events:[],claims:[],decisions:[]});
+let live=empty(), names=new Map(), me, state={phase:'starting'}, page='home';
+let filter='', term='', pageNo=0, directory, generation=0, syncError='';
+let loading=true, inFlight=false, pending=false, editing=false, detailId, toastTimer;
+let example, replay, player, demoBusy=false, demoError='', configuration=0;
+const limit=40;
+const ready=()=>state.phase==='ready';
+const who=id=>names.get(id) || id || '—';
+const sortedTasks=()=>live.tasks.slice().reverse().sort((a,b)=>b.updated_at.localeCompare(a.updated_at));
+const possibleActions=t=>{
+  if (!me) return [];
+  if (t.from_agent===me.id && t.status==='delivered') return ['rework','verify'];
+  if (t.to_agent!==me.id) return [];
+  return {assigned:['reject','accept'],accepted:['start'],in_progress:['deliver'],rework:['start']}[t.status] || [];
+};
+const mine=()=>live.tasks.filter(t=>possibleActions(t).length>0);
+function toast(s,error=false) {
+  clearTimeout(toastTimer);
+  $('toast').classList.toggle('problem',error);
+  $('toast').textContent=s;
+  $('toast').hidden=false;
+  toastTimer=setTimeout(()=>$('toast').hidden=true,error?5600:3000);
+}
+function problem(err) {
+  const s=err?.message || '操作失败，请重试。';
+  if ($('modal').open && $('form-error')) {
+    $('form-error').textContent=s; $('form-error').hidden=false;
+  } else toast(s,true);
+}
+function shell() {
+  const active=page==='history'?'events':page;
+  const todo=mine().length;
+  $('nav').innerHTML=Object.entries(nav).map(([key,[label,ico]])=>
+    (key==='home'||key==='demo'?'<small>'+(key==='home'?'工作区':'工具')+'</small>':'')+
+    '<button type="button" data-act="go" data-value="'+key+'"'+(active===key?' aria-current="page"':'')+'>'+
+    icon(ico,18)+label+(key==='tasks'&&todo?'<b>'+todo+'</b>':'')+'</button>').join('');
+  $('crumb').innerHTML=icon('server',16)+'本机工作区 '+icon('right',13)+'<b>'+nav[active][0]+'</b>';
+  $('tools').innerHTML=(ready()?button('web','网页看板','globe','ghost'):'')+
+    (state.canHide?button('tray','收至托盘','tray','ghost'):'');
+  $('version').textContent=state.version?'v'+state.version:'';
+  $('hub').innerHTML='<button data-act="go" data-value="settings" class="hub '+state.phase+'">'+
+    '<span><i></i>'+(ready()?(state.managed?'本机服务运行中':'已连接外部服务'):state.phase==='starting'?'连接中':'服务未连接')+'</span>'+
+    '<code>127.0.0.1:'+esc(state.port || '—')+'</code></button>';
+}
+function launch() {
+  return '<section class="hero"><div class="intro"><div class="overline">'+icon('branch',16)+' AGENTRELAY　/　快速开始</div>'+
+    '<h2>把两个 AI 的工作接起来</h2><p>看一次完整交接。一个工具派发任务，另一个接手，遇到文件冲突时先协调，再交付验收。</p>'+
+    '<div class="buttons">'+button('run','一键演示','play','bright')+jump('connect','接入工具','connect','glass')+'</div></div>'+
+    '<div class="visual">'+diagram()+'<span>交接示意　·　演示使用临时数据</span></div></section>';
+}
+function onboarding() {
+  return launch()+'<h2 class="before">开始使用自己的项目</h2><div class="guides">'+
+    [['connect','connect','连接编程工具','把本机配置复制到 OpenCode 或兼容 MCP 的客户端。','接入工具'],
+     ['settings','files','打开已有记录','选择原来存放 relay.db 和 token.txt 的 data 文件夹。','选择工作区'],
+     ['join','users','作为成员参与','加入后，其他工具可以把需要人工处理的任务派给你。','加入工作区']]
+    .map(([key,ico,label,detail,action],i)=>'<article class="panel guide">'+square(ico,['green','blue','violet'][i],22)+
+      '<h3>'+label+'</h3><p>'+detail+'</p>'+(key==='join'?button('join',action,'plus','link'):jump(key,action))+'</article>').join('')+
+    '</div><div class="footnote">'+icon('shield',16)+'当前工作区仅在本机提供服务。演示无需注册账号或配置模型。</div>';
+}
+function newTask() {
+  return button('new','派发任务','plus','primary');
+}
+function overview() {
+  if (!live.agents.length && !live.events.length) return title('工作区总览','本机服务已就绪，可以开始协作。')+onboarding();
+  const tasks=sortedTasks(),todo=mine();
+  const cards=[
+    ['协作成员',live.agents.length,'users','violet','agents',''],
+    ['进行中',tasks.filter(t=>t.status==='in_progress').length,'activity','blue','tasks','in_progress'],
+    ['待验收',tasks.filter(t=>t.status==='delivered').length,'archive','gold','tasks','delivered'],
+    ['已验收',tasks.filter(t=>t.status==='verified').length,'done','green','tasks','verified']
+  ];
+  return title('工作区总览',todo.length?'有 '+todo.length+' 项任务等你处理。':'查看任务进度、成员分工和最近的交接记录。',
+    jump('demo','协作演示','play','')+newTask())+
+    '<div class="metrics">'+cards.map(([label,n,ico,tone,act,key])=>
+      '<button class="panel metric" data-act="'+act+'" data-value="'+key+'">'+square(ico,tone,22)+
+      '<span><small>'+label+'</small><b>'+n+'</b></span>'+icon('right',15)+'</button>').join('')+'</div>'+
+    '<div class="dashboard"><div class="stack">'+
+    '<section class="panel">'+cap('近期任务',jump('tasks','全部任务'),tasks.length)+
+      (tasks.length?tasks.slice(0,5).map(taskRow).join(''):blank('tasks','还没有任务','向已接入的工具派发第一项任务。',newTask()))+'</section>'+
+    '<section class="panel">'+cap('协作成员',button('agents','查看成员','right','link'),live.agents.length)+
+    '<div class="agents">'+live.agents.slice(0,4).map(a=>agentRow(a)).join('')+'</div></section>'+
+    '</div><div class="stack">'+
+    (todo.length?'<button class="todo panel" data-act="tasks" data-value="mine">'+square('tasks','green')+'<span>我的待办 <b>'+todo.length+'</b></span>'+icon('right')+'</button>':'')+
+    '<section class="panel">'+cap('最新动态',jump('events','回放'),live.events.length)+
+      '<div class="feed">'+live.events.slice(-7).reverse().map(feedRow).join('')+'</div></section>'+
+    '<button class="panel quick between" data-act="go" data-value="files">'+icon('files',18)+'<b>'+live.claims.length+' 个文件占用</b>'+
+      '<span>决策 '+live.decisions.length+'</span>'+icon('right',16)+'</button></div></div>';
+}
+function agentRow(a,full=false) {
+  return '<div class="agent"><span class="avatar">'+esc(Array.from(a.name)[0])+'</span><div class="clip"><strong>'+esc(a.name)+'</strong>'+
+    '<small>'+esc(a.harness)+' · '+stamp(a.last_seen)+'</small>'+(full?'<code>'+esc(a.workdir)+'</code>':'')+'</div>'+badge(a.status)+'</div>';
+}
+function taskRow(t) {
+  return '<button type="button" class="task entry" data-act="detail" data-value="'+esc(t.id)+'">'+
+    '<div class="clip"><strong>'+esc(t.title)+'</strong><small>'+esc(who(t.from_agent))+' → '+esc(who(t.to_agent))+
+      '　·　'+esc(t.id)+'</small></div>'+(possibleActions(t).length?'<span class="todo-dot" title="我的待办"></span>':'')+
+    badge(t.status)+time(t.updated_at)+icon('right',16)+'</button>';
+}
+function feedRow(e) {
+  const [title,ico,tone]=labelFor(e);
+  return '<button class="feeditem" data-act="event" data-value="'+e.id+'">'+square(ico,tone,16)+
+    '<div class="clip"><div class="between"><b>'+esc(title)+'</b>'+time(e.ts)+'</div><small>'+esc(describe(e,names))+'</small></div></button>';
+}
+function eventRow(e) {
+  const [label,ico,tone]=labelFor(e);
+  return '<button type="button" data-act="event" data-value="'+e.id+'" class="event entry">'+
+    '<span class="number">#'+e.id+'</span>'+square(ico,tone,16)+'<b>'+esc(label)+'</b><div class="clip">'+
+    esc(describe(e,names))+'</div>'+time(e.ts)+icon('right',15)+'</button>';
+}
+function results() {
+  const tasks=page==='tasks';
+  const needle=term.trim().toLocaleLowerCase();
+  const includes=text=>!needle || text.toLocaleLowerCase().includes(needle);
+  const items=tasks ? sortedTasks().filter(t=>(!filter || (filter==='mine'?possibleActions(t).length:t.status===filter)) &&
+    includes([t.title,t.description,t.id,who(t.from_agent),who(t.to_agent),list(t.files).join(' ')].join(' '))) :
+    live.events.slice().reverse().filter(e=>(!filter || e.type.startsWith(filter)) &&
+    includes([e.id,e.type,labelFor(e)[0],describe(e,names),e.payload?.id,e.payload?.task_id].join(' ')));
+  pageNo=Math.min(pageNo,Math.max(0,Math.ceil(items.length/limit)-1));
+  const total=tasks?live.tasks.length:live.events.length;
+  $('results').innerHTML=cap(tasks?'任务列表':'事件记录','<small>共 '+total+' 条</small>',items.length)+
+    (items.length?items.slice(pageNo*limit,(pageNo+1)*limit).map(tasks?taskRow:eventRow).join('')+
+    pageControls(pageNo,items.length,limit):total
+      ? blank('search','没有匹配记录','请更换关键词或筛选条件。',button('clear','清除筛选','refresh'))
+      : blank(tasks?'tasks':'clock',tasks?'这里还没有任务':'暂无事件','接入工具后，实际协作记录会出现在这里。',jump('connect','接入工具','connect','')));
+}
+function listPage(tasks) {
+  const opts=tasks?[['','全部状态'],['mine','我的待办'],...Object.entries(statusLabels).slice(0,8).map(([k,v])=>[k,v[0]])]:
+    [['','全部事件'],['task.','任务'],['agent.','成员'],['claim.','文件'],['claim.conflict','仅冲突'],['decision.','决策']];
+  return (tasks?title('任务看板','点击任务查看交付、验收意见和历史进度。',
+    (me?button('agents','协作成员','users'):button('join','加入工作区','users'))+newTask()):
+    title('事件回放','按本机时间显示，最新事件在前。点击记录查看当时的详情。',
+      button('history','播放历史','play','primary','',!live.events.length)))+
+    '<div class="filters"><div class="search">'+icon('search',18)+'<input id="search" aria-label="搜索" type="search" placeholder="'+
+    (tasks?'搜索任务、成员、文件或编号':'搜索事件、成员、文件或任务编号')+'" value="'+esc(term)+'"></div>'+
+    '<select id="filter" aria-label="筛选">'+opts.map(([key,label])=>'<option value="'+key+'"'+(filter===key?' selected':'')+'>'+label+'</option>').join('')+
+    '</select>'+button('sync','刷新','refresh')+'</div><section class="panel" id="results"></section>';
+}
+function filesPage() {
+  return title('文件与决策','声明文件占用来减少重复修改。占用只做提醒，不会锁住磁盘文件。',
+    me?button('claim','声明占用','pin')+button('decide','记录决策','plus','primary'):button('join','加入工作区','users','primary'))+
+    '<div class="stack"><section class="panel">'+cap('文件占用',button('conflicts','查看冲突','alert','link'),live.claims.length)+
+    (live.claims.length?live.claims.map(c=>'<div class="claim"><div class="path">'+icon('files',16)+'<code>'+esc(c.path)+'</code></div>'+
+      '<strong>'+esc(who(c.agent_id))+'</strong>'+(c.task_id?button('detail',c.task_id,'tasks','link',c.task_id):time(c.claimed_at))+
+      (me?.id===c.agent_id?button('release','释放','','slim',c.path):'')+'</div>').join(''):
+      blank('files','暂无文件占用','成员声明占用后，这里会显示文件路径和负责人。'))+'</section>'+
+    '<section class="panel">'+cap('协作决策','',live.decisions.length)+
+    (live.decisions.length?live.decisions.slice().reverse().map(d=>'<div class="decision">'+square('note','violet',17)+
+    '<div><div class="row"><b>'+esc(who(d.agent_id))+'</b>'+time(d.ts,'long')+'</div><p>'+esc(d.text)+'</p></div></div>').join(''):
+      blank('note','暂无决策','记录接口约定、测试方式或需要长期遵守的规则。'))+'</section></div>';
+}
+function connectPage() {
+  return title('接入工具','为本机编程工具生成 MCP 配置。每个客户端请使用不同的成员名。')+
+    '<div class="columns"><section class="panel padded">'+
+    '<div class="pair"><label>客户端<select id="format"><option value="opencode">OpenCode</option><option value="generic">通用 MCP 客户端</option></select></label>'+
+    '<label>成员名称<input id="agentName" value="Planner" maxlength="60" required></label></div>'+
+    '<div class="between code-cap"><h3>配置预览</h3>'+button('copy','复制配置','copy','primary slim')+'</div>'+
+    '<pre id="snippet"></pre><small>配置包含本机路径，不含工作区令牌。请勿将个人路径公开提交。</small></section>'+
+    '<div class="stack"><section class="panel padded guidebook"><h2>如何接入</h2>'+
+    '<ol><li><strong>保持服务开启</strong><p>可将桌面端收至托盘。端口和数据目录可在工作区设置里查看。</p></li>'+
+    '<li><strong>合并配置</strong><p id="instructions"></p></li>'+
+    '<li><strong>重启客户端并检查</strong><p>在工具里调用 list_agents，再回到总览查看新成员。换一个名字接入第二个工具。</p></li></ol>'+
+    jump('home','查看协作成员','users','')+'</section>'+
+    '<section class="panel padded"><h3>交给 AI 的一句话</h3><p class="example">请先调用 AgentRelay 的 list_agents 查看成员，再用 poll_inbox 检查待办，汇报结果，等我确认后再改文件。</p>'+
+    '<small>派单后需要接单方主动查询收件箱。</small></section></div></div>';
+}
+async function preview(copy=false) {
+  const id=++configuration;
+  const format=$('format').value, value=$('agentName').value.trim();
+  $('instructions').textContent=format==='opencode'?
+    '把 agentrelay 项合并到 opencode.json 或 opencode.jsonc 的 mcp 对象，保留其他配置。':
+    '把 agentrelay 项合并到支持本地 stdio 的客户端 mcpServers 对象，保留其他配置。';
+  const valid=value && value!==state.self;
+  document.querySelector('[data-act="copy"]').disabled=!valid;
+  if (!valid) {
+    $('snippet').textContent='请使用有效的成员名，避开“桌面用户”。';
+    return;
+  }
+  const s=await relay.config(value,format,copy);
+  if (page==='connect' && id===configuration && $('snippet')) $('snippet').textContent=s;
+  if (copy) toast('已复制配置，请合并到客户端的现有设置中。');
+}
+function settingsPage() {
+  directory=state.dir;
+  const service=ready() ? (state.managed?'由桌面端启动':'复用已有服务') : state.phase==='starting'?'连接中':'服务未连接';
+  return title('工作区设置','切换存储位置或端口。旧目录中的数据会原样保留。')+
+    '<div class="columns"><section class="panel padded">'+
+    '<div class="between section-heading"><h2>本机服务</h2>'+pill(service,ready()?'green':'gold')+'</div>'+
+    (state.problem?'<div class="caution">'+esc(state.problem)+'</div>':'')+
+    '<form id="preferences"><label>数据目录<output id="directory">'+esc(directory)+'</output></label>'+
+    '<div class="between">'+button('pick','选择文件夹','files','slim')+button('default','恢复默认值','refresh','link')+'</div>'+
+    '<p class="muted">如需继续原来的协作，请选择含 relay.db 和 token.txt 的目录。选择一个空目录可新建工作区。</p>'+
+    '<label>本机端口<div class="port"><code>127.0.0.1</code><input id="port" type="number" min="1024" max="65535" step="1" required value="'+esc(state.port)+'"></div></label>'+
+    '<div class="buttons"><button class="btn primary" type="submit" '+(state.phase==='starting'?'disabled':'')+'>'+icon('check',17)+'保存并连接</button>'+
+      (!ready()?button('retry','重新连接','refresh','','',state.phase==='starting'):'')+'</div></form></section>'+
+    '<div class="stack"><section class="panel padded guidebook"><h2>使用说明</h2><h3>关闭与托盘</h3>'+
+    '<p>点窗口右上角的 × 或按 Ctrl + Q 退出。退出只停止桌面端启动的服务。'+
+    (state.canHide?'需要保持连接时，点击顶部「收至托盘」，再点托盘图标恢复。':'')+'</p>'+
+    '<h3>工具连接</h3><p>切换端口、数据目录或移动程序后，请重新复制客户端配置，再重启客户端。</p>'+
+    '<h3>保留数据</h3><p>备份前先退出使用该工作区的服务，复制整个数据目录。请妥善保管其中的令牌文件。</p></section>'+
+    '<div class="footnote">'+icon('shield',16)+'仅监听本机 127.0.0.1，请勿转发端口。</div></div></div>';
+}
+function modal(title,inner,footer='',form='') {
+  const el=$('modal');
+  detailId=undefined;
+  el.innerHTML='<div class="cap"><h2 id="modal-title">'+esc(title)+'</h2>'+
+    '<button type="button" aria-label="关闭" class="btn icon ghost" data-act="dismiss">'+icon('close')+'</button></div>'+
+    (form?'<form data-action="'+form+'">':'')+'<div class="content">'+inner+'</div>'+
+    '<div id="form-error" class="caution" hidden></div>'+
+    (footer?'<div class="bottom buttons">'+footer+'</div>':'')+(form?'</form>':'');
+  if (!el.open) el.showModal();
+  el.querySelector('input:not([type=hidden]), textarea, select')?.focus();
+}
+function form(action,inner,id='',remark='') {
+  modal(actions[action],'<input type="hidden" name="id" value="'+esc(id)+'">'+inner+
+    (remark?'<small>'+esc(remark)+'</small>':''),button('dismiss','取消')+
+    '<button class="btn primary" type="submit">'+esc(actions[action])+'</button>',action);
+}
+function newAssignment() {
+  const agents=live.agents.filter(a=>a.id!==me?.id);
+  if (!agents.length) {
+    modal('派发任务',blank('connect','需要一位接单成员','先连接编程工具，再向它派发任务。',jump('connect','接入工具','connect','primary')));
+    return;
+  }
+  form('assign','<label>接单成员 *<select name="to" required>'+agents.map(a=>
+    '<option value="'+esc(a.id)+'">'+esc(a.name)+' · '+esc(a.harness)+'</option>').join('')+'</select></label>'+
+    '<label>任务标题 *<input name="title" placeholder="例如，为日期工具补充边界测试" maxlength="120" required></label>'+
+    longInput('任务说明','description','背景、限制和处理要求',false,3000)+
+    longInput('相关文件','files','每行一个相对路径',false,4000,2)+
+    longInput('交付要求','deliverable','期望结果和验收方式',false,2000,2),'',
+    '以“桌面用户”名义派发。请提醒对方调用 poll_inbox，已注册的成员可能已离线。');
+}
+function detail(id) {
+  const t=live.tasks.find(t=>t.id===id);
+  if (!t) throw new Error('任务记录已变化，请刷新。');
+  const available=possibleActions(t);
+  const history=live.events.filter(e=>e.type.startsWith('task.') && e.payload.id===id);
+  const output=t.result;
+  const fields='<div class="between"><code>'+esc(t.id)+'</code>'+badge(t.status)+'</div>'+
+    '<h3 class="task-title">'+esc(t.title)+'</h3><p>'+esc(who(t.from_agent))+'　→　'+esc(who(t.to_agent))+'</p>'+
+    field('任务说明',t.description)+field('交付要求',t.deliverable)+filesList(t.files)+
+    (output?'<div class="output"><h3>'+(t.status==='rework'||t.status==='in_progress'?'上次交付':'交付记录')+'</h3>'+
+      field('结果',output.summary)+field('验证方式',output.verification)+filesList(output.changed_files)+'</div>':'')+
+    field('最近一次处理意见',t.reason)+
+    '<h3 class="before">任务进度</h3><div class="history">'+history.map(e=>
+      '<div>'+time(e.ts,'long')+'<b>'+esc(labelFor(e)[0])+'</b><span>'+esc(who(e.payload.by || t.from_agent))+'</span></div>').join('')+
+    '</div>';
+  modal('任务详情',fields,button('task-events','相关事件','clock','link',id)+
+    available.map((action,i)=>button(action,actions[action],'',i===available.length-1?'primary':'',id)).join(''));
+  detailId=id;
+}
+function eventDetail(id) {
+  const e=live.events.find(e=>e.id===Number(id));
+  if (!e) return;
+  const p=e.payload || {};
+  const taskId=e.type.startsWith('task.')?p.id:p.task_id;
+  const [label,,color]=labelFor(e);
+  modal('事件 #'+e.id,'<div class="between">'+pill(label,color)+time(e.ts,'long')+'</div>'+
+    field('事件内容',describe(e,names))+field('类型',e.type,true)+
+    '<details><summary>原始记录</summary><pre>'+esc(JSON.stringify(p,null,2))+'</pre></details>',
+    button('history','从这里播放','play','',id)+(taskId?button('detail','查看任务','tasks','primary',taskId):''));
+}
+function agentsModal() {
+  modal('协作成员','<p>列表保留历史成员。时间为最近一次活动，标签表示任务状态。</p>'+
+    live.agents.map(a=>agentRow(a,true)).join(''),(!me?button('join','加入工作区','users'):'')+jump('connect','接入工具','connect','primary'));
+}
+function draw() {
+  shell();
+  const body=$('body');
+  if (page==='settings') { body.innerHTML=settingsPage(); return; }
+  if (page==='demo') {
+    if (demoBusy) {
+      body.innerHTML=title('协作演示','独立运行，不影响工作区。')+
+        '<section class="panel begin"><div class="spin"></div><h2>正在运行两位模拟成员</h2><p>启动临时服务，核对冲突、交付与验收记录…</p></section>';
+      return;
+    }
+    if (!example) {
+      body.innerHTML=title('协作演示','本机运行，无需 AI 账号。')+
+        (demoError?'<div class="caution">'+esc(demoError)+'</div>':'')+launch()+
+        '<div class="footnote">'+icon('shield',16)+'使用真实的 MCP 通信与模拟交付结果。演示不会改写你的代码。</div>';
+      return;
+    }
+    player=example;
+    player.mount();
+    return;
+  }
+  if (!ready() || loading) {
+    body.innerHTML=(state.phase==='starting' || ready()&&!syncError)?
+    '<div class="begin"><div class="spin"></div>正在读取本机工作区…</div>':
+    '<div class="panel">'+blank('server','暂时无法连接工作区',syncError || state.problem || '请重新连接。',
+      '<div class="buttons">'+button(ready()?'sync':'retry','重新连接','refresh','primary')+jump('settings','工作区设置','settings','')+'</div>')+'</div>';
+    return;
+  }
+  if (page==='history' && replay) {
+    player=replay;
+    player.mount();
+    return;
+  }
+  if (page==='connect') {
+    body.innerHTML=connectPage();
+    preview().catch(problem);
+    return;
+  }
+  if (page==='tasks' || page==='events') {
+    body.innerHTML=listPage(page==='tasks'); results();
+  } else body.innerHTML=page==='files'?filesPage():overview();
+}
+function go(next,mode='',search='') {
+  if (!Object.hasOwn(nav,next) && next!=='history') return;
+  player?.stop();
+  player=null;
+  if ($('modal').open) $('modal').close();
+  page=next;
+  filter=mode;
+  term=search;
+  pageNo=0;
+  $('body').scrollTop=0;
+  draw();
+}
+async function runDemo() {
+  if (demoBusy) return go('demo');
+  demoBusy=true; demoError=''; example=null;
+  go('demo');
+  try {example=new Player(await relay.demo(),true);}
+  catch (err) {demoError=err.message;}
+  finally {demoBusy=false;}
+  if (page==='demo') {
+    draw();
+    if (example && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) example.play();
+  } else toast(example?'演示已完成，可前往协作演示查看。':demoError,!example);
+}
+// Keep one ordered reader. A workspace switch invalidates every older reply.
+async function sync() {
+  if (!ready()) return;
+  pending=true;
+  if (inFlight) return;
+  inFlight=true;
+  try {
+    while (pending && ready()) {
+      pending=false;
+      const epoch=generation;
+      try {
+        const data=await relay.snapshot(live.events.at(-1)?.id || 0);
+        if (epoch!==generation) continue;
+        const wasLoading=loading;
+        loading=false;
+        syncError='';
+        const current=detailId && live.tasks.find(t=>t.id===detailId);
+        live={...data,events:live.events.concat(data.events)};
+        names=nameMap(live.agents);
+        me=live.agents.find(a=>a.name===state.self && a.harness==='agentrelay-desktop');
+        if (page==='home' || page==='files' || (wasLoading && !['demo','settings'].includes(page))) draw();
+        else {
+          shell();
+          if (page==='tasks' || page==='events') results();
+        }
+        if ($('modal').open && current && current.updated_at!==live.tasks.find(t=>t.id===current.id)?.updated_at) detail(current.id);
+      } catch (err) {
+        if (epoch!==generation) continue;
+        syncError=err.message;
+        if (loading && !['demo','settings'].includes(page)) draw();
+        problem(err);
+      }
+    }
+  } finally {inFlight=false;}
+}
+function status(next) {
+  state={...state,...next};
+  if (!state.defaults) return;
+  generation++;
+  loading=true;
+  syncError='';
+  live=empty(); names.clear(); me=null; replay=null;
+  if (page==='history') {player?.stop();player=null;page='events';}
+  if (page!=='demo') draw(); else shell();
+  if (ready()) sync();
+}
+async function act(action,data) {
+  if (editing) return;
+  editing=true;
+  const btn=$('modal').querySelector('[type=submit]');
+  if (btn) btn.disabled=true;
+  try {
+    const result=await relay.act(action,data);
+    $('modal').close();
+    await sync();
+    if (action==='assign') go('tasks');
+    if (action==='claim' && result.conflicts?.length) {
+      toast('已占用 '+result.claimed.length+' 个文件，另有 '+result.conflicts.length+' 个存在冲突。请查看冲突记录。',true);
+    } else toast(action==='join'?'已作为“桌面用户”加入。':(actions[action] || '操作')+'成功。');
+    if (['accept','start'].includes(action) && live.tasks.some(t=>t.id===result.id)) detail(result.id);
+  } finally {if (btn) btn.disabled=false; editing=false;}
+}
+async function click(key,value) {
+  switch(key) {
+    case 'go': return go(value);
+    case 'agents': return agentsModal();
+    case 'tasks': return go('tasks',value);
+    case 'conflicts': return go('events','claim.conflict');
+    case 'task-events': return go('events','',value);
+    case 'page': pageNo=Number(value);results();$('body').scrollTop=0;return;
+    case 'clear': return go(page);
+    case 'new': return newAssignment();
+    case 'dismiss': return $('modal').close();
+    case 'detail': return detail(value);
+    case 'event': return eventDetail(value);
+    case 'sync': return sync();
+    case 'web': return relay.web();
+    case 'tray': return relay.tray();
+    case 'retry': return relay.retry();
+    case 'run': return runDemo();
+    case 'copy': return preview(true);
+    case 'pick': {
+      const dir=await relay.pick();
+      if (dir && page==='settings') $('directory').textContent=directory=dir;
+      return;
+    }
+    case 'default':
+      $('directory').textContent=directory=state.defaults.dir;
+      $('port').value=state.defaults.port;
+      return;
+    case 'join': return act('join',{});
+    case 'accept':
+    case 'start': return act(key,{id:value});
+    case 'verify': return form('verify','<p>确认已检查交付和验证结果？通过后任务将结束。</p>',value);
+    case 'reject':
+    case 'rework': return form(key,longInput('处理意见','reason','请说明原因或需要修改的内容',true),value);
+    case 'deliver': return form(key,longInput('交付摘要','summary','说明实际完成的内容',true)+
+      longInput('变更文件','files','每行一个相对路径',false,4000,2)+
+      longInput('验证结果','verification','运行过的测试、检查方式和未解决的问题',true),value);
+    case 'decide': return form(key,longInput('决策内容','text','例如，所有工具函数保留 ESM 命名导出',true));
+    case 'claim': {
+      const tasks=live.tasks.filter(t=>t.to_agent===me?.id && t.status==='in_progress');
+      return form(key,longInput('文件路径','files','例如 src/utils/math.js，每行一个路径',true,4000)+
+        '<label>关联任务<select name="task"><option value="">不关联</option>'+
+        tasks.map(t=>'<option value="'+esc(t.id)+'">'+esc(t.title)+'</option>').join('')+'</select></label>','',
+        '使用项目相对路径，与其他工具保持一致。交付时会释放本任务和未关联任务的占用。');
+    }
+    case 'release': return form(key,field('确认释放文件',value,true),value);
+    case 'history':
+      if (!live.events.length) return;
+      replay=new Player(live,false);
+      if (value) replay.index=Math.max(0,live.events.findIndex(e=>e.id===Number(value)));
+      go('history');
+      if (!value) replay.play();
+      return;
+    case 'next': return player.seek(player.index+1);
+    case 'prev': return player.seek(player.index-1);
+    case 'step': return player.seek(Number(value));
+    case 'play': return player.play();
+    case 'conflict': return player.conflict();
+  }
+}
+document.addEventListener('click',e=>{
+  const el=e.target.closest('button[data-act]');
+  if (!el || el.disabled) return;
+  click(el.dataset.act,el.dataset.value).catch(problem);
+});
+document.addEventListener('submit',async e=>{
+  e.preventDefault();
+  const form=e.target;
+  try {
+    if (form.id==='preferences') {
+      const result=await relay.settings(Number($('port').value),directory);
+      if (!result.cancelled) {go('home');toast('已连接工作区。');}
+      return;
+    }
+    const input=Object.fromEntries(new FormData(form));
+    if (typeof input.files==='string') input.files=input.files.split(/\r?\n/).map(v=>v.trim()).filter(Boolean);
+    await act(form.dataset.action,input);
+  } catch (err) {problem(err);}
+});
+document.addEventListener('input',e=>{
+  if (e.target.id==='search') {term=e.target.value;pageNo=0;results();}
+  if (e.target.id==='agentName') preview().catch(problem);
+});
+document.addEventListener('change',e=>{
+  if (e.target.id==='filter') {filter=e.target.value;pageNo=0;results();}
+  if (e.target.id==='format') preview().catch(problem);
+});
+document.addEventListener('keydown',e=>{
+  if (e.key==='Escape' && player?.timer) player.seek(player.index);
+  if (e.ctrlKey && e.key.toLowerCase()==='f' && !$('modal').open && $('search')) {
+    e.preventDefault();$('search').focus();$('search').select();
+  }
+});
+$('modal').addEventListener('close',()=>{if (!$('modal').open) detailId=undefined;});
+relay.onStatus(status);
+relay.onNavigate(go);
+let debounce;
+relay.onChanged(()=>{
+  if (!debounce) debounce=setTimeout(()=>{debounce=null;sync();},70);
+});
+relay.info().then(status).catch(err=>{$('body').textContent='连接应用失败，请重启 AgentRelay。';problem(err);});
+})();

@@ -307,6 +307,19 @@ class Workspace extends EventEmitter {
       });
     }
     if (action === 'decide') return request('decisions', { agent: self.id, text: required(input.text) });
+    if (action === 'claim') {
+      const files = paths(input.files);
+      if (!files.length) throw new Error('请填写文件路径。');
+      if (input.task && !(await request('tasks')).some(t =>
+        t.id === input.task && t.to_agent === self.id && t.status === 'in_progress'
+      )) throw new Error('只能关联桌面用户正在处理的任务。');
+      return request('claims', { agent:self.id, paths:files, task_id:input.task || null });
+    }
+    if (action === 'release') {
+      const result = await request('claims/release', { agent:self.id, paths:[required(input.id,1024)] });
+      if (!result.released.length) throw new Error('该文件已释放，或由其他成员占用。');
+      return result;
+    }
     const task = (await request('tasks')).find(t => t.id === input.id);
     if (!task) throw new Error('未找到任务。');
     const dispatcher = { verify: 'verified', rework: 'rework' };

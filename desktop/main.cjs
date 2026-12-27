@@ -1,0 +1,186 @@
+const { app, BrowserWindow, ipcMain, dialog, Menu, nativeImage, Tray, shell, session, clipboard } = require('electron');
+const { join } = require('node:path');
+const { pathToFileURL } = require('node:url');
+const { Workspace, checkDir, checkPort, demo, loadSettings, saveSettings, mcpConfig } = require('./service.cjs');
+
+app.setName('AgentRelay');
+app.setAppUserModelId('io.github.panmianbao.agentrelay');
+if (process.env.AGENTRELAY_HOME) app.setPath('userData', checkDir(process.env.AGENTRELAY_HOME));
+const profile = app.getPath('userData');
+const runtime = { root: app.isPackaged ? join(process.resourcesPath, 'relay') : join(__dirname, '..'), exe: process.execPath };
+const defaults = { dir: join(app.isPackaged ? profile : runtime.root, 'data'), port:8790 };
+const hub = new Workspace(runtime);
+const page = join(__dirname,'ui','index.html');
+const localURL = pathToFileURL(page).href;
+const icon = join(__dirname, 'assets', 'icon.png');
+
+let win, tray, busy, pendingDir, runningDemo, abortDemo, exiting = false, closing = false;
+let config = defaults;
+
+function publish(channel, value) {
+  if (win && !win.isDestroyed() && !win.webContents.isDestroyed()) win.webContents.send(channel, value);
+}
+function show() {
+  if (!win || win.isDestroyed()) return;
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+}
+function setupTray() {
+  const img = nativeImage.createFromPath(icon).resize({width:32,height:32});
+  tray = new Tray(img);
+  tray.setToolTip('AgentRelay · AI 编程协作看板');
+  tray.on('click',show);
+  tray.setContextMenu(Menu.buildFromTemplate([
+    { label:'显示 AgentRelay', click:show },
+    { label:'工作区设置', click:()=>{show();publish('relay:navigate','settings');} },
+    { type:'separator' },
+    { label:'退出 AgentRelay', click:()=>app.quit() }
+  ]));
+}
+function createWindow() {
+  const windows = process.platform === 'win32';
+  win = new BrowserWindow({
+    width:1320, height:860, minWidth:960, minHeight:660,
+    backgroundColor:'#f5f7fa', title:'AgentRelay', icon, show:false,
+    ...(windows ? { titleBarStyle:'hidden', titleBarOverlay:{color:'#f7f9fb',symbolColor:'#23364b',height:44} } : {}),
+    webPreferences:{
+      preload:join(__dirname,'preload.cjs'), sandbox:true, contextIsolation:true, nodeIntegration:false,
+      webSecurity:true, webviewTag:false, devTools:!app.isPackaged, spellcheck:false
+    }
+  });
+  win.webContents.setWindowOpenHandler(()=>({action:'deny'}));
+  win.webContents.on('will-navigate',e=>e.preventDefault());
+  win.webContents.on('will-attach-webview',e=>e.preventDefault());
+  win.webContents.on('before-input-event',(e,input)=>{
+    if (input.type === 'keyDown' && input.control && input.key.toLowerCase() === 'q') app.quit();
+  });
+  win.once('ready-to-show',show);
+  win.on('closed',()=>{win=null;});
+  return win.loadFile(page);
+}
+async function connect(next, persist = false) {
+  if (busy || closing) throw new Error('正在切换工作区，请稍候。');
+  busy = (async()=>{
+    const previous = config;
+    if (persist) {
+      if (hub.phase === 'ready' && next.dir === previous.dir && next.port === previous.port) return hub.info();
+      if (hub.phase === 'ready' && !hub.child && next.dir.toLowerCase() === previous.dir.toLowerCase()) {
+        throw new Error('此目录由外部 Hub 使用。请先停止外部服务，或为新端口选择另一个目录。');
+      }
+      if (hub.child && hub.phase === 'ready') {
+        const { response } = await dialog.showMessageBox(win,{
+          title:'切换工作区',type:'question',buttons:['切换','取消'],defaultId:1,cancelId:1,
+          message:'切换时将停止当前桌面端启动的 Hub。',
+          detail:'数据会保留。请等待正在执行的任务结束，并给外部工具更新连接配置。'
+        });
+        if (response !== 0) return { ...hub.info(), cancelled:true };
+      }
+    }
+    const info = await hub.open(next);
+    if (persist && info.phase !== 'ready') {
+      if (!closing && (next.dir !== previous.dir || next.port !== previous.port)) await hub.open(previous);
+      throw new Error(info.problem || '连接失败，已恢复原工作区。');
+    }
+    if (persist) {
+      try { await saveSettings(profile,next); }
+      catch {
+        if (!closing) await hub.open(previous);
+        throw new Error('设置没有保存，请检查数据目录写入权限。');
+      }
+    }
+    config = next;
+    pendingDir = null;
+    return info;
+  })();
+  try { return await busy; } finally { busy=null; }
+}
+function handle(channel, handler) {
+  ipcMain.handle('relay:'+channel, async (e,...args)=>{
+    if (!win || e.sender !== win.webContents || e.senderFrame !== win.webContents.mainFrame ||
+        e.senderFrame.url !== localURL || closing) throw new Error('Invalid window');
+    try {
+      return { ok:true, data:await handler(...args) };
+    } catch (error) {
+      const detail = error?.message || '';
+      return {ok:false,error:/[\u4e00-\u9fa5]/.test(detail) && !detail.includes('token=') ? detail.slice(0,250) : '操作未完成，请检查本机服务后重试。'};
+    }
+  });
+}
+function setupIPC() {
+  hub.on('status',s=>{
+    if (tray) tray.setToolTip('AgentRelay · '+(s.phase==='ready' ? '已连接 '+s.port : '本机服务未连接'));
+    publish('relay:status',s);
+  });
+  hub.on('changed',()=>publish('relay:changed'));
+  handle('info',()=>({ ...hub.info(), defaults, version:app.getVersion(), canHide:!!tray }));
+  handle('snapshot',cursor=>hub.snapshot(cursor));
+  handle('act',(action,fields)=>hub.act(action,fields));
+  handle('retry',()=>connect(config));
+  handle('pick',async()=>{
+    const result=await dialog.showOpenDialog(win,{title:'选择存放 relay.db 与 token.txt 的本机目录',
+      properties:['openDirectory','createDirectory'],defaultPath:config.dir});
+    if (result.canceled) return null;
+    pendingDir = checkDir(result.filePaths[0]);
+    return pendingDir;
+  });
+  handle('settings',(port,dir)=>{
+    if (![config.dir,defaults.dir,pendingDir].includes(dir)) throw new Error('请通过文件夹选择器指定数据目录。');
+    return connect({port:checkPort(port),dir:checkDir(dir)},true);
+  });
+  handle('web',async()=>{
+    if (hub.phase !== 'ready') throw new Error('请先连接工作区。');
+    await hub.snapshot(Number.MAX_SAFE_INTEGER);
+    return shell.openExternal(hub.info().url+'/');
+  });
+  handle('config',(name,format,copy)=>{
+    const snippet=mcpConfig(runtime,config,name,format);
+    if (copy === true) clipboard.writeText(snippet);
+    return snippet;
+  });
+  handle('tray',()=>{ if (tray) win.hide(); });
+  handle('demo',async()=>{
+    if (runningDemo) return runningDemo;
+    abortDemo = new AbortController();
+    runningDemo = demo(runtime,abortDemo.signal);
+    try { return await runningDemo; } finally { runningDemo=null; abortDemo=null; }
+  });
+}
+
+async function boot() {
+  Menu.setApplicationMenu(null);
+  session.defaultSession.setPermissionRequestHandler((_wc,_permission,done)=>done(false));
+  session.defaultSession.setPermissionCheckHandler(()=>false);
+  try { setupTray(); } catch { /* Closing the window still exits normally. */ }
+  setupIPC();
+  let failure;
+  try { config=await loadSettings(profile,defaults); } catch (e) { failure=e.message; }
+  hub.config = config;
+  if (failure) hub.status('offline',failure);
+  else hub.status('starting');
+  await createWindow();
+  if (!failure && !closing) await connect(config);
+}
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+} else {
+  app.on('second-instance',show);
+  app.on('window-all-closed',()=>app.quit());
+  app.on('before-quit',e=>{
+    if (exiting) return;
+    e.preventDefault();
+    if (closing) return;
+    closing=true;
+    tray?.destroy();
+    tray=null;
+    abortDemo?.abort();
+    (async()=>{
+      await Promise.allSettled([runningDemo,busy]);
+      await hub.close();
+    })().finally(()=>{exiting=true;app.quit();});
+  });
+  app.whenReady().then(boot).catch(err=>{
+    dialog.showErrorBox('AgentRelay 启动失败', String(err.message).slice(0,360));
+    app.quit();
+  });
+}

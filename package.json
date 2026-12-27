@@ -11,7 +11,11 @@
     "hub": "node hub/server.js",
     "mcp": "node mcp/server.js",
     "sim": "node scripts/simulate.js",
-    "test": "node --test test/state.test.js test/hub.test.js"
+    "test": "node --test test/state.test.js test/hub.test.js",
+    "desktop": "npm --prefix desktop start",
+    "desktop:pack": "npm --prefix desktop run pack",
+    "desktop:dist": "npm --prefix desktop run dist",
+    "test:desktop": "node --test test/desktop.test.cjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.12.0",
