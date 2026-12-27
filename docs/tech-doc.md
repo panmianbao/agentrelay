@@ -2,7 +2,7 @@
 
 ## Windows 优先的本地多智能体协作总线
 
-**第九届传智杯全国大学生数智创新与 AI 应用大赛 · AI 创新应用挑战赛（Vibe Coding）**
+**千问办公 × 第九届传智杯 · AI 生产力挑战赛备赛项目**
 
 | 项 | 内容 |
 |---|---|
@@ -11,7 +11,7 @@
 | 代码仓库 | [panmianbao/agentrelay](https://github.com/panmianbao/agentrelay) |
 | 技术栈 | Node.js 24 · MCP 官方 SDK · node:sqlite · WebSocket · 原生 ES Modules |
 | 文档版本 | v1.1（2026-12-27 赛前复测） |
-| 开发方式 | 全程 AI 辅助编程（Vibe Coding），人类负责意图、架构约束与验收 |
+| 开发方式 | 作者确定目标与验收标准，使用千问办公完成初版和联调，使用 Codex 复核并修正问题 |
 
 ---
 
@@ -302,8 +302,10 @@ npm run sim        # 终端 B → E2E OK
 | d34a0db | 系统超时权限、占用隔离与回归测试 | 赛前复核 |
 | b70ce07 | 看板回放分页、拒单与超时展示、模拟配置 | 赛前复核 |
 | 3844288 | 脱离本机路径的接入指南与环境模板 | 赛前复核 |
+| ce728dd | 核对历史证据、脱敏示例与复现数据 | 赛前复核 |
+| 863aeba | 关闭两端 MCP 连接，等待 Windows 输出完成 | 赛前复核 |
 
-历史无一次性 initial commit；每次提交对应一个模块落地或一次核心修复，满足赛道「过程可复现」核查要求。Prompt 整理稿见 `docs/prompt-snapshots.md`。
+上表列至本轮复测的程序版本。文档调整见 [Git 提交历史](https://github.com/panmianbao/agentrelay/commits/main/)，对话摘录见 `docs/prompt-snapshots.md`。
 
 ### 8.4 数据级复现
 
@@ -367,16 +369,16 @@ npm run sim        # 终端 B → E2E OK
 
 ---
 
-## 13. 提交材料索引
+## 13. 项目材料索引
 
 | 材料 | 位置/状态 |
 |---|---|
 | 代码仓库（细粒度历史） | [GitHub 仓库](https://github.com/panmianbao/agentrelay) |
 | README 10 分钟复现指南 | 仓库根目录，每步实测验证 |
-| Prompt 历史快照（≥3 条核心链） | [对话整理稿与提交映射](https://github.com/panmianbao/agentrelay/blob/main/docs/prompt-snapshots.md) |
-| 演示视频（5–8 分钟，含 ≥2 分钟 AI 协同复现） | 单独提交 MP4（1080p），不随代码分发 |
-| 本技术文档（PDF，≤30 页） | 本文件 |
-| 活动方案页 | [千问办公最终方案](https://a5kt7eqn.qwenwork.host/)（D3 方案快照） |
+| Prompt 历史快照 | [四组对话摘录与提交映射](https://github.com/panmianbao/agentrelay/blob/main/docs/prompt-snapshots.md) |
+| 可运行演示 | 按第 8.2 节启动 Hub 和模拟脚本，打开看板查看与回放 |
+| 技术文档 | [仓库源稿](https://github.com/panmianbao/agentrelay/blob/main/docs/tech-doc.md) |
+| 备赛活动 | [AI 生产力挑战赛](https://6wun7cfs.qwenwork.host/) · [活动规则](https://www.kdocs.cn/l/cjPOafKxzRjY) |
 
 ---
 

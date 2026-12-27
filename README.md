@@ -2,8 +2,9 @@
 
 **Windows 优先的本地多智能体协作总线** —— 不改造任何 AI 工具，让本机的多个 coding agent（OpenCode、DSH、千问办公等任何 MCP 客户端）通过标准 MCP 互相**派任务、认领文件、交付结构化结果**，并用一块实时 Web 看板让协作过程可见、可回放。
 
-> 第九届传智杯 · AI 创新应用挑战赛（Vibe Coding）参赛作品。
-> 本仓库保留完整细粒度提交历史：每次提交对应一个功能模块的落地或一次与 AI 的核心协作修复。
+> 千问办公 × 第九届传智杯 · AI 生产力挑战赛备赛项目
+>
+> 方案、首版代码和联调记录由作者借助千问办公完成。使用 Codex 复核和修正了依赖、任务权限、事件回放及复现文档。可查阅[分阶段提交记录](https://github.com/panmianbao/agentrelay/commits/main/)。
 
 **评审入口**　[技术文档](docs/tech-doc.md) · [Prompt 历史与提交映射](docs/prompt-snapshots.md) · [环境变量模板](.env.example)
 
