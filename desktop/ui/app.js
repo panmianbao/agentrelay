@@ -73,7 +73,7 @@ function overview() {
   if (!live.agents.length && !live.events.length) return title('工作区总览','本机服务已就绪，可以开始协作。')+onboarding();
   const tasks=sortedTasks(),todo=mine();
   const priority=tasks.find(t=>t.memory?.report?.kind==='blocker') ||
-    tasks.find(t=>possibleActions(t).length) || tasks.find(t=>!['verified','expired','rejected'].includes(t.status)) || tasks[0];
+    tasks.find(t=>possibleActions(t).length) || tasks[0];
   const recent=live.events.filter(e=>e.type!=='agent.registered');
   const cards=[
     ['协作成员',live.agents.length,'users','violet','agents',''],
@@ -101,10 +101,10 @@ function overview() {
 }
 function spotlight(t) {
   const s=TaskStory.summary(t,who);
-  const subject=s.blocked?'需要帮助':s.done?'最近完成':s.stopped?'最近结束':possibleActions(t).length?'等你处理':'当前进展';
+  const subject=s.blocked?'需要帮助':s.done?'最近完成':s.stopped?'最近结束':possibleActions(t).length?'等你处理':'最近进展';
   return '<button class="spotlight panel'+(s.blocked?' stuck':'')+'" data-act="detail" data-value="'+esc(t.id)+'">'+
     '<span class="spot-stage"><small>'+subject+'</small><b>'+esc(s.now)+'</b>'+
-    (s.pct!=null?'<small>报告进度 '+s.pct+'%</small>':'')+'</span>'+
+    (s.pct!=null?'<small>报告进度 '+s.pct+'%</small>':'')+time(s.date)+'</span>'+
     '<span class="spot-what"><strong>'+esc(t.title)+'</strong><span>'+esc(s.what)+'</span>'+
     (!s.done?'<span class="spot-next">下一步　'+esc(s.next)+'</span>':'')+'</span>'+
     '<span class="look">查看记录 '+icon('right',16)+'</span></button>';
@@ -122,9 +122,10 @@ function taskRow(t) {
   return '<button type="button" class="task entry" data-act="detail" data-value="'+esc(t.id)+'">'+
     '<div class="clip"><strong>'+esc(t.title)+'</strong><small class="who-now">'+
     esc(s.done?who(t.to_agent)+' 完成，'+who(t.from_agent)+' 已确认':s.now)+
+    (page==='home'?' · '+stamp(s.date)+' 更新':'')+
     (s.pct!=null?' · 已报告 '+s.pct+'%':'')+'</small><small>'+esc(s.what)+'</small></div>'+
     (possibleActions(t).length?'<span class="todo-dot" title="我的待办"></span>':'')+
-    (s.blocked?pill('需要帮助','red'):badge(t.status))+time(s.date)+icon('right',16)+'</button>';
+    (s.blocked?pill('需要帮助','red'):badge(t.status))+(page==='home'?'':time(s.date))+icon('right',16)+'</button>';
 }
 function feedRow(e) {
   const [title,ico,tone]=labelFor(e);
@@ -366,7 +367,7 @@ function eventDetail(id) {
     button('history','从这里播放','play','',id)+(taskId?button('detail','查看任务','tasks','primary',taskId):''));
 }
 function agentsModal() {
-  modal('协作成员','<p>列表保留历史成员。时间为最近一次活动，标签表示任务状态。</p>'+
+  modal('协作成员','<p>这里保留历史成员。时间为最近一次活动，任务状态不能说明成员此刻在线。</p>'+
     recentMembers().map(a=>agentRow(a,true)).join(''),(!me?button('join','加入工作区','users'):'')+jump('connect','接入工具','connect','primary'));
 }
 function draw() {

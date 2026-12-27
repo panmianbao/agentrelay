@@ -9,7 +9,7 @@ const statusLabels = {
   assigned:['待认领','violet'], accepted:['已认领','blue'], in_progress:['进行中','blue'],
   delivered:['待验收','gold'], verified:['已验收','green'], rework:['待返工','red'],
   rejected:['已拒绝','gray'], expired:['已超时','gray'],
-  idle:['空闲','gray'], busy:['忙碌','blue'], pending:['有待办','gold']
+  idle:['无新待办','gray'], busy:['有未交付任务','blue'], pending:['有待办','gold']
 };
 const actions = {
   reject:'拒绝任务', accept:'认领任务', start:'开始处理', deliver:'提交交付',

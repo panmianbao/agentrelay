@@ -29,7 +29,7 @@ function renderAgents(agents) {
       <div class="agent">
         <div class="name">${esc(a.name)}</div>
         <div class="meta">最近活动 ${stamp(a.last_seen)}</div>
-        <span class="badge ${a.status}">${{ idle: '暂无新任务', pending: '有任务待接手', busy: '有任务在处理' }[a.status]}</span>
+        <span class="badge ${a.status}">${{ idle: '暂无新任务', pending: '有任务待接手', busy: '有未交付任务' }[a.status]}</span>
       </div>`).join('')
     : '<div class="empty">暂无成员。请在桌面版的「接入工具」里选择要连接的 AI。</div>';
 }

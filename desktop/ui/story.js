@@ -20,7 +20,7 @@ globalThis.TaskStory=(()=>{
     const lines={
       assigned:['等 '+to+' 接手',from+' 已经派发了任务','请 '+to+' 查收任务，确认能否接手。'],
       accepted:[to+' 已接手','已接手，还没有开始处理','等 '+to+' 开始处理。'],
-      in_progress:[to+' 正在处理',to+' 已开始处理，暂时没有新的进度','等 '+to+' 补充进度或提交结果。'],
+      in_progress:[to+' 已开工，尚未交付',to+' 已开始处理，暂时没有新的进度','等 '+to+' 补充进度或提交结果。'],
       delivered:['等 '+from+' 确认结果',t.result?.summary || to+' 已交付',from+' 检查结果，通过或退回修改。'],
       verified:['已完成',t.result?.summary || from+' 已确认结果','结果已经确认，无需继续处理。'],
       rework:['等 '+to+' 修改',t.reason || from+' 请对方再改一次',to+' 根据反馈修改并重新交付。'],
