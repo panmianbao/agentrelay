@@ -65,6 +65,28 @@ test('rework and rejection reach the right inbox, and verification is final', t 
   assert.equal(store.inbox(from)[0].status, 'rejected');
 });
 
+test('one member can receive both worker and dispatcher notifications without duplicate deliveries', t => {
+  // Same eight records used in the QwenWork / Codex desktop handoff.
+  const { store, from:other, to:me, assign } = setup(t);
+  const send = title => store.createTask({from:me, to:other, title}).id;
+  function delivered(id, owner) {
+    for (const step of ['accepted', 'in_progress', 'delivered']) store.transitionTask(id, step, owner);
+    return id;
+  }
+  assign('R1');
+  store.transitionTask(assign('R2'), 'accepted', me);
+  store.transitionTask(delivered(assign('R3'), me), 'rework', other, { reason: 'check' });
+  delivered(assign('R4'), me);
+  delivered(send('R5'), other);
+  store.transitionTask(delivered(send('R6'), other), 'verified', me);
+  store.transitionTask(send('R7'), 'expired', 'system');
+  store.transitionTask(send('R8'), 'rejected', other);
+  const inbox = store.inbox(me);
+  assert.deepEqual(inbox.map(t=>t.title).sort(), ['R1','R3','R5','R7','R8']);
+  assert.equal(inbox.filter(t=>t.to_agent===me).length,2);
+  assert.equal(inbox.filter(t=>t.from_agent===me).length,3);
+});
+
 test('only unaccepted tasks expire, exactly once, and the event log survives a restart', t => {
   const { store, from, to, assign, dir } = setup(t);
   const a = assign('A'), b = assign('B');
