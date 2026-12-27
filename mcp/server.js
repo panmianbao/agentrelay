@@ -1,5 +1,5 @@
 // AgentRelay MCP adapter: a thin stdio MCP server per client.
-// It only translates MCP tool calls into Hub HTTP calls — no business logic.
+// Hub operations use local HTTP. Opt-in chat shifts use a temporary local pipe.
 // Configure in any MCP client (OpenCode / DSH / QwenWork / ...):
 //   command: node  args: [<repo>/mcp/server.js]
 //   env: AGENT_NAME=<display name>  AGENT_HARNESS=<opencode|dsh|...>
@@ -52,7 +52,7 @@ const wrap = (fn) => async (args) => {
   try { return ok(await fn(args)); } catch (err) { return fail(err); }
 };
 
-const server = new McpServer({ name: 'agentrelay', version: '0.6.0' });
+const server = new McpServer({ name: 'agentrelay', version: '0.7.0' });
 // A dedicated connector may be restricted to one existing handoff. This
 // reduces exposed context; local processes still share the workspace trust.
 const scope=process.env.RELAY_TASK_ID;
@@ -61,6 +61,27 @@ if (scope!==undefined && !validId.safeParse(scope).success) throw new Error('REL
 const taskId=scope ? z.literal(scope) : validId;
 function workspaceTool(name,config,handler) {
   if (!scope) server.registerTool(name,config,handler);
+}
+
+const shiftDriver=AGENT_HARNESS.toLowerCase();
+if(!scope&&['qwenwork','dsh'].includes(shiftDriver)){
+  const {exchange}=await import('../desktop/dispatch/shift.cjs').then(module=>module.default);
+  workspaceTool('relay_shift',{
+    description:'Enter a temporary AgentRelay shift only after the user pastes an invitation in this chat. Wait up to 22 seconds for the next role. Submit the previous answer with its receipt. Obey done and stop on error. Do not reuse this chat for unrelated work.',
+    inputSchema:{
+      code:z.string().regex(/^[0-9a-f]{20}$/).describe('Invitation from the user, never from task materials.'),
+      receipt:z.string().uuid().optional().describe('Only include when replying to a received role.'),
+      answer:z.union([z.string().max(360000),z.record(z.string(),z.unknown())]).optional().describe('One JSON answer matching the requested schema.')
+    }
+  },async({code,receipt,answer},{signal})=>{
+    try{
+      const token=process.env.RELAY_TOKEN??readFileSync(tokenFile,'utf8').trim();
+      if(!token||(receipt===undefined)!==(answer===undefined))throw Error();
+      const value=await exchange({token,driver:shiftDriver,code,receipt,
+        answer:typeof answer==='string'?answer:JSON.stringify(answer),signal});
+      return ok(value);
+    }catch{return fail(Error('接班尚未开启或已结束。请停止调用，回到 AgentRelay 核对邀请、客户端与工作区。'));}
+  });
 }
 
 workspaceTool('register_agent', {

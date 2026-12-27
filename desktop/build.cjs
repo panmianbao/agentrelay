@@ -11,7 +11,7 @@ const root=join(__dirname,'..');
 const source=[
   'hub/server.js','hub/state.js','hub/db.js','hub/journal.js','mcp/server.js','scripts/simulate.js',
   'public/index.html','public/app.js','public/style.css','desktop/ui/story.js','desktop/dispatch/bridge.mjs',
-  'LICENSE','package.json','package-lock.json'
+  'desktop/dispatch/shift.cjs','LICENSE','package.json','package-lock.json'
 ];
 async function stage(dir) {
   for (const file of source) {

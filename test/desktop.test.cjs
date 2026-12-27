@@ -199,7 +199,9 @@ test('QwenWork and Codex STDIO clients can start before Hub, then exchange, deli
     t.after(()=>client.close());
     await client.connect(new StdioClientTransport({...spec,stderr:'pipe'}));
     const catalog=(await client.listTools()).tools.map(t=>t.name);
-    assert.equal(catalog.length,12);
+    const shift=['qwenwork','dsh'].includes(spec.env.AGENT_HARNESS);
+    assert.equal(catalog.length,shift?13:12);
+    assert.equal(catalog.includes('relay_shift'),shift);
     for (const key of ['find_tasks','read_task_memory','append_task_memory']) assert.ok(catalog.includes(key));
     return async (name,args={})=>{
       const result=await client.callTool({name,arguments:args});
