@@ -272,6 +272,34 @@ test('reuses only the matching Hub, detaches on close and preserves events after
   assert.equal((await hub.snapshot()).events.length,2);
 });
 
+test('a one-task connector hides unrelated inbox items and rejects cross-task reads, writes and actions',async t=>{
+  const { Client } = await import('@modelcontextprotocol/sdk/client/index.js');
+  const { StdioClientTransport } = await import('@modelcontextprotocol/sdk/client/stdio.js');
+  const {hub,config}=await setup(t);
+  await hub.open(config);
+  const b=await worker(config,'agents/register',{name:'Reader',harness:'mcp'});
+  const scoped=await hub.act('assign',{to:b.id,title:'Visible'});
+  const hidden=await hub.act('assign',{to:b.id,title:'Private'});
+  const spec=JSON.parse(mcpConfig(runtime,config,'Reader','generic')).mcpServers.agentrelay;
+  spec.env.RELAY_TASK_ID=scoped.id;
+  const client=new Client({name:'restricted',version:'1'});
+  t.after(()=>client.close());
+  await client.connect(new StdioClientTransport({...spec,stderr:'pipe'}));
+  assert.deepEqual((await client.listTools()).tools.map(t=>t.name).sort(),
+    ['append_task_memory','deliver_result','poll_inbox','read_task_memory','update_task']);
+  const call=(name,args={})=>client.callTool({name,arguments:args});
+  const read=res=>JSON.parse(res.content[0].text);
+  assert.deepEqual(read(await call('poll_inbox')).map(t=>t.id),[scoped.id]);
+  assert.equal(read(await call('read_task_memory',{task_id:scoped.id})).task.title,'Visible');
+  for (const [tool,fields] of [['read_task_memory',{}],['append_task_memory',{kind:'note',text:'test'}],
+    ['update_task',{action:'accept'}],['deliver_result',{summary:'fake'}]]) {
+    assert.ok((await call(tool,{task_id:hidden.id,...fields})).isError);
+  }
+  const state=await hub.snapshot();
+  assert.equal(state.tasks.find(t=>t.id===hidden.id).memory.count,0);
+  assert.equal(state.tasks.find(t=>t.id===hidden.id).status,'assigned');
+});
+
 test('busy foreign port is refused before sending a token or opening SQLite', {timeout:15000}, async t => {
   const { hub, config, dir, port } = await setup(t);
   await fs.writeFile(join(dir,'token.txt'), 'test-only-local-credential');

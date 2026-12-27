@@ -53,9 +53,17 @@ const wrap = (fn) => async (args) => {
 };
 
 const server = new McpServer({ name: 'agentrelay', version: '0.4.0' });
-const taskId = z.string().regex(/^task-[\w-]{1,64}$/);
+// A dedicated connector may be restricted to one existing handoff. This
+// reduces exposed context; local processes still share the workspace trust.
+const scope=process.env.RELAY_TASK_ID;
+const validId=z.string().regex(/^task-[\w-]{1,64}$/);
+if (scope!==undefined && !validId.safeParse(scope).success) throw new Error('RELAY_TASK_ID 无效');
+const taskId=scope ? z.literal(scope) : validId;
+function workspaceTool(name,config,handler) {
+  if (!scope) server.registerTool(name,config,handler);
+}
 
-server.registerTool('register_agent', {
+workspaceTool('register_agent', {
   description: 'Register or refresh this member on AgentRelay. Registration is automatic. Do not change names to act for another member.',
   inputSchema: { name: z.string().optional(), harness: z.string().optional(), workdir: z.string().optional() },
 }, wrap(async (a) => {
@@ -66,7 +74,7 @@ server.registerTool('register_agent', {
   return agent;
 }));
 
-server.registerTool('list_agents', {
+workspaceTool('list_agents', {
   description: 'List registered members and task status (idle / pending / busy). Registration does not imply an active session.',
   inputSchema: {},
 }, wrap(async () => {
@@ -74,7 +82,7 @@ server.registerTool('list_agents', {
   return hub('GET', '/api/agents');
 }));
 
-server.registerTool('assign_task', {
+workspaceTool('assign_task', {
   description: 'Assign a structured task to another agent: title, description, involved files, and the expected deliverable format. The task waits in the target inbox until it polls.',
   inputSchema: {
     to: z.string().describe('target agent name or id'),
@@ -95,11 +103,15 @@ server.registerTool('assign_task', {
 }));
 
 server.registerTool('poll_inbox', {
-  description: 'Pull assigned/rework tasks and delivered/rejected/expired notifications. For already accepted or closed tasks use find_tasks, then read_task_memory.',
+  description: scope?'Check for actionable notifications on this specific task. Read its full history with read_task_memory.':
+    'Pull assigned/rework tasks and delivered/rejected/expired notifications. For already accepted or closed tasks use find_tasks, then read_task_memory.',
   inputSchema: {},
-}, wrap(async () => hub('GET', `/api/inbox/${await ensureRegistered()}`)));
+}, wrap(async () => {
+  const items=await hub('GET', `/api/inbox/${await ensureRegistered()}`);
+  return scope ? items.filter(t=>t.id===scope) : items;
+}));
 
-server.registerTool('find_tasks', {
+workspaceTool('find_tasks', {
   description: 'Find workspace tasks by title or task ID, including work in progress and completed work. Use the ID with read_task_memory. Search returns at most 30 tasks per page.',
   inputSchema: {
     query:z.string().max(160).optional(), mine:z.boolean().optional().describe('Only dispatched to or by this member'),
@@ -170,17 +182,17 @@ server.registerTool('deliver_result', {
   });
 }));
 
-server.registerTool('claim_files', {
+workspaceTool('claim_files', {
   description: 'Declare advisory ownership of files before editing. Returns claimed paths and conflicts (path already held by another agent). Conflicts are warnings, not hard locks — coordinate via assign_task or the board.',
   inputSchema: { paths: z.array(z.string()), task_id: z.string().optional() },
 }, wrap(async (a) => hub('POST', '/api/claims', { agent: await ensureRegistered(), paths: a.paths, task_id: a.task_id })));
 
-server.registerTool('release_files', {
+workspaceTool('release_files', {
   description: 'Release your file claims (all, or the listed paths). Delivery releases unscoped claims and claims tied to that task.',
   inputSchema: { paths: z.array(z.string()).optional() },
 }, wrap(async (a) => hub('POST', '/api/claims/release', { agent: await ensureRegistered(), paths: a.paths })));
 
-server.registerTool('log_decision', {
+workspaceTool('log_decision', {
   description: 'Record a long-lived collaboration decision (e.g. "API format fixed to X") for the dashboard and local API. Context is not shared between agents — decisions are.',
   inputSchema: { text: z.string() },
 }, wrap(async (a) => hub('POST', '/api/decisions', { agent: await ensureRegistered(), text: a.text })));
