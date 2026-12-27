@@ -193,6 +193,29 @@ pre {padding:16px;margin:12px 0;font-size:12.5px}
 output {padding:13px 14px;font-size:13px}
 #snippet {max-height:max(260px,calc(100vh - 430px));overflow:auto}
 .code-cap {margin-top:21px}
+.client-tabs {display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px;margin-bottom:var(--gap)}
+.client {display:flex;align-items:center;gap:10px;padding:14px;min-width:0;color:var(--soft);border-radius:12px}
+.client:hover {background:var(--wash)}
+.client[aria-pressed="true"] {border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent);background:#effaf7;color:var(--accent)}
+.client strong,.client small {display:block;line-height:1.45}
+.client strong {color:var(--ink);font-size:14px}
+.client small {font-size:12px;margin-top:4px}
+.client small.known {color:var(--accent);font-weight:600}
+.client small.known:before {content:"";display:inline-block;background:currentColor;width:6px;height:6px;border-radius:50%;margin:0 6px 2px 0}
+.connection .code-cap,.connection .buttons {flex-wrap:wrap;gap:7px}
+.connection .btn[hidden] {display:none}
+.connection .guidebook ol {margin-bottom:0}
+.connection .guidebook li:last-child {margin-bottom:0}
+.connection .guidebook .btn {margin:6px 0 0 -5px}
+#codexStatus {color:var(--soft);font-size:13px;margin-top:10px}
+.connection #snippet {max-height:clamp(175px,calc(100vh - 510px),390px);overflow-wrap:anywhere}
+@media(max-width:1150px) {
+  .client {padding:12px 10px;gap:7px}
+  .client strong {font-size:13px}
+  .client svg {display:none}
+  .client-tabs {gap:7px}
+  .connection .btn.slim {padding:5px 8px}
+}
 .guidebook h3 {margin-top:17px;font-size:14px}
 .guidebook p,.example {font-size:13.5px;margin-top:5px}
 .guidebook ol {margin:15px 0 18px;padding-left:1.5em}
