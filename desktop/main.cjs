@@ -165,7 +165,15 @@ function setupIPC() {
     }
     return team.act(action,fields);
   });
-  handle('act',(action,fields)=>pickup.act(action,fields));
+  handle('act',async(action,fields)=>{
+    const result=await pickup.act(action,fields);
+    if(action==='connectChannel'&&result.invitation){
+      try{clipboard.writeText(result.invitation);}
+      catch{pickup.channels.disconnect(result.driver);throw Error('复制失败，请重新接班。');}
+      return {driver:result.driver,mode:result.mode,copied:true};
+    }
+    return result;
+  });
   handle('retry',()=>connect(config));
   handle('pick',async()=>{
     const result=await dialog.showOpenDialog(win,{title:'选择存放 relay.db 与 token.txt 的本机目录',

@@ -9,8 +9,10 @@ const {EventEmitter}=require('node:events');
 const {taskTools}=require('./tools.cjs');
 const {runCodex}=require('./codex.cjs');
 const {runOpenCode,connected}=require('./opencode.cjs');
+const {Channels,automatic,channelErrors}=require('./channels.cjs');
 
 const errors={
+  ...channelErrors,
   'codex-login':'请先用 ChatGPT 账号登录 Codex，再点重试。不会改用 API 密钥。',
   'codex-missing':'没有找到 Codex。请安装桌面版或将 codex.exe 加入系统路径。',
   'codex-exit':'Codex 已退出。请检查登录状态和网络后重试。',
@@ -31,7 +33,7 @@ const errors={
   storage:'无法保存接单状态，已停止自动处理。请检查本机存储空间和权限。',
   unknown:'这次没有连接成功。请检查客户端和本机服务后重试。'
 };
-const drivers=['codex','opencode'];
+const drivers=['codex','opencode','qwenwork','dsh'];
 const route=a=>drivers.includes(a?.harness?.toLowerCase())?a.harness.toLowerCase():null;
 const open=t=>['assigned','accepted','in_progress','rework'].includes(t?.status);
 const final=t=>['verified','expired','rejected'].includes(t?.status);
@@ -52,7 +54,10 @@ function bind(file){
       if(j.state==='running'||(j.armed && !['closed','delivered','stopped'].includes(j.state))){
         j.state='failed';j.error='interrupted';
       }
-      if(j.armed)j.resume=false;
+      if(automatic(j.driver)&&j.resume&&!['closed','delivered','stopped'].includes(j.state)){
+        j.state='failed';j.error='interrupted';
+      }
+      if(j.armed||automatic(j.driver))j.resume=false;
       jobs.set(j.id,j);
     }
   }
@@ -64,14 +69,17 @@ function bind(file){
   return {jobs,save};
 }
 class Pickup extends EventEmitter{
-  constructor({hub,profile,runtime,executable,drivers:overrides={},timeout=210000}){
+  constructor({hub,profile,runtime,executable,drivers:overrides={},timeout=210000,transports={}}){
     super();
     this.hub=hub;
     this.profile=profile;
     this.runtime=runtime;
     this.home=join(profile,'pickup');
     this.executable=executable;
-    this.drivers={codex:runCodex,opencode:runOpenCode,...overrides};
+    this.channels=new Channels({hub,profile,...transports,notify:()=>this.emit('changed'),
+      closed:driver=>this.revoke(driver)});
+    this.drivers={codex:runCodex,opencode:runOpenCode,
+      qwenwork:opts=>this.channels.run('qwenwork',opts),dsh:opts=>this.channels.run('dsh',opts),...overrides};
     this.timeout=timeout;
     this.context=null;
     this.checking=false;
@@ -101,13 +109,14 @@ class Pickup extends EventEmitter{
     if(!ctx)return;
     clearTimeout(ctx.tick);
     this.context=null;
+    this.channels.clear();
     ctx.check?.abort();
     for(const run of this.active.values())if(run.ctx===ctx)run.controller.abort();
     for(const j of ctx.jobs.values()){
       if(j.state==='running'||(j.armed&&['queued','waiting'].includes(j.state))){
         j.state='failed';j.error='interrupted';
       }
-      if(j.armed)j.resume=false;
+      if(j.armed||automatic(j.driver))j.resume=false;
     }
     try{ctx.save();}catch{}
   }
@@ -138,12 +147,39 @@ class Pickup extends EventEmitter{
     if(!this.context||this.context.problem)throw Error(errors.storage);
     return this.context;
   }
+  revoke(driver){
+    const ctx=this.context;
+    if(!ctx)return;
+    for(const [id,arm] of ctx.arms)if(arm.driver===driver)ctx.arms.delete(id);
+    for(const job of ctx.jobs.values()){
+      if(job.driver!==driver||!job.resume)continue;
+      job.resume=false;
+      if(['queued','waiting'].includes(job.state)){job.state='failed';job.error='channel-offline';}
+    }
+    this.persist(ctx);
+  }
+  permit(driver,{project=false,taskId}={}){
+    try{
+      const entry=this.channels.require(driver);
+      if(entry?.shift){
+        if(project){
+          entry.shift.allows('new');
+          const ctx=this.require();
+          if([...ctx.arms.values()].some(a=>a.driver===driver)||
+            [...ctx.jobs.values()].some(j=>j.driver===driver&&j.resume&&['running','queued','waiting'].includes(j.state)))
+            throw Error('shift-scope');
+        }else entry.shift.allows(null,taskId);
+      }
+      return entry?.stamp;
+    }
+    catch(e){throw Error(errors[e.message]||errors.unknown);}
+  }
   async decorate(data){
     const ctx=this.context;
     const available=!!ctx&&!ctx.problem;
     const auto={available,problem:available?'':errors.storage,
       armed:ctx?[...ctx.arms].map(([id,v])=>({id,remaining:v.remaining})):[],
-      opencode:await connected(this.home)};
+      channels:this.channels.status(),opencode:await connected(this.home)};
     if(!ctx)return {...data,auto};
     const tasks=data.tasks.map(t=>{
       const j=ctx.jobs.get(t.id);
@@ -167,10 +203,10 @@ class Pickup extends EventEmitter{
     },ms);
     ctx.tick.unref?.();
   }
-  enroll(ctx,t,a,{armed=false,launch=false}={}){
+  enroll(ctx,t,a,{armed=false,launch=false,stamp}={}){
     if(!validTask(t)||!open(t)||!route(a)||t.to_agent!==a.id)throw Error('此任务暂不支持自动接单。');
     const j={id:t.id,to:t.to_agent,from:t.from_agent,created:t.created_at,name:a.name,driver:route(a),
-      state:'queued',armed,resume:true,round:0,lastRead:0,marker:0,chain:0};
+      state:'queued',armed,resume:true,round:0,lastRead:0,marker:0,chain:0,stamp};
     ctx.jobs.set(t.id,j);
     if(launch)ctx.permits.add(t.id);
     this.update(ctx,j,{state:'queued'});
@@ -178,6 +214,15 @@ class Pickup extends EventEmitter{
     return j;
   }
   async act(action,input={}){
+    if(action==='connectChannel'||action==='disconnectChannel'){
+      this.require();
+      if(!automatic(input.driver))throw Error(errors['channel-offline']);
+      if(action==='disconnectChannel'){
+        this.channels.disconnect(input.driver);return {stopped:true};
+      }
+      try{return await this.channels.connect(input);}
+      catch(e){throw Error(errors[e.message]||errors.unknown);}
+    }
     if(action==='joinPickup'){
       const ctx=this.require();
       const name=typeof input.name==='string'?input.name.trim():'';
@@ -193,14 +238,15 @@ class Pickup extends EventEmitter{
     if(action==='assign'&&input.mode==='auto'){
       const ctx=this.require();
       const a=(await ctx.request('agents')).find(a=>a.id===input.to);
-      if(!route(a))throw Error('请选用 Codex 或 OpenCode 自动接单。');
+      if(!route(a))throw Error('请选择已支持自动接单的成员。');
+      const stamp=this.permit(route(a));
       if(input.files?.length)throw Error('自动接单仅处理文字。请清空相关文件或改选只放收件箱。');
       if(ctx!==this.context||!this.persist(ctx))throw Error('工作区发生变化或无法保存，请重试。');
       const task=await this.hub.act('assign',input);
       // The task has already been created. Never tell the user to submit it
       // a second time just because local enrollment was interrupted.
       if(ctx!==this.context)return {...task,pickupError:true};
-      this.enroll(ctx,task,a,{launch:true});
+      this.enroll(ctx,task,a,{launch:true,stamp});
       return {...task,automatic:!ctx.problem,pickupError:!!ctx.problem};
     }
     if(!['retryPickup','stopPickup','armPickup','connectPickup'].includes(action))return this.hub.act(action,input);
@@ -228,8 +274,11 @@ class Pickup extends EventEmitter{
         const a=data.agents.find(a=>a.id===input.id);
         if(!route(a)||ctx!==this.context)throw Error('请重新选择接单成员。');
         if(route(a)==='opencode'&&!await connected(this.home))throw Error(errors['opencode-offline']);
-        ctx.arms.set(a.id,{name:a.name,driver:route(a),after:data.events.at(-1)?.id||0,
-          remaining:input.scope==='session'?null:3});
+        const stamp=this.permit(route(a));
+        if(automatic(route(a))&&[...ctx.arms.keys()].some(id=>id!==a.id&&ctx.arms.get(id).driver===route(a)))
+          throw Error('此客户端已有自动接单人。请先停止原成员接单。');
+        ctx.arms.set(a.id,{name:a.name,driver:route(a),stamp,after:data.events.at(-1)?.id||0,
+          remaining:input.scope==='session'&&!automatic(route(a))?null:3});
       }
       this.emit('changed');this.wake();
       return {enabled:ctx.arms.has(input.id)};
@@ -241,13 +290,16 @@ class Pickup extends EventEmitter{
     const a=data.agents.find(a=>a.id===t?.to_agent);
     if(ctx!==this.context||action!=='retryPickup'||!route(a)||!open(t)||!validTask(t))throw Error('任务状态已变化，请刷新。');
     if([...this.active.values()].some(x=>x.job.id===t.id))throw Error('任务正在处理或停止中，请稍候。');
+    const stamp=this.permit(route(a),{taskId:t.id});
     if(!existing){
       if(t.status!=='assigned')throw Error('只能启动仍未认领的任务。');
-      this.enroll(ctx,t,a,{launch:true});
+      this.enroll(ctx,t,a,{launch:true,stamp});
     }else{
-      if(!matches(existing,t)||existing.name!==a.name||existing.driver!==route(a)||!['failed','stopped','waiting'].includes(existing.state))throw Error('任务状态已变化，请刷新。');
+      const returned=t.status==='rework'&&existing.state==='delivered'&&!existing.resume;
+      if(!matches(existing,t)||existing.name!==a.name||existing.driver!==route(a)||
+        (!returned&&!['failed','stopped','waiting'].includes(existing.state)))throw Error('任务状态已变化，请刷新。');
       ctx.permits.add(t.id);
-      this.update(ctx,existing,{state:'queued',armed:false,resume:true,error:null,chain:0});
+      this.update(ctx,existing,{state:'queued',armed:false,resume:true,error:null,chain:0,stamp});
       this.wake(0);
     }
     return {queued:true};
@@ -268,18 +320,22 @@ class Pickup extends EventEmitter{
       const tasks=new Map(data.tasks.map(t=>[t.id,t]));
       const self=data.agents.find(a=>a.harness==='agentrelay-desktop'&&a.name==='桌面用户')?.id;
       for(const e of data.events){
+        ctx.cursor=e.id;
         if(e.type==='task.assigned'){
           const t=tasks.get(e.payload.id);
           const owner=people.get(t?.to_agent),from=people.get(t?.from_agent);
           const arm=ctx.arms.get(t?.to_agent);
+          if(arm&&automatic(arm.driver)){
+            try{this.channels.require(arm.driver,arm.stamp).shift?.allows(null,t.id);}
+            catch{ctx.arms.delete(t.to_agent);this.emit('changed');continue;}
+          }
           if(arm&&e.id>arm.after&&(arm.remaining===null||arm.remaining>0)&&t?.status==='assigned'&&validTask(t)&&
              !ctx.jobs.has(t.id)&&route(owner)===arm.driver&&owner.name===arm.name&&
              ['opencode','codex','qwenwork','dsh'].includes(from?.harness?.toLowerCase())){
             if(arm.remaining!==null)arm.remaining--;
-            this.enroll(ctx,t,owner,{armed:true});
+            this.enroll(ctx,t,owner,{armed:true,stamp:arm.stamp});
           }
         }
-        ctx.cursor=e.id;
       }
       for(const job of ctx.jobs.values()){
         if(this.context!==ctx||ctx.problem)return;
@@ -348,7 +404,7 @@ class Pickup extends EventEmitter{
     const call=taskTools({task,request:ctx.request,guard,onRead:id=>{job.lastRead=id;}});
     let error;
     try{
-      await this.drivers[job.driver]({task,call,signal,opened,allowLaunch,round:job.round,home:this.home,
+      await this.drivers[job.driver]({task,call,signal,opened,allowLaunch,round:job.round,home:this.home,stamp:job.stamp,
         runtime:this.runtime,folder:join(this.profile,'isolated'),executable:job.driver==='opencode'?this.executable:undefined});
     }catch(e){error=Object.hasOwn(errors,e.message)?e.message:'unknown';}
     // A client may resolve normally after acknowledging an abort.

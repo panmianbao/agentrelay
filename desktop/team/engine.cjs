@@ -8,6 +8,7 @@ const {runLocal}=require('./local.cjs');
 const {load,summary,now,newID,running}=require('./store.cjs');
 const {folderFor,checkFolder}=require('./product.cjs');
 const {pipeline}=require('./pipeline.cjs');
+const {automatic}=require('../dispatch/channels.cjs');
 
 const messages={...errors,
   'local-unavailable':'选中的本地模型未启动，请检查本地服务和模型名称后再继续。',
@@ -70,7 +71,7 @@ class Team extends EventEmitter{
     const ctx=this.ctx;
     if(ctx&&Array.isArray(data.tasks))ctx.completed(data.tasks);
     const projects=ctx?[...ctx.jobs.values()].sort((a,b)=>b.updated.localeCompare(a.updated)).map(summary):[];
-    return {...data,team:{projects,busy:this.active?.job.id,problem:!ctx||ctx.broken?messages.storage:
+    return {...data,team:{projects,busy:this.active?.job.id,channels:data.auto?.channels,problem:!ctx||ctx.broken?messages.storage:
       data.teamVersion!==1?'当前服务版本较早，请升级本机服务后再使用自动分工。':ctx.problem}};
   }
   folder(id){
@@ -117,6 +118,15 @@ class Team extends EventEmitter{
       const state=await this.hub.snapshot(Number.MAX_SAFE_INTEGER);
       if(ctx!==this.ctx)throw Error(messages.changed);
       if(state.teamVersion!==1)throw Error('请先升级本机服务。');
+      // Bind this run to the current consent. A reconnect cannot silently
+      // redirect documents to another account or another personal chat.
+      const stamps={};
+      for(const driver of (options||existing).members){
+        if(!automatic(driver))continue;
+        const needed=action==='start'||driver===existing.leader||
+          !existing.plan||existing.steps.some(s=>s.owner===driver&&s.phase!=='verified');
+        if(needed)stamps[driver]=this.pickup.permit(driver,{project:true});
+      }
       let job;
       if(action==='start'){
         if(!validText(fields.brief,10000))throw Error('请用 1 到 10000 个字描述想要的成果。');
@@ -135,10 +145,17 @@ class Team extends EventEmitter{
         job.stage=job.plan?'working':'planning';
       }
       job.message=job.plan?'正在核对上次的进度…':'负责人正在阅读你的需求…';
-      this.save(ctx,job);
-      const run={ctx,job,controller:new AbortController(),turns:0};
+      try{
+        this.pickup.channels?.reserveProject(job.id,stamps);
+        this.save(ctx,job);
+      }catch(e){
+        this.pickup.channels?.finish(job.id);
+        throw Error(textFor(e));
+      }
+      const run={ctx,job,controller:new AbortController(),turns:0,stamps};
       this.active=run;
       run.promise=this.run(run).finally(()=>{
+        this.pickup.channels?.finish(job.id);
         if(this.active===run)this.active=null;
         this.emit('changed');
       });
@@ -197,7 +214,7 @@ class Team extends EventEmitter{
     try{
       save();
       const suite=tools(valid);
-      await this.drivers[driver]({driver,model:job.models[driver],role,task:task||{id:'task-'+job.id.slice(5,13)},
+      await this.drivers[driver]({driver,stamp:run.stamps[driver],project:job.id,model:job.models[driver],role,task:task||{id:'task-'+job.id.slice(5,13)},
         signal,opened,allowLaunch:true,round,home:p.home,runtime:p.runtime,folder:join(this.profile,'isolated'),
         executable:driver==='opencode'?p.executable:undefined,effort:role==='worker'?'low':'medium',...suite});
       valid();

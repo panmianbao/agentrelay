@@ -128,7 +128,7 @@ async function pipeline({job:j,request,guard,save,log,progress,invoke,output}){
   async function review(s,slot,h){
     const final=!slot,unit=plan.units[slot-1];
     s.phase='reviewing';
-    progress(final?'final':'reviewing',final?name(leader)+' 在新会话中核对全部文件和原始要求。':
+    progress(final?'final':'reviewing',final?name(leader)+' 正在重新核对全部文件和原始要求。':
       name(leader)+' 正在核对第 '+slot+' 项「'+unit.title+'」。');
     if(!h.task.result?.summary||!h.task.result.verification)throw Error('changed');
     const view=final?{...base(),plan,approved,product:j.product,notes:shortNotes(h),previous:s.review,history:trace(h.entries)}:
@@ -172,7 +172,7 @@ async function pipeline({job:j,request,guard,save,log,progress,invoke,output}){
     if(blocker){s.phase='waiting';missing(blocker.text,slot);}
     if(failure&&canSwap.has(failure.message)&&runAs!==leader&&['assigned','rework'].includes(fresh.task.status)){
       const reason=name(runAs)+(failure.message==='quota'?' 当前额度不足':' 当前无法接单')+
-        '，改由 '+name(leader)+' 在另一个会话处理。';
+        '，改由 '+name(leader)+' 单独处理。';
       await request('tasks/'+s.id+'/reroute',{agent:lead,previous:actors[runAs],to:actors[leader],
         reason,expected_last:last(fresh)});
       s.change=reason;s.owner=leader;s.phase='queued';log(reason,slot);return;

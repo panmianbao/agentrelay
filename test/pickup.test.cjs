@@ -54,7 +54,7 @@ test('manual, unsupported, historical and file-linked tasks cannot spend a model
   let runs=0;
   const x=await scenario(t,()=>{runs++;});
   const a=await x.assign({mode:'inbox'});
-  await assert.rejects(x.assign({to:x.other.id}),/Codex/);
+  await assert.rejects(x.assign({to:x.other.id}),/接入工具/);
   await assert.rejects(x.assign({files:['main.js']}),/文字/);
   await x.api('tasks',{from:x.source.id,to:x.codex.id,title:'先前派发'});
   await x.queue.act('armPickup',{id:x.codex.id,enabled:true});
