@@ -1,6 +1,6 @@
 # AgentRelay · Prompt 历史快照
 
-## AI 协同开发对话链导出（提交材料）
+## AI 协同开发对话链整理（提交材料）
 
 | 项 | 内容 |
 |---|---|
@@ -9,10 +9,10 @@
 | 开发日期 | 2026-12-25 |
 | 主力开发工具 | 千问办公（QwenWork）桌面端 —— 方案、架构、全部核心代码生成与调试 |
 | 联调工具 | OpenCode 1.18.15（Kimi K2.6）、DSH 0.2.2-rc.5 桌面端（DeepSeek 账号） |
-| 导出方式 | 开发会话原始记录整理；用户指令逐字引用，AI 产出摘选关键代码与结论 |
-| 对应仓库 | github.com/panmianbao/agentrelay（11 条细粒度提交） |
+| 导出方式 | 按开发会话整理，保留原稿中的用户引文，AI 产出为关键代码与结论摘录。已将本机绝对路径替换为占位符 |
+| 对应仓库 | [panmianbao/agentrelay](https://github.com/panmianbao/agentrelay) · 历史按提交号核对 |
 
-> 说明：以下三条链覆盖赛道要求的「至少 3 个核心功能迭代时与 AI 交互的完整 Prompt 链（提问 → AI 建议 → 引导修复）」，并附第四条真实工具间 Prompt 链。每链标注对应 Git 提交，可与仓库历史逐段对照复现。
+> 本文保留最初开发阶段的对话、当时的代码片段与运行结果，并附真实工具间的派单和接单记录。历史摘录与现行实现有差异时，请以附录 B 的复现说明为准。原始对话导出、截图或录屏可用于进一步核对。
 
 ---
 
@@ -67,13 +67,13 @@ export function assertActor(task, to, agentId) {
 }
 ```
 
-2. `hub/db.js` —— 事件溯源存储：每次变更事务内先写 events 再更新投影表；
+2. `hub/db.js` —— 事件溯源存储：投影与事件记录在同一事务内更新；
 3. `hub/server.js` —— 127.0.0.1 REST + WS + token 鉴权 + 30s 超时清扫；
-4. `mcp/server.js` —— 9 个工具，全部「参数校验 + 一次 HTTP + 透传」；
+4. `mcp/server.js` —— 9 个工具，做参数校验与 HTTP 转换，部分工具需要多次请求；
 5. `scripts/simulate.js` —— 双模拟 agent 走真实 MCP stdio 链路；
 6. `public/` —— 零构建实时看板。
 
-### 1.5 验收结果
+### 1.5 当时的验收输出（修复前后请对照链二）
 
 - 状态机单测：**5 pass / 0 fail**；
 - 端到端：`E2E OK: 15 events, task verified, conflict warning demonstrated.`；
@@ -185,9 +185,9 @@ AI 核验：任务 task-e690c98e 状态 delivered，交付含 5 项行为测试�
 
 OpenCode（Kimi K2.6）执行：三个 MCP 工具调用，返回 `task-e690c98e`。
 
-### 4.2 人类 → DSH 桌面端的接单 Prompt（逐字）
+### 4.2 人类 → DSH 桌面端的接单 Prompt（路径已脱敏）
 
-> 「用 agentrelay 工具处理协作任务：先 poll_inbox 查看待办，对任务 accept 并 start；然后在 C:\Users\mianbao\.qwenworkcn\workspace\2026-12-25\my2nn4tnodzslmn2\demo-project 里按任务描述重构 src/utils/math.js（消除模块级状态和 console.log 副作用，保持 add/formatDate 的 ESM 命名导出与返回值兼容，删除 getCallCount）。改文件前先 claim_files 声明占用，完成后用 deliver_result 交付，附上变更文件清单和测试结论。」
+> 「用 agentrelay 工具处理协作任务：先 poll_inbox 查看待办，对任务 accept 并 start；然后在 [本机演示项目目录] 里按任务描述重构 src/utils/math.js（消除模块级状态和 console.log 副作用，保持 add/formatDate 的 ESM 命名导出与返回值兼容，删除 getCallCount）。改文件前先 claim_files 声明占用，完成后用 deliver_result 交付，附上变更文件清单和测试结论。」
 
 DSH（DeepSeek）执行：领单 → 占用 → 真实重构 → 自测 → 交付。交付摘要（原文摘录）：
 
@@ -220,7 +220,14 @@ DSH（DeepSeek）执行：领单 → 占用 → 真实重构 → 自测 → 交�
 | de4cdc9 | README + MIT | 一/三 |
 | 711dfbe | 真实工具集成 | 三/四 |
 | 00d3337 | 技术文档源稿 | 三 |
+| 4ae7a60 | 首版 Prompt 整理 | 一至四 |
+| 9a6372d | 升级 Zod 至 4.6.7，复测 MCP | 赛前复核 |
+| d34a0db | 系统超时权限、事务内交付释放、集成测试 | 赛前复核 |
+| b70ce07 | 全量回放、异常任务、非默认数据目录 | 赛前复核 |
+| 3844288 | 环境变量模板、接入示例与复现步骤 | 赛前复核 |
 
 ## 附录 B：复现对照
 
-评审可按 README「10 分钟极速复现指南」运行 `npm test` / `npm run hub` / `npm run sim`，输出应与本文 1.5、2.5 节摘录一致；真实工具链可按 README「已验证的真实组合」与 `integrations/` 配置扩展验证。
+1. 使用 Node.js 24，在新克隆的仓库运行 `npm ci` 和 `npm test`。原始版本有 5 项单测，目前合计 9 项测试。原代码片段中跳过 system 角色校验的逻辑已在 `d34a0db` 修正。
+2. 两个终端分别运行 `npm run hub` 与 `npm run sim`。无其他客户端的新库第一轮产生 16 条事件，第二轮累计 32 条。链二所示 42 是当时多次运行后的累计值，不能作为单轮验收标准。
+3. 观察冲突警告、释放后重新认领成功和最终 `verified`。演示脚本运行真实 MCP 协议，交付内容是样例。链四属于另一次真实联调，数据库和本机工作目录不随仓库发布。

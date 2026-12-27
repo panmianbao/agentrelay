@@ -8,9 +8,9 @@
 |---|---|
 | 作品名称 | AgentRelay |
 | 参赛作者 | panmianbao |
-| 代码仓库 | github.com/panmianbao/agentrelay（提交时转 Public） |
+| 代码仓库 | [panmianbao/agentrelay](https://github.com/panmianbao/agentrelay) |
 | 技术栈 | Node.js 24 · MCP 官方 SDK · node:sqlite · WebSocket · 原生 ES Modules |
-| 文档版本 | v1.0（2026-12-25） |
+| 文档版本 | v1.1（2026-12-27 赛前复测） |
 | 开发方式 | 全程 AI 辅助编程（Vibe Coding），人类负责意图、架构约束与验收 |
 
 ---
@@ -38,18 +38,14 @@ MVP 即覆盖完整闭环：**派单 → 认领 → 开工 → 交付 → 验收
 
 ## 2. 领域现状与差异化定位
 
-截至 2026 年 12 月的调研显示，跨 harness 协作方向整体处于极早期，可用方案均为 0.x～1.x 的开源小项目，无事实标准：
+方案阶段参考了 Agent HUD、Coopagents、agent-bus、AgenticBridge、dsh-agent-messaging 和 DS-Bot 的公开介绍。以下归纳关注设计取舍。没有对这些产品做同环境性能或兼容性排名。
 
-| 方案 | 形态 | 相对本作品目标的短板 |
+| 关注点 | 已有思路 | AgentRelay 的选择 |
 |---|---|---|
-| Agent HUD | 桌面 App + 各 agent 插件/补丁 | 需给闭源客户端打补丁；Windows 安装包未签名；消息仅纯文本、无任务语义；不处理文件冲突；远程功能付费 |
-| Coopagents | MCP + P2P | 缺 DSH 适配；原生唤醒依赖 Codex CLI hook |
-| agent-bus | MCP 消息总线 | 依赖 Unix domain socket，Windows 兼容性存疑；仅收件箱，无任务/文件协议 |
-| AgenticBridge | MCP + SQLite 共享状态 | 异步交接、无实时可视化；无文件占用与冲突预警 |
-| dsh-agent-messaging | DSH 专用插件 | 仅限同机 DSH 会话之间；依赖 Unix socket 与 chmod，偏 macOS/Linux |
-| DS-Bot | DSH 长期 Bot 团队 | 重平台方案，非轻量协作总线 |
-
-**AgentRelay 占据的组合空档**：Windows 优先 + 纯 MCP 零补丁接入 + 任务级协作协议 + 协作过程可视化。四者同时满足的方案目前不存在。
+| 跨工具交接 | 消息转发、插件或共享状态 | 以任务为单位传递描述、文件清单、预期结果和验收状态 |
+| 同一文件的并发修改 | 物理隔离、强制锁或人工协调 | 使用占用声明和冲突提示，文件写入仍由客户端执行 |
+| 协作过程追踪 | 状态面板和操作记录 | 用 SQLite 记录协作事件，实时看板与回放读取相同数据 |
+| 接入与部署 | 专用客户端或独立服务 | 单机 Hub 与标准 MCP 适配器，优先支持 Windows 和浏览器 |
 
 **原创性声明**：本作品不 fork、不包装任何现有开源项目；与上述竞品的关系是「针对已识别空档的独立重新设计」。协议、状态机、存储与界面均为原创实现，仅依赖官方 MCP SDK、ws、zod 三个通用基础库。
 
@@ -113,14 +109,14 @@ MVP 即覆盖完整闭环：**派单 → 认领 → 开工 → 交付 → 验收
 
 **决策三：advisory 文件协议，而非强制锁。** 跨进程强制锁在 Windows 上不可靠且易死锁。声明式占用 + 冲突警告 + 看板仲裁，符合多 agent 协作的实际粒度：锁的目的是「让冲突可见」，不是「让冲突不可能」。
 
-**决策四：事件溯源。** 所有协作事件 append-only 写入 `events` 表，投影表（agents/tasks/claims/decisions）在同一事务内更新。看板回放与赛后「可复现性论证」共用同一数据源——评审看到的演示和代码里的数据是同一份。
+**决策四：事件溯源。** 所有协作事件 append-only 写入 `events` 表，投影表（agents/tasks/claims/decisions）在同一事务内更新。看板回放与赛后「可复现性论证」共用同一数据源——评审运行脚本后生成本机数据，历史联调库不随项目分发。
 
 ### 4.3 技术选型理由
 
 | 层 | 选型 | 理由 |
 |---|---|---|
 | Hub | Node.js 24 原生 ESM + node:http | 与 MCP 官方 SDK 同生态；单进程常驻；无框架依赖 |
-| MCP 适配 | @modelcontextprotocol/sdk（stdio） | 官方标准，任何 MCP 客户端一行配置接入 |
+| MCP 适配 | @modelcontextprotocol/sdk（stdio） | 官方标准，按 MCP 客户端的配置格式接入 |
 | 存储 | Node 24 内置 node:sqlite | 零部署、零原生编译依赖、单文件、WAL 模式 |
 | 通信 | 127.0.0.1 HTTP + WebSocket（ws） | Windows-first：全程 TCP，不碰 UDS/chmod |
 | 看板 | 原生 ES Modules 单页 + 手写 CSS | 零构建步骤，冲刺期交付最稳；无 CDN 依赖，离线可复现 |
@@ -170,7 +166,7 @@ AI 在既定架构内填充实现，而不是自由发挥后再重构。**约束
 2. 架构约束注入：薄适配厚 Hub、状态机先行、node:sqlite 零原生依赖、Windows-first 全程 TCP；
 3. 分模块产出：`state.js`（状态机 + 角色校验）→ `db.js`（事件溯源存储）→ `server.js`（REST/WS/鉴权/清扫）→ `mcp/server.js`（9 工具适配）→ `simulate.js`（双 agent 端到端）→ `public/`（看板）。
 
-**AI 产出与人类验收**：状态机单测 5/5；端到端脚本走真实 MCP stdio 链路输出 15 个事件、任务 verified、冲突告警出现；看板 HTTP 200。人类逐模块审查后提交（commit 4bcf273 → 5d555ab）。
+**AI 产出与人类验收**：状态机单测 5/5；端到端脚本走真实 MCP stdio 链路输出 15 个事件、任务 verified、冲突告警出现；看板 HTTP 200。历史阶段见 commit 4bcf273 至 5d555ab，当前版本复现数据见第 8 节。
 
 ### 6.2 链二：SQL 参数漏绑 Bug 的「发现→定位→修复→回归」
 
@@ -239,18 +235,18 @@ export const TRANSITIONS = {
 };
 ```
 
-转换合法性与操作者角色双重校验：worker（to_agent）驱动 accept/reject/start/deliver，dispatcher（from_agent）驱动 verify/rework，expired 仅系统可触发。越权与非法跳跃一律抛错，Hub 返回 400。
+转换合法性与操作者角色双重校验：worker（to_agent）驱动 accept/reject/start/deliver，dispatcher（from_agent）驱动 verify/rework，expired 仅系统可触发。非法跳跃或错误角色返回 HTTP 400，客户端主动请求过期返回 403。
 
 ### 7.2 事件溯源存储（hub/db.js）
 
-- `events` 表 append-only；每次变更在事务内先写事件再更新投影表，失败整体回滚；
+- `events` 表 append-only；业务变更与相应事件写入同一事务，失败时回滚，提交成功后向看板广播；
 - `claims` 以路径为主键，占用冲突返回 `{conflicts:[{path, held_by, since}]}` 并广播 `claim.conflict` 事件；
-- 交付自动释放该 agent 全部占用（产品语义：交付即移交）；
+- 交付时原子释放本任务与未绑定任务的占用，保留同一 agent 绑定其他任务的占用；
 - 超时清扫器每 30 秒扫描 assigned 任务，超过 TTL（默认 10 分钟，可配）自动 expired。
 
 ### 7.3 MCP 适配层（mcp/server.js）
 
-9 个工具全部是「参数校验 + 一次 HTTP 调用 + 结果透传」，无业务逻辑。启动时自动注册身份；`assign_task` 支持按名称或 ID 寻址目标；错误统一转为 `isError` 文本，agent 可读。
+9 个工具负责参数校验、调用本机 HTTP 接口并转换结果。按名称派单时需先查询目标。启动时自动注册身份；`assign_task` 支持按名称或 ID 寻址目标；错误统一转为 `isError` 文本，agent 可读。
 
 ### 7.4 实时看板（public/）
 
@@ -260,31 +256,32 @@ export const TRANSITIONS = {
 
 ## 8. 测试、验证与可复现性论证
 
-### 8.1 验证矩阵（全部实测通过）
+### 8.1 验证矩阵（区分本次复测和历史联调）
 
 | 验证项 | 方法 | 结果 |
 |---|---|---|
-| 状态机语义与角色权限 | node --test 单元测试 | 5/5 通过 |
-| 双模拟 agent 端到端 | npm run sim（真实 MCP stdio 链路） | E2E OK，42 事件，含冲突告警 |
-| 真实跨工具闭环 | OpenCode(Kimi) ↔ DSH 桌面端(DeepSeek) | task-e690c98e verified，代码真实重构并自测 |
+| 状态机与 Hub 集成 | npm test | 9/9 通过，含 5 项状态机测试和 4 项集成测试 |
+| 双模拟 agent 端到端 | npm run sim（真实 MCP stdio 链路） | 新库第一轮 16 事件，第二轮累计 32，含冲突告警 |
+| 真实跨工具闭环 | OpenCode(Kimi) ↔ DSH 桌面端(DeepSeek) | 12 月 25 日 task-e690c98e 已验收，复核事件记录及重构后的 5 项行为 |
 | 文件冲突预警与释放重认领 | sim 第 4 步 + 回归断言 | 冲突警告出现；释放后占用成功 |
 | 超时自动 expired | 独立测试 Hub，TTL=15s | status=expired，reason=accept timeout |
-| 看板可用性 | HTTP 探测 + 浏览器验收 | 200，实时推送与回放正常 |
+| 看板可用性 | HTTP 探测 + 浏览器验收 | HTTP 200，523 条测试事件回放，宽度 390 与 1360 像素均通过 |
 
-### 8.2 评委零依赖复现路径
+### 8.2 评委复现路径（Node.js 24）
 
 评委无需安装任何 AI 工具、无需任何 API key：
 
 ```
-git clone <仓库> && cd agentrelay
-npm install        # 3 个直接依赖，无原生编译
-npm test           # 5/5
+git clone https://github.com/panmianbao/agentrelay.git
+cd agentrelay
+npm ci             # 按锁文件安装，3 个直接依赖
+npm test           # 9/9
 npm run hub        # 终端 A
 npm run sim        # 终端 B → E2E OK
 # 浏览器打开 http://127.0.0.1:8790 看看板与回放
 ```
 
-复现指南每一步均在交付前实际运行验证。真实工具接入配置（OpenCode / DSH）在 README 与 `integrations/` 中提供，供有条件的评审扩展验证。
+环境变量模板见仓库根目录的 `.env.example`。默认配置无需填写密钥。真实工具接入配置（OpenCode / DSH）在 README 与 `integrations/` 中提供，供有条件的评审扩展验证。
 
 ### 8.3 Git 提交 ↔ 模块 ↔ 对话链映射
 
@@ -300,12 +297,17 @@ npm run sim        # 终端 B → E2E OK
 | f9137f6 | 修复占用释放参数漏绑 + 回归断言 | 链二 |
 | de4cdc9 | README 复现指南 + MIT | 链一/三 |
 | 711dfbe | 真实工具集成配置 + README 实测记录 | 链三 |
+| 00d3337 / 4ae7a60 | 技术文档与 Prompt 历史初稿 | 一至四 |
+| 9a6372d | 依赖审计与 Zod 升级 | 赛前复核 |
+| d34a0db | 系统超时权限、占用隔离与回归测试 | 赛前复核 |
+| b70ce07 | 看板回放分页、拒单与超时展示、模拟配置 | 赛前复核 |
+| 3844288 | 脱离本机路径的接入指南与环境模板 | 赛前复核 |
 
-历史无一次性 initial commit；每次提交对应一个模块落地或一次核心修复，满足赛道「过程可复现」核查要求。Prompt 历史快照随提交材料另行提交（开发会话导出）。
+历史无一次性 initial commit；每次提交对应一个模块落地或一次核心修复，满足赛道「过程可复现」核查要求。Prompt 整理稿见 `docs/prompt-snapshots.md`。
 
 ### 8.4 数据级复现
 
-看板「回放」与 `GET /api/events` 读取同一 events 表：任何一次演示的完整协作过程都可以逐事件重放，时间戳、操作者、载荷俱全。演示视频中的画面与数据库记录一一对应。
+看板「回放」与 `GET /api/events` 读取同一 events 表，按事件编号分页，每次最多 500 条。新库的事件数与第 6 节历史摘录不同。42 为多次运行后的累计值。同一台机器上另有真实联调任务 task-e690c98e，可核对派单、认领、开工、交付和验收五个事件（48、52、53、55、58）。模拟只验证通信流程，使用示例交付说明，不修改实际源文件。
 
 ---
 
@@ -314,6 +316,7 @@ npm run sim        # 终端 B → E2E OK
 - **模块解耦**：适配 / Hub / 看板三层，业务规则单点集中；状态机纯函数可独立测试；
 - **一致性**：事件与投影同事务更新；WAL 模式支持看板读与 agent 写并发；
 - **安全边界**：Hub 仅绑定 127.0.0.1；API 与 WebSocket 均需本地 token（首次启动随机生成，存 data/token.txt）；无外网暴露；不读取任何 agent 对话内容；不修改任何客户端配置（接入配置由用户自行添加，本项目提供示例与覆盖层）；
+- **信任范围**：共享令牌由看板自动取得，适用于可信的本机客户端。流程角色按上报的 agent 标识校验，不能作为不同用户之间的身份隔离。请勿将 Hub 暴露到公网。REST 使用 x-relay-token 请求头。
 - **依赖最小化**：直接依赖仅 MCP SDK、ws、zod；存储用运行时内置模块，无原生编译，跨平台复现门槛低；
 - **秘密管理**：仓库不含任何 API key；第三方工具密钥仅存在于用户本机配置，开发过程中接触到的密钥一律不落盘到作品、不出现在文档。
 
@@ -325,7 +328,7 @@ npm run sim        # 终端 B → E2E OK
 - 任务卡与事件入场动效，冲突事件红色高亮，降低「找异常」成本；
 - 时间线回放按钮：一键重看整场协作，服务演示与复盘两个场景；
 - 看板 token 自动注入，打开即用，零登录摩擦；
-- 提供浏览器 App 模式快捷方式（独立窗口、无地址栏），桌面应用观感；真桌面打包列入迭代规划（第 12 节）。
+- 开发机使用浏览器 App 模式快捷方式。评审可在浏览器直接打开看板。独立桌面安装包列入后续计划（第 12 节）。
 
 ---
 
@@ -368,12 +371,12 @@ npm run sim        # 终端 B → E2E OK
 
 | 材料 | 位置/状态 |
 |---|---|
-| 代码仓库（细粒度历史） | github.com/panmianbao/agentrelay，提交时转 Public |
+| 代码仓库（细粒度历史） | [GitHub 仓库](https://github.com/panmianbao/agentrelay) |
 | README 10 分钟复现指南 | 仓库根目录，每步实测验证 |
-| Prompt 历史快照（≥3 条核心链） | 开发会话导出，随官网材料提交 |
-| 演示视频（5–8 分钟，含 ≥2 分钟 AI 协同复现） | 录制中，D3 提交 |
+| Prompt 历史快照（≥3 条核心链） | [对话整理稿与提交映射](https://github.com/panmianbao/agentrelay/blob/main/docs/prompt-snapshots.md) |
+| 演示视频（5–8 分钟，含 ≥2 分钟 AI 协同复现） | 单独提交 MP4（1080p），不随代码分发 |
 | 本技术文档（PDF，≤30 页） | 本文件 |
-| 方案初版 / 迭代版网页 | a5kt7eqn.qwenwork.host（活动打卡产物） |
+| 活动方案页 | [千问办公最终方案](https://a5kt7eqn.qwenwork.host/)（D3 方案快照） |
 
 ---
 
