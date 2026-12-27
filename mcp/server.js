@@ -11,7 +11,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
-const RELAY_URL = process.env.RELAY_URL ?? 'http://127.0.0.1:8790';
+const RELAY_URL = process.env.RELAY_URL ?? 'http://127.0.0.1:' + (process.env.RELAY_PORT ?? '8790');
 const RELAY_TOKEN =
   process.env.RELAY_TOKEN ?? readFileSync(path.join(process.env.RELAY_DATA_DIR ?? path.join(ROOT, 'data'), 'token.txt'), 'utf8').trim();
 const AGENT_NAME = process.env.AGENT_NAME ?? `agent-${process.pid}`;

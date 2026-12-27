@@ -81,4 +81,23 @@ main { padding: 20px 28px; display: flex; flex-direction: column; gap: 18px; max
   background: var(--panel-2); color: var(--text); border: 1px solid var(--line);
   border-radius: 8px; padding: 2px 14px; font-size: 12px; cursor: pointer;
 }
-.btn:hover { border-color: var(--violet); color: var(--violet); }
+.btn:hover { border-color: var(--violet); }
+.col.exceptions { grid-column: 1 / -1; min-height: auto; }
+.panel, .col, .agent, .row > * { min-width: 0; overflow-wrap: anywhere; }
+.agent { max-width: 100%; }
+.row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.board { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+@media (max-width: 900px) {
+  .board { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .row { grid-template-columns: 1fr; }
+}
+@media (max-width: 560px) {
+  header { padding: 12px 14px; flex-wrap: wrap; gap: 6px; }
+  .sub { order: 3; width: 100%; }
+  main { padding: 12px; gap: 12px; }
+  .panel { padding: 12px; }
+  .board { grid-template-columns: 1fr; gap: 8px; }
+  .col { min-height: 0; }
+  .ev { display: grid; grid-template-columns: auto 1fr; gap: 3px 8px; }
+  .detail { grid-column: 1 / -1; }
+}

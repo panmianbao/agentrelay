@@ -43,11 +43,13 @@ function renderAgents(agents) {
 }
 
 function renderBoard(tasks) {
-  const extras = tasks.filter((t) => ['rework', 'rejected', 'expired'].includes(t.status));
+  const extras = tasks.filter((t) => ['rejected', 'expired'].includes(t.status));
   $('board').innerHTML = COLUMNS.map(([status, label]) => {
     const items = tasks.filter((t) => t.status === status || (status === 'assigned' && t.status === 'rework'));
     return `<div class="col"><h3>${label} (${items.length})</h3>${items.map(card).join('')}</div>`;
-  }).join('') + (extras.length ? '' : '');
+  }).join('') + (extras.length
+    ? '<div class="col exceptions"><h3>已拒绝 / 已超时 (' + extras.length + ')</h3>' + extras.map(card).join('') + '</div>'
+    : '');
 }
 
 function card(t) {
@@ -56,7 +58,7 @@ function card(t) {
     <div class="flow">${esc(name(t.from_agent))} → ${esc(name(t.to_agent))}</div>
     <div class="flow">${t.id} · ${STATUS_LABEL[t.status]}</div>
     ${t.result ? `<div class="flow">📦 ${esc(t.result.summary ?? '')}</div>` : ''}
-    ${t.status === 'rework' && t.reason ? `<div class="flow">↩ ${esc(t.reason)}</div>` : ''}
+    ${['expired','rejected','rework'].includes(t.status) && t.reason ? `<div class="flow">↩ ${esc(t.reason)}</div>` : ''}
   </div>`;
 }
 
@@ -99,28 +101,64 @@ function detail(e) {
 const name = (id) => agentNames[id] ?? id ?? '—';
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
-async function refresh() {
-  const s = await fetchState();
-  renderAgents(s.agents); renderBoard(s.tasks); renderClaims(s.claims); renderDecisions(s.decisions);
+let cursor = 0;
+let pending = false;
+let syncing = false;
+let fullReplay = false;
+
+// One reader orders REST pages and WS notifications. A reconnect also
+// catches up with events written while the board was disconnected.
+async function sync(replay = false) {
+  fullReplay ||= replay;
+  pending = true;
+  if (syncing) return;
+  syncing = true;
+  try {
+    while (pending) {
+      pending = false;
+      const reset = fullReplay;
+      fullReplay = false;
+      const s = await fetchState();
+      renderAgents(s.agents); renderBoard(s.tasks); renderClaims(s.claims); renderDecisions(s.decisions);
+      let after = reset ? 0 : cursor;
+      const lines = [];
+      for (;;) {
+        const events = await api('/api/events?since=' + after);
+        for (const e of events) {
+          lines.push(eventLine(e));
+          after = e.id;
+        }
+        if (events.length < 500) break;
+      }
+      const fragment = document.createDocumentFragment();
+      for (const el of lines.reverse()) fragment.append(el);
+      if (reset) $('timeline').replaceChildren(fragment);
+      else $('timeline').prepend(fragment);
+      cursor = after;
+    }
+  } catch (err) {
+    $('conn').textContent = '同步失败 · 点击回放重试';
+    $('conn').className = 'conn off';
+    console.error(err.message);
+  } finally {
+    syncing = false;
+  }
 }
 
 function connectWS() {
-  const ws = new WebSocket(`ws://${location.host}/ws?token=${encodeURIComponent(TOKEN)}`);
-  ws.onopen = () => { $('conn').textContent = '实时连接'; $('conn').className = 'conn on'; };
-  ws.onclose = () => { $('conn').textContent = '已断开 · 重连中'; $('conn').className = 'conn off'; setTimeout(connectWS, 2000); };
-  ws.onmessage = async (msg) => {
-    const { event } = JSON.parse(msg.data);
-    await refresh();
-    $('timeline').prepend(eventLine(event));
+  const ws = new WebSocket('ws://' + location.host + '/ws?token=' + encodeURIComponent(TOKEN));
+  ws.onopen = () => {
+    $('conn').textContent = '实时连接';
+    $('conn').className = 'conn on';
+    sync(true);
   };
+  ws.onclose = () => {
+    $('conn').textContent = '已断开 · 重连中';
+    $('conn').className = 'conn off';
+    setTimeout(connectWS, 2000);
+  };
+  ws.onmessage = () => sync();
 }
 
-$('replay').onclick = async () => {
-  const events = await api('/api/events?since=0');
-  $('timeline').innerHTML = '';
-  for (const e of events) $('timeline').prepend(eventLine(e));
-};
-
-await refresh();
-$('replay').click();
+$('replay').onclick = () => sync(true);
 connectWS();

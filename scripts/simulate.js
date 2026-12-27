@@ -4,10 +4,14 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import path from 'node:path';
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
-const RELAY_URL = process.env.RELAY_URL ?? 'http://127.0.0.1:8790';
+const RELAY_URL = process.env.RELAY_URL ?? 'http://127.0.0.1:' + (process.env.RELAY_PORT ?? '8790');
+const RELAY_TOKEN = process.env.RELAY_TOKEN ?? readFileSync(
+  path.join(process.env.RELAY_DATA_DIR ?? path.join(ROOT, 'data'), 'token.txt'), 'utf8'
+).trim();
 
 const log = (who, msg) => console.log(`  [${who}] ${msg}`);
 const step = (n, title) => console.log(`\n=== ${n}. ${title} ===`);
@@ -50,7 +54,7 @@ const task = await call(planner, 'assign_task', {
   deliverable: '变更文件清单 + 测试结论',
 });
 log('Planner', `assigned ${task.id} -> Builder (status=${task.status})`);
-await call(planner, 'release_files'); // dispatcher hands files over to worker
+await call(planner, 'release_files', { paths: claim1.claimed }); // dispatcher hands files over to worker
 
 step(3, 'Builder polls inbox, accepts and starts');
 const inbox = await call(builder, 'poll_inbox');
@@ -77,7 +81,7 @@ const delivered = await call(builder, 'deliver_result', {
   task_id: task.id,
   summary: 'utils 重构完成：消除 2 处副作用，接口保持兼容',
   changed_files: ['src/utils/math.js', 'src/utils/date.js', 'src/utils/index.js'],
-  verification: 'node --test 12/12 通过',
+  verification: '模拟交付样例；本脚本验证 MCP 协作流程，不执行文件重构',
 });
 log('Builder', `delivered (status=${delivered.status}); claims auto-released`);
 
@@ -92,12 +96,21 @@ const decision = await call(planner, 'log_decision', { text: 'utils 对外接口
 log('Planner', `decision #${decision.id} logged`);
 
 step(8, 'Replay the collaboration timeline from the event log');
-const res = await fetch(`${RELAY_URL}/api/events?since=0`, {
-  headers: { 'x-relay-token': (await import('node:fs')).readFileSync(path.join(ROOT, 'data', 'token.txt'), 'utf8').trim() },
-});
-const events = await res.json();
+const events = [];
+for (;;) {
+  const res = await fetch(RELAY_URL + '/api/events?since=' + (events.at(-1)?.id ?? 0), {
+    headers: { 'x-relay-token': RELAY_TOKEN },
+  });
+  if (!res.ok) throw new Error('Event replay failed: HTTP ' + res.status);
+  const page = await res.json();
+  events.push(...page);
+  if (page.length < 500) break;
+}
 for (const e of events) console.log(`  #${e.id} ${e.ts} ${e.type}`);
 
+if (!inbox.some(t => t.id === task.id && t.status === 'assigned')) throw new Error('missing assignment');
+if (!notices.some(t => t.id === task.id && t.status === 'delivered')) throw new Error('missing delivery');
+if (!events.some(e => e.type === 'task.verified' && e.payload.id === task.id)) throw new Error('missing replay');
 if (verified.status !== 'verified') throw new Error('final status must be verified');
 console.log(`\nE2E OK: ${events.length} events, task verified, conflict warning demonstrated.`);
 
