@@ -20,6 +20,7 @@ const eventLabels = {
   'agent.registered':['成员接入','users','violet'],
   'memory.added':['补充记录','note','violet'],
   'task.assigned':['派发任务','arrow','violet'], 'task.accepted':['认领任务','check','blue'],
+  'task.reassigned':['改派任务','arrow','gold'],
   'task.in_progress':['开始处理','activity','blue'], 'task.delivered':['交付结果','archive','gold'],
   'task.verified':['验收通过','done','green'], 'task.rework':['退回返工','back','red'],
   'task.rejected':['拒绝任务','close','gray'], 'task.expired':['任务超时','clock','gray'],
@@ -75,6 +76,7 @@ function describe(e,names) {
     case 'memory.added': return p.author+' · '+(p.percent!=null?p.percent+'% · ':'')+p.text;
     case 'agent.registered': return p.name+' · '+p.harness;
     case 'task.assigned': return who(p.from_agent)+' → '+who(p.to_agent)+' · '+p.title;
+    case 'task.reassigned': return who(p.previous)+' → '+who(p.to_agent)+' · '+p.explanation;
     case 'claim.acquired':
     case 'claim.released': return who(p.agent_id)+' · '+list(p.paths).join('、');
     case 'claim.conflict': return who(p.agent_id)+' 申请的 '+list(p.conflicts).map(c=>c.path+' 正由 '+who(c.held_by)+' 占用').join('、');

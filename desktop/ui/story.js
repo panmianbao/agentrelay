@@ -18,7 +18,7 @@ globalThis.TaskStory=(()=>{
     const blocked=report?.kind==='blocker';
     const pct=report?.kind==='progress' && Number.isInteger(report.percent)?report.percent:null;
     const lines={
-      assigned:['等 '+to+' 接手',from+' 已经派发了任务','请 '+to+' 查收任务，确认能否接手。'],
+      assigned:['等 '+to+' 接手',from+' 已经派发了任务',t.team?'由负责人自动安排，详情见「自动分工」。':'请 '+to+' 查收任务，确认能否接手。'],
       accepted:[to+' 已接手','已接手，还没有开始处理','等 '+to+' 开始处理。'],
       in_progress:[to+' 已开工，尚未交付',to+' 已开始处理，暂时没有新的进度','等 '+to+' 补充进度或提交结果。'],
       delivered:['等 '+from+' 确认结果',t.result?.summary || to+' 已交付',from+' 检查结果，通过或退回修改。'],
@@ -67,7 +67,7 @@ globalThis.TaskStory=(()=>{
   function line(entry) {
     if(entry.kind!=='status') return entry.text;
     return ({
-      assigned:'派发了任务',accepted:'接手了任务',in_progress:'开始处理',
+      assigned:'派发了任务',reassigned:'调整了接单人',accepted:'接手了任务',in_progress:'开始处理',
       rework:'提出修改意见',delivered:'提交了结果',verified:'确认结果，任务完成',
       rejected:'没有接手',expired:'超过时限，任务已结束'
     })[entry.status] || '更新了任务';

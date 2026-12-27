@@ -3,8 +3,8 @@
 function journalItem(e,who) {
   const p=e.payload;
   const entry=e.type==='memory.added'?p:{
-    kind:'status',status:p.status,author:who(p.by || p.from_agent),
-    reason:['rejected','rework'].includes(p.status)?p.reason:null,
+    kind:'status',status:e.type==='task.reassigned'?'reassigned':p.status,author:who(p.by || p.from_agent),
+    reason:e.type==='task.reassigned'?p.explanation:['rejected','rework'].includes(p.status)?p.reason:null,
     result:p.status==='delivered'?p.result:null
   };
   const [label,ico,tone]=labelFor(e);

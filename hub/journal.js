@@ -37,6 +37,7 @@ function asEntry(e, names) {
   const agent_id = p.by || p.from_agent;
   const author = agent_id === 'system' ? '系统' : names.get(agent_id) || agent_id;
   const row = {id,ts,kind:'status',task_id:p.id,agent_id,author,status:p.status};
+  if(e.type==='task.reassigned')Object.assign(row,{status:'reassigned',reason:p.explanation,to:p.to_agent});
   if (p.status === 'delivered') row.result = p.result;
   if (['rework','expired','rejected'].includes(p.status)) row.reason = p.reason;
   return row;

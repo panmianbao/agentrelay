@@ -86,6 +86,9 @@ const routes = [
       memory: url.searchParams.get('memory') === '1',
     }));
   }],
+  ['POST', /^\/api\/tasks\/([\w-]+)\/reroute$/, async (req,res,url,m)=>{
+    send(res,200,store.reroute(m[1],await readBody(req)));
+  }],
   ['GET', /^\/api\/tasks\/([\w-]+)\/memory$/, async (req,res,url,m) => {
     const options={};
     for (const k of ['before','after','limit']) {
