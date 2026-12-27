@@ -1,10 +1,12 @@
 # AgentRelay
 
-**在一台电脑上，让不同的 AI 编程工具交接任务。** 通过 MCP 接入 OpenCode、DSH 等客户端，用 Windows 桌面应用或网页看板查看分工、跟踪文件冲突、回放交付与验收过程。
+**在一台电脑上，让不同的 AI 工具交接任务。** 通过本地 MCP 接入千问办公、Codex、OpenCode 和 DeepSeek Harness，用 Windows 桌面应用或网页看板查看分工、跟踪文件冲突、回放交付与验收过程。
 
-**Windows x64 · v0.2.0**　[下载安装包](https://github.com/panmianbao/agentrelay/releases/download/v0.2.0/AgentRelay-Setup-0.2.0-x64.exe) · [下载免安装 ZIP](https://github.com/panmianbao/agentrelay/releases/download/v0.2.0/AgentRelay-0.2.0-win-x64.zip) · [版本说明与校验值](https://github.com/panmianbao/agentrelay/releases/tag/v0.2.0) · [桌面版指南](docs/desktop.md)
+**Windows x64**　[已发布的安装包、免安装 ZIP 与校验值](https://github.com/panmianbao/agentrelay/releases/latest) · [桌面版指南](docs/desktop.md) · [参赛时的源码](https://github.com/panmianbao/agentrelay/tree/05292025cf924bd518cef4a8ae3e16d6e24240e4)
 
-安装后打开 **AgentRelay → 协作演示 → 一键演示**。免安装版请先完整解压，再运行文件夹里的 `AgentRelay.exe`。两种版本都自带运行环境，无需另装 Node.js、配置模型或登录 AI 账号。当前版本未签名，请从本仓库下载并核对校验值。
+安装后打开 **AgentRelay → 协作演示 → 一键演示**。免安装版请先完整解压，再运行文件夹里的 `AgentRelay.exe`。两种版本都自带运行环境，内置演示无需 AI 账号。真实协作使用各客户端自己的账号和权限。安装包未签名，请核对校验值。
+
+桌面版 v0.3.0 增加了[五种接入配置、定向派单入口与查收指令](docs/desktop.md#接入编程工具)。已发布版本号以 Releases 为准。
 
 ![独立演示中的第 9 步，Builder 申请 math.js 时收到 Planner 已占用文件的提醒](docs/desktop-demo.png)
 
@@ -24,7 +26,7 @@
 2. 两个 agent 同改一个仓库，互相覆盖没有任何提示；
 3. 谁在给谁派活、任务卡在哪、结果交付没有，全程黑盒。
 
-AgentRelay 用一个本机 Hub + 9 个标准 MCP 工具 + 一块看板解决这三件事。**零补丁、零侵入**：不给任何闭源客户端装 hook，任何支持 MCP 的工具加一行配置即可接入。
+AgentRelay 由一个本机 Hub、9 个 MCP 工具和一块看板组成。客户端需要能用本地 stdio 启动服务，并能传入参数和环境变量。
 
 ## 核心特性
 
@@ -62,7 +64,7 @@ npm ci
 
 ```bash
 npm test
-# 预期：9 pass / 0 fail（状态机、角色、文件占用、收件箱、持久化和 REST 集成）
+# 当前源码预期 10 pass / 0 fail，参赛快照 0529202 预期 9 pass / 0 fail
 ```
 
 ### 第 3 步：启动 Hub（常驻，开一个终端）
@@ -102,9 +104,9 @@ npm run sim
 
 ## 接入真实 AI 工具
 
-任何 MCP 客户端把 `mcp/server.js` 配成 stdio server 即可上线（Hub 需先启动）。
+使用桌面版时，请到[接入工具](docs/desktop.md#接入编程工具)选择对应客户端。如果直接运行仓库源码，先启动 Hub，再把 `mcp/server.js` 配成 stdio 服务。
 
-通用 `mcpServers` 配置（DSH / 千问办公 / Claude 系等按各自文档放入对应位置）：
+下面的通用 JSON 示例适用于接受 `mcpServers` 的客户端。Codex 使用 TOML，DSH 使用 mcp-manager 的 YAML 配置。
 
 ```json
 {
@@ -113,8 +115,8 @@ npm run sim
       "command": "node",
       "args": ["<仓库绝对路径>/mcp/server.js"],
       "env": {
-        "AGENT_NAME": "我的DSH",
-        "AGENT_HARNESS": "dsh"
+        "AGENT_NAME": "千问办公",
+        "AGENT_HARNESS": "qwenwork"
       }
     }
   }
@@ -138,7 +140,13 @@ OpenCode（项目根 `opencode.json`）：
 接入后在任一工具里说「列出总线上的 agent」「把 X 任务派给 Y」即可驱动协作；看板实时可见。
 请给各客户端配置不同的 `AGENT_NAME`，同名注册会复用身份。接单方需主动调用 `poll_inbox`，可在新一轮提示中要求“先检查待办”。总线不会自动唤醒客户端。状态墙显示已注册身份及任务状态，不代表进程仍在线。
 
-### 已验证的真实组合（2026-12-25 实测）
+### 已验证的真实组合
+
+**2026-12-27 · Codex 和千问办公桌面端**
+
+Codex 通过本机 app-server 的 MCP 客户端派发了一项收件箱规则验算。千问办公 2.9.2 在收到查收提示后，通过自己的连接器查收、认领、开始处理并交付。8 条样例中，接单方收到 2 条，派单方收到 3 条。Codex 在临时数据库复核了这 5 条记录后验收，双方再次查询均无该任务。可运行 `node --test --test-name-pattern "one member" test/hub.test.js` 复核同一组规则。该测试使用临时数据库，不会调用模型。
+
+**2026-12-25 · OpenCode 和 DeepSeek Harness**
 
 - **OpenCode 1.18.15**（Kimi K2.6）：全局 `opencode.jsonc` 加上面的 `mcp` 块，`opencode run` 无头模式即可派单/验收
 - **DSH 0.2.2-rc.5 桌面端**（DeepSeek 账号登录）：`cordis.patch.yml` 追加 `integrations/dsh-agentrelay.patch.yml` 中的 `mcp-manager` 条目，重启桌面端开新会话即可领单干活
@@ -150,7 +158,7 @@ OpenCode（项目根 `opencode.json`）：
 
 | 工具 | 说明 |
 |---|---|
-| `register_agent` | 注册/刷新身份（启动时自动调用） |
+| `register_agent` | 注册或刷新身份。桌面版新配置默认在首次操作时登记 |
 | `list_agents` | 发现本机 agent 与状态（idle / pending / busy） |
 | `assign_task` | 派结构化任务单：目标、描述、涉及文件、期望交付格式 |
 | `poll_inbox` | 拉取待办任务与交付通知 |
@@ -171,6 +179,7 @@ OpenCode（项目根 `opencode.json`）：
 | `RELAY_TASK_TTL_MS` | `600000` | 任务未认领超时（到期自动 expired） |
 | `RELAY_URL` | `http://127.0.0.1:8790` | MCP 与模拟脚本访问的本机 Hub 地址，显式设置优先于 RELAY_PORT |
 | `RELAY_TOKEN` | 读 `data/token.txt` | 仅用于客户端覆盖，需与 Hub 首次启动生成的本地令牌一致 |
+| `RELAY_LAZY` | 关闭 | 设为 `1` 时，MCP 在首次工具调用时才连接工作区，适用于先打开客户端再打开 Hub 的场景 |
 | `AGENT_NAME` / `AGENT_HARNESS` / `AGENT_WORKDIR` | 自动 | 接入方身份标识 |
 
 ## 架构
@@ -201,7 +210,7 @@ test/             状态机、Hub 和桌面服务的测试
 
 - Hub 只绑定 `127.0.0.1`。REST 使用 `x-relay-token` 请求头，WebSocket 在本机握手时校验令牌。请勿将服务转发到公网。
 - 仅适合单机可信环境。看板自动取得共享令牌，角色检查依赖客户端报告的身份，不提供多用户安全隔离。请勿共享 data 目录、令牌、完整请求日志或含私人路径的录屏。
-- 不读取任何 agent 的对话内容，不修改任何客户端配置；文件占用是提示性协议，不触碰文件系统
+- 看板仅使用成员主动上报的内容，不读取客户端对话。桌面版在用户确认后可以向本机 Codex 配置添加服务，其他预设由用户导入。文件占用仅用于提示。
 - Hub 自身不调用大模型，费用由各 agent 自理
 
 ## 已知边界（设计取舍）

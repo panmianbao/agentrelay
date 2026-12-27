@@ -1,20 +1,20 @@
 # AgentRelay Windows 桌面版
 
-[下载 v0.2.0](https://github.com/panmianbao/agentrelay/releases/tag/v0.2.0) · [命令行复现](../README.md#10-分钟极速复现指南) · [参赛提交时的版本](https://github.com/panmianbao/agentrelay/tree/05292025cf924bd518cef4a8ae3e16d6e24240e4)
+[查看已发布版本](https://github.com/panmianbao/agentrelay/releases/latest) · [命令行复现](../README.md#10-分钟极速复现指南) · [参赛提交时的版本](https://github.com/panmianbao/agentrelay/tree/05292025cf924bd518cef4a8ae3e16d6e24240e4)
 
 ## 第一次打开
 
-请在 Windows x64 上选择一种方式。
+请在 Windows x64 上选择一种方式。以下文件名以 v0.3.0 为例。左下角可查看当前版本。
 
 | 文件 | 如何启动 |
 | --- | --- |
-| `AgentRelay-Setup-0.2.0-x64.exe` | 双击安装到当前用户。通过桌面或开始菜单的 AgentRelay 快捷方式打开。 |
-| `AgentRelay-0.2.0-win-x64.zip` | 解压到一个固定的本地文件夹，双击其中的 `AgentRelay.exe`。请保留同目录的 DLL、资源和子文件夹。 |
+| `AgentRelay-Setup-0.3.0-x64.exe` | 双击安装到当前用户。通过桌面或开始菜单的 AgentRelay 快捷方式打开。 |
+| `AgentRelay-0.3.0-win-x64.zip` | 解压到一个固定的本地文件夹，双击其中的 `AgentRelay.exe`。请保留同目录的 DLL、资源和子文件夹。 |
 
 两个包都自带运行环境。本版未使用代码签名证书。请从本仓库 Releases 获取下载文件和 `SHA256SUMS.txt`，在文件所在目录运行下方 PowerShell 命令，将对应文件的哈希与发布值逐字核对。若不一致，请勿运行。
 
 ```powershell
-Get-FileHash -Algorithm SHA256 -Path .\AgentRelay*0.2.0*x64.*
+Get-FileHash -Algorithm SHA256 -Path .\AgentRelay*0.3.0*x64.*
 ```
 
 首次启动时左下角显示本机服务状态。默认地址为 `127.0.0.1:8790`。桌面版自行启动 Hub，无需再运行命令行脚本。右上角「网页看板」可以在默认浏览器中打开同一工作区。
@@ -48,9 +48,25 @@ Get-FileHash -Algorithm SHA256 -Path .\AgentRelay*0.2.0*x64.*
 
 ## 接入编程工具
 
-在「接入工具」选择 OpenCode 或通用 MCP 客户端，为每个工具使用不同的成员名。相同名称会复用已有的成员身份，请避免覆盖他人的名字。复制配置后，只把 `agentrelay` 项合并到现有 `mcp` 或 `mcpServers` 对象。不要覆盖其他服务。配置引用应用自带的运行时、适配器和数据路径，不直接写入令牌。路径可能包含本机用户名，请勿公开。
+v0.3.0 在「接入工具」提供五种配置。先确认左下角显示服务运行中，再点客户端卡片。每个成员单独命名，重用同名身份会继续使用原收件箱。连接同一个客户端的多个实例时，请为每个实例配置独立的名称。
 
-让工具重启并调用 `list_agents` 查看成员，接着用 `poll_inbox` 检查待办。成员列表保留已经注册过的工具，空闲标签代表当前没有进行中的任务，不能据此判断工具是否在线。DSH 等使用专用配置格式的工具可以参照[已有接入说明](../README.md#接入真实-ai-工具)，让其使用相同的工作区和端口。
+| 客户端 | 接入操作 |
+| --- | --- |
+| 千问办公 | 点「复制配置」。在千问办公桌面端展开「任务」侧栏，进入「技能 · 扩展 → 连接器 → 添加 → 粘贴 JSON 配置」。导入后到「我的」查看 agentrelay 的工具列表。可参阅[官方连接器指南](https://docs.qwenwork.cn/features/connectors)。 |
+| Codex | 点「接入 Codex」，确认路径和成员名，再点「添加服务」。手动接入可复制 TOML 到 `config.toml`，详见[官方 MCP 指南](https://developers.openai.com/codex/mcp/)。 |
+| OpenCode | 复制 JSON，只把 `agentrelay` 项合并到 `opencode.json` 或 `opencode.jsonc` 的 `mcp` 下。 |
+| DeepSeek Harness | 把 YAML 片段缩进到 `mcp-manager → config → servers` 下，保留原有模型设置。参见[示例](../integrations/dsh-agentrelay.patch.yml)。 |
+| 通用 MCP | 将 JSON 中的 `agentrelay` 项合并到客户端的 `mcpServers` 对象。客户端需支持本机 stdio 命令、参数与环境变量。 |
+
+配置包含本机程序和数据目录路径，请勿公开。它不嵌入工作区令牌。Codex 快捷接入使用 `CODEX_HOME` 或当前用户的 `.codex` 目录，只在确认后添加 `mcp_servers.agentrelay`。原文件存在时会在同目录生成 `config.toml.before-agentrelay-*.bak`。备份可能含其他私密设置，请勿上传。若检测到同名配置、文件无法解析或已被其他程序修改，程序会停止写入。需要修改已有服务时，请手动核对命令、参数和环境变量。移除时可在 Codex 中删除这项服务，不要用旧备份覆盖此后的其他改动。
+
+### 确认两端能互相发现
+
+1. 在各客户端分别开启新会话，使用「复制检查指令」。请 AI 调用 `list_agents` 和 `poll_inbox`。如找不到工具，重启客户端并核对配置。实际使用模型时会使用该客户端自己的账号和额度。
+2. 回到「接入工具」查看登记状态。新版预设在第一次实际调用时才登记。可以先开客户端，再启动 AgentRelay。首次调用时工作区未运行，可在服务就绪后重试。登记只表明曾经连接，不能据此判断客户端此刻在线。
+3. 在「工作区成员」点「派发任务」，接单人会自动选中。若由 Codex 派单，请让它调用 `assign_task` 并指定千问办公的实际成员名。派单人负责最终验收。
+4. 打开任务详情，点「复制查收指令」，发到接单方的会话。确认任务范围后，让它按顺序调用 `poll_inbox`、`update_task` 的 `accept` 和 `start`、`deliver_result`。接单方不会被自动唤醒。
+5. 让派单方再次查收，核对结果后调用 `update_task` 的 `verify`。若由桌面用户派单，在详情点「验收通过」。验收后从待办移除，可在「任务看板 → 全部状态」或「事件回放」查找原编号。
 
 ## 参与任务
 
@@ -62,7 +78,7 @@ Get-FileHash -Algorithm SHA256 -Path .\AgentRelay*0.2.0*x64.*
 ## 运行边界和排错
 
 - 仅用于可信本机。Hub 监听回环地址，客户端共享本机令牌，任务按客户端报告的身份检查角色。不要把端口转发到局域网或公网。
-- 接入失败时先检查左下角的服务状态，再检查客户端的端口、数据目录、程序路径及是否使用了旧的环境变量。程序不会自动编辑外部工具配置。
+- 接入失败时先检查左下角的服务状态，再检查客户端的端口、数据目录、程序路径及是否使用了旧的环境变量。若聊天提示模型繁忙，先按编号查找任务进度。若已交付，请派单方复核，避免重复派发。
 - 空白工作区通常意味着选中了新目录。先定位原来的 `relay.db`，无需重复跑模拟脚本。若同一端口由其他服务使用，请选择另一空闲端口及独立目录。
 - 工作区设置保存在 `%APPDATA%\AgentRelay\workspace.json`。进程环境里的 `RELAY_DATA_DIR` 和 `RELAY_PORT` 优先于保存值。测试时可将 `AGENTRELAY_HOME` 指向独立本地目录。
 
@@ -73,8 +89,8 @@ Get-FileHash -Algorithm SHA256 -Path .\AgentRelay*0.2.0*x64.*
 ```powershell
 npm ci
 npm test
-npm run test:desktop
 npm ci --prefix desktop
+npm run test:desktop
 npm run desktop
 ```
 
