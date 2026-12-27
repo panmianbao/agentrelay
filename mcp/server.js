@@ -12,20 +12,25 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const RELAY_URL = process.env.RELAY_URL ?? 'http://127.0.0.1:' + (process.env.RELAY_PORT ?? '8790');
-const RELAY_TOKEN =
-  process.env.RELAY_TOKEN ?? readFileSync(path.join(process.env.RELAY_DATA_DIR ?? path.join(ROOT, 'data'), 'token.txt'), 'utf8').trim();
+const tokenFile=path.join(process.env.RELAY_DATA_DIR ?? path.join(ROOT,'data'),'token.txt');
+const lazy=process.env.RELAY_LAZY==='1';
 const AGENT_NAME = process.env.AGENT_NAME ?? `agent-${process.pid}`;
 const AGENT_HARNESS = process.env.AGENT_HARNESS ?? 'generic';
 const AGENT_WORKDIR = process.env.AGENT_WORKDIR ?? process.cwd();
 
 let agentId = null;
+let registering;
 
 async function hub(method, apiPath, body) {
-  const res = await fetch(`${RELAY_URL}${apiPath}`, {
-    method,
-    headers: { 'content-type': 'application/json', 'x-relay-token': RELAY_TOKEN },
+  let token;
+  try { token=process.env.RELAY_TOKEN ?? readFileSync(tokenFile,'utf8').trim(); }
+  catch { throw new Error('请先打开 AgentRelay 桌面端，确认工作区数据目录后重试。'); }
+  const res = await fetch(RELAY_URL+apiPath, {
+    method, redirect:'error', signal:AbortSignal.timeout(6000),
+    headers: { 'content-type': 'application/json', 'x-relay-token': token },
     body: body ? JSON.stringify(body) : undefined,
-  });
+  }).catch(()=>{throw new Error('AgentRelay 暂时不可用。请打开桌面端并核对端口，然后重试。');});
+  if (res.status===401) throw new Error('工作区不匹配，请重新生成并更新客户端配置。');
   const data = await res.json();
   if (!res.ok) throw new Error(data.error ?? `hub error ${res.status}`);
   return data;
@@ -33,9 +38,10 @@ async function hub(method, apiPath, body) {
 
 async function ensureRegistered() {
   if (agentId) return agentId;
-  const agent = await hub('POST', '/api/agents/register', {
+  registering ??= hub('POST', '/api/agents/register', {
     name: AGENT_NAME, harness: AGENT_HARNESS, workdir: AGENT_WORKDIR,
-  });
+  }).finally(()=>{registering=undefined;});
+  const agent = await registering;
   agentId = agent.id;
   return agentId;
 }
@@ -49,7 +55,7 @@ const wrap = (fn) => async (args) => {
 const server = new McpServer({ name: 'agentrelay', version: '0.1.0' });
 
 server.registerTool('register_agent', {
-  description: 'Register (or refresh) this agent on the local AgentRelay bus. Called automatically on startup; use to update display info.',
+  description: 'Register or refresh this member on AgentRelay. Registration is automatic. Do not change names to act for another member.',
   inputSchema: { name: z.string().optional(), harness: z.string().optional(), workdir: z.string().optional() },
 }, wrap(async (a) => {
   const agent = await hub('POST', '/api/agents/register', {
@@ -60,9 +66,12 @@ server.registerTool('register_agent', {
 }));
 
 server.registerTool('list_agents', {
-  description: 'Discover agents on this machine with live status (idle / pending / busy).',
+  description: 'List registered members and task status (idle / pending / busy). Registration does not imply an active session.',
   inputSchema: {},
-}, wrap(async () => hub('GET', '/api/agents')));
+}, wrap(async () => {
+  await ensureRegistered();
+  return hub('GET', '/api/agents');
+}));
 
 server.registerTool('assign_task', {
   description: 'Assign a structured task to another agent: title, description, involved files, and the expected deliverable format. The task waits in the target inbox until it polls.',
@@ -132,6 +141,8 @@ server.registerTool('log_decision', {
   inputSchema: { text: z.string() },
 }, wrap(async (a) => hub('POST', '/api/decisions', { agent: await ensureRegistered(), text: a.text })));
 
-await ensureRegistered();
+// Global desktop integrations can be discovered before the Hub is started.
+// Register on first use to avoid creating events for unrelated conversations.
+if (!lazy) await ensureRegistered();
 await server.connect(new StdioServerTransport());
-console.error(`[agentrelay-mcp] ${AGENT_NAME} (${AGENT_HARNESS}) connected to ${RELAY_URL} as ${agentId}`);
+console.error('[agentrelay-mcp] stdio ready');
