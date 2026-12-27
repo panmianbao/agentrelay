@@ -1,6 +1,12 @@
 # AgentRelay
 
-**Windows 优先的本地多智能体协作总线** —— 不改造任何 AI 工具，让本机的多个 coding agent（OpenCode、DSH、千问办公等任何 MCP 客户端）通过标准 MCP 互相**派任务、认领文件、交付结构化结果**，并用一块实时 Web 看板让协作过程可见、可回放。
+**在一台电脑上，让不同的 AI 编程工具交接任务。** 通过 MCP 接入 OpenCode、DSH 等客户端，用 Windows 桌面应用或网页看板查看分工、跟踪文件冲突、回放交付与验收过程。
+
+**Windows x64 · v0.2.0**　[下载安装包](https://github.com/panmianbao/agentrelay/releases/download/v0.2.0/AgentRelay-Setup-0.2.0-x64.exe) · [下载免安装 ZIP](https://github.com/panmianbao/agentrelay/releases/download/v0.2.0/AgentRelay-0.2.0-win-x64.zip) · [版本说明与校验值](https://github.com/panmianbao/agentrelay/releases/tag/v0.2.0) · [桌面版指南](docs/desktop.md)
+
+安装后打开 **AgentRelay → 协作演示 → 一键演示**。免安装版请先完整解压，再运行文件夹里的 `AgentRelay.exe`。两种版本都自带运行环境，无需另装 Node.js、配置模型或登录 AI 账号。当前版本未签名，请从本仓库下载并核对校验值。
+
+![独立演示中的第 9 步，Builder 申请 math.js 时收到 Planner 已占用文件的提醒](docs/desktop-demo.png)
 
 > 千问办公 × 第九届传智杯 · AI 生产力挑战赛备赛项目
 >
@@ -8,7 +14,7 @@
 
 **评审入口**　[技术文档](docs/tech-doc.md) · [Prompt 历史与提交映射](docs/prompt-snapshots.md) · [环境变量模板](.env.example)
 
-当前交付包括本地 Hub、MCP 适配层、浏览器看板和演示脚本。无需 Electron 或模型账号。桌面安装包列在赛后计划中。
+**复现参赛版本**　[提交时的源码与文档快照 `0529202`](https://github.com/panmianbao/agentrelay/tree/05292025cf924bd518cef4a8ae3e16d6e24240e4) 包括 Hub、MCP 适配层、网页看板和演示脚本。Windows 桌面版是提交后使用 Codex 辅助完成的后续迭代。下方命令行复现流程仍可单独运行。
 
 ## 它解决什么问题
 
@@ -187,7 +193,8 @@ hub/server.js     REST + WS + 静态看板 + token 鉴权 + 超时清扫
 mcp/server.js     stdio MCP 适配层（9 工具，零业务逻辑）
 scripts/simulate.js  双模拟 agent 端到端（真实 MCP 链路）
 public/           零构建实时看板
-test/             状态机单元测试
+desktop/          Windows 客户端、受限 IPC、演示与打包脚本
+test/             状态机、Hub 和桌面服务的测试
 ```
 
 ## 安全边界
