@@ -1,0 +1,219 @@
+'use strict';
+const {EventEmitter}=require('node:events');
+const {join}=require('node:path');
+const {setTimeout:delay}=require('node:timers/promises');
+const {errors}=require('../dispatch/queue.cjs');
+const {discover,catalogue,settings}=require('./roster.cjs');
+const {runLocal}=require('./local.cjs');
+const {load,summary,now,newID,running}=require('./store.cjs');
+const {folderFor,checkFolder}=require('./product.cjs');
+const {pipeline}=require('./pipeline.cjs');
+
+const messages={...errors,
+  'local-unavailable':'选中的本地模型未启动，请检查本地服务和模型名称后再继续。',
+  'local-length':'这轮资料超出了本地模型的处理上限。请缩短需求或减少一次生成的内容。',
+  'local-output':'本地模型没有给出完整内容。请检查它是否支持结构化回答，或选其他负责人新建项目。',
+  'no-decision':'负责人本轮没有提交完整决定。已保留现有结果，可以继续。',
+  'export':'文件保存未完成。请检查成果目录权限、重名文件和剩余空间后继续。',
+  'changed':'刚收到新记录，或任务状态已变化。为避免误验收，请核对记录后继续。',
+  'exhausted':'已达到本轮处理上限。请查看修改意见后再继续。',
+  'declined':'该分工已被拒绝。请核对任务要求后新建项目。',
+  'storage':'项目记录无法保存。请检查存储空间和权限后重新连接工作区。',
+  'interrupted':'连接中断，已保留进度。继续前会核对已完成的内容。'
+};
+const textFor=e=>Object.hasOwn(messages,e?.message)?messages[e.message]:messages.unknown;
+const stages={plan:'拆分需求',worker:'处理任务',review:'检查交付',merge:'整合成果',final:'总验收'};
+const validText=(s,max)=>typeof s==='string'&&s.trim()&&s.length<=max&&!s.includes('\0');
+
+// Only desktop IPC starts a run. Neither the Hub event stream nor a model's
+// answer can create a new project, add a provider, or change the destination.
+class Team extends EventEmitter{
+  constructor({hub,pickup,profile=pickup.profile,output=join(profile,'成果'),detect=discover,
+    timeout=240000,drivers={}}){
+    super();
+    Object.assign(this,{hub,pickup,profile,output,detect,timeout});
+    this.drivers={...pickup.drivers,ollama:runLocal,lmstudio:runLocal,...drivers};
+    this.active=null;this.ctx=null;this.starting=false;this.catalog=[];
+    this.status=s=>s.phase==='ready'?this.attach():this.detach();
+    hub.on('status',this.status);
+    if(hub.phase==='ready')this.attach();
+  }
+  attach(){
+    this.detach();
+    try{this.ctx={...load(this.profile,this.hub.config.dir),request:this.hub.connection(),serial:this.hub.serial};}
+    catch{this.ctx=null;}
+    this.emit('changed');
+  }
+  detach(){
+    if(this.active)this.pause(this.active,'连接已断开。恢复连接后可以从上次进度继续。');
+    this.ctx=null;
+  }
+  async close(){
+    this.hub.off('status',this.status);
+    this.detach();
+    await this.active?.promise;
+  }
+  require(){
+    if(!this.ctx||this.ctx.broken)throw Error(messages.storage);
+    return this.ctx;
+  }
+  async refresh(){
+    const ctx=this.require();
+    if(!this.refreshing)this.refreshing=this.detect(this.pickup).then(value=>{
+      this.catalog=catalogue(value);return this.catalog;
+    }).finally(()=>{this.refreshing=null;});
+    const catalog=await this.refreshing;
+    if(ctx!==this.ctx)throw Error(messages.changed);
+    return {catalog,prefs:settings(catalog,ctx.prefs)};
+  }
+  decorate(data){
+    const ctx=this.ctx;
+    if(ctx&&Array.isArray(data.tasks))ctx.completed(data.tasks);
+    const projects=ctx?[...ctx.jobs.values()].sort((a,b)=>b.updated.localeCompare(a.updated)).map(summary):[];
+    return {...data,team:{projects,busy:this.active?.job.id,problem:!ctx||ctx.broken?messages.storage:
+      data.teamVersion!==1?'当前服务版本较早，请升级本机服务后再使用自动分工。':ctx.problem}};
+  }
+  folder(id){
+    const j=this.require().jobs.get(id);
+    if(j?.stage!=='done')throw Error('验收通过后才能打开成果目录。');
+    const folder=folderFor(this.output,j);
+    try{checkFolder(this.output);checkFolder(folder);}catch{throw Error('找不到原来的成果目录，请检查文件是否已移动。');}
+    return folder;
+  }
+  save(ctx,j){
+    if(ctx!==this.ctx||ctx.broken)throw Error('interrupted');
+    j.updated=now();
+    try{ctx.save(j);}
+    catch{ctx.broken=true;this.active?.controller.abort();this.emit('changed');throw Error('storage');}
+    this.emit('changed');
+  }
+  pause(run,message){
+    const {ctx,job,controller}=run;
+    controller.abort();
+    if(ctx!==this.ctx||!running(job))return;
+    job.stage='paused';job.message=message;
+    for(const t of job.turns)if(!t.end){t.end=now();t.state='interrupted';}
+    try{this.save(ctx,job);}catch{}
+  }
+  async act(action,fields={}){
+    const ctx=this.require();
+    if(action==='catalog')return this.refresh();
+    const existing=ctx.jobs.get(fields.id);
+    if(action==='pause'){
+      if(!existing||existing!==this.active?.job)throw Error('这个项目已经停下来了。');
+      this.pause(this.active,'已暂停，保留完成的部分。点击继续就能接着做。');return {id:existing.id};
+    }
+    if(!['start','resume','preferences'].includes(action))throw Error('未知项目操作。');
+    if(this.starting||(this.active&&action!=='preferences'))throw Error('还有一个项目正在运行或停止中，请稍后再试。');
+    this.starting=true;
+    try{
+      const {catalog,prefs}=await this.refresh();
+      const choice=action==='resume'?existing:fields.leader?fields:prefs;
+      if(!choice)throw Error('找不到这个项目。');
+      const options=action==='resume'?null:settings(catalog,choice,true);
+      if(action==='preferences'){
+        ctx.preferences(options);return options;
+      }
+      const state=await this.hub.snapshot(Number.MAX_SAFE_INTEGER);
+      if(ctx!==this.ctx)throw Error(messages.changed);
+      if(state.teamVersion!==1)throw Error('请先升级本机服务。');
+      let job;
+      if(action==='start'){
+        if(!validText(fields.brief,10000))throw Error('请用 1 到 10000 个字描述想要的成果。');
+        ctx.preferences(options);
+        job={version:1,id:newID(),brief:fields.brief.trim(),...options,created:now(),stage:'planning',
+          steps:[],events:[],turns:[],replies:[],root:{generation:0,owner:options.leader,round:0,passes:0}};
+        ctx.jobs.set(job.id,job);
+      }else{
+        job=existing;
+        if(!['paused','waiting','failed'].includes(job.stage))throw Error('该项目无需继续。');
+        if(job.question){
+          if(!validText(fields.answer,2000))throw Error('请先补充缺少的信息，最多 2000 字。');
+          job.replies.push({...job.question,answer:fields.answer.trim(),id:newID()});
+          delete job.question;
+        }
+        job.stage=job.plan?'working':'planning';
+      }
+      job.message=job.plan?'正在核对上次的进度…':'负责人正在阅读你的需求…';
+      this.save(ctx,job);
+      const run={ctx,job,controller:new AbortController(),turns:0};
+      this.active=run;
+      run.promise=this.run(run).finally(()=>{
+        if(this.active===run)this.active=null;
+        this.emit('changed');
+      });
+      return {id:job.id};
+    }finally{this.starting=false;}
+  }
+  async run(run){
+    const {job,ctx,controller}=run;
+    const guard=()=>{
+      if(controller.signal.aborted||this.ctx!==ctx||this.hub.serial!==ctx.serial||ctx.broken||!running(job))
+        throw Error('interrupted');
+    };
+    const request=async (...args)=>{
+      guard();const result=await ctx.request(...args);guard();return result;
+    };
+    const save=()=>{guard();this.save(ctx,job);};
+    const log=(text,slot=0)=>{
+      guard();job.events.push({ts:now(),text,slot});save();
+    };
+    const progress=(stage,message)=>{
+      guard();job.stage=stage;job.message=message;save();
+    };
+    const invoke=opts=>this.invoke(run,opts,guard,save);
+    try{
+      await pipeline({job,request,guard,save,log,progress,invoke,output:this.output});
+      guard();job.stage='done';job.message='全部通过，成果已保存。';
+      this.save(ctx,job);
+    }catch(e){
+      if(ctx!==this.ctx||controller.signal.aborted||ctx.broken)return;
+      controller.abort();
+      if(e.question){job.stage='waiting';job.question=e.question;job.message=e.question.text;}
+      else{job.stage=e.pause?'paused':'failed';job.message=e.pause||textFor(e);}
+      try{this.save(ctx,job);}catch{}
+    }
+  }
+  async invoke(run,{driver,role,slot=0,task,round=1,tools},guard,save){
+    const {job,controller}=run,p=this.pickup;
+    guard();
+    if(!job.members.includes(driver)||!Object.hasOwn(this.drivers,driver))throw Error('changed');
+    if(++run.turns>40)throw Error('exhausted');
+    const signal=AbortSignal.any([controller.signal,AbortSignal.timeout(this.timeout)]);
+    while(p.active.has(driver)||p.reserved.has(driver)||(driver==='opencode'&&p.checking)){
+      try{await delay(180,null,{signal});}catch{throw Error('timeout');}
+    }
+    guard();
+    p.reserved.add(driver);
+    const turn={driver,role,label:stages[role],round,slot,at:now(),state:'running'};
+    job.turns.push(turn);
+    let live=true;
+    const valid=()=>{guard();if(!live||signal.aborted)throw Error('timeout');};
+    const opened=({session,model})=>{
+      valid();
+      if(!/^[\w-]{5,120}$/.test(session))throw Error('protocol');
+      Object.assign(turn,{session,model:typeof model==='string'?model.slice(0,180):''});save();
+    };
+    try{
+      save();
+      const suite=tools(valid);
+      await this.drivers[driver]({driver,model:job.models[driver],role,task:task||{id:'task-'+job.id.slice(5,13)},
+        signal,opened,allowLaunch:true,round,home:p.home,runtime:p.runtime,folder:join(this.profile,'isolated'),
+        executable:driver==='opencode'?p.executable:undefined,effort:role==='worker'?'low':'medium',...suite});
+      valid();
+      const result=suite.result?.();
+      if(role!=='worker'&&!result)throw Error('no-decision');
+      turn.state='completed';
+      return result;
+    }catch(e){
+      if(!turn.end)turn.state='failed';
+      if(signal.aborted)throw Error('timeout');
+      throw e;
+    }finally{
+      live=false;
+      p.reserved.delete(driver);p.wake();
+      if(!turn.end){turn.end=now();save();}
+    }
+  }
+}
+module.exports={Team};

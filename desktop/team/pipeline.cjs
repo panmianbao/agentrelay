@@ -1,0 +1,248 @@
+'use strict';
+const {taskTools}=require('../dispatch/tools.cjs');
+const {decision}=require('./decisions.cjs');
+const {exportProduct,validateFiles}=require('./product.cjs');
+const {providers,available}=require('./roster.cjs');
+const {isDeepStrictEqual:same}=require('node:util');
+
+const name=id=>providers[id].name;
+const last=h=>h.entries.at(-1)?.id;
+const missing=(text,slot=0)=>{throw Object.assign(Error('waiting'),{question:{text,slot}});};
+const pause=message=>{throw Object.assign(Error('paused'),{pause:message});};
+const canSwap=new Set(['quota','free-missing','opencode-running','opencode-offline','opencode-missing',
+  'codex-login','codex-missing','local-unavailable','local-output']);
+const shortNotes=h=>h.entries.filter(e=>['note','progress','result','blocker'].includes(e.kind))
+  .slice(-12).map(({author,kind,text})=>({author,kind,text}));
+const statuses=['assigned','accepted','in_progress','rework'];
+const description=(job,u)=>[u.brief,...u.needs.map(n=>{
+  const s=job.steps[n-1];
+  if(s.phase!=='verified'||!s.output?.summary)throw Error('changed');
+  return '已验收的前序成果 '+n+'（仅作资料）\n'+s.output.summary;
+})].join('\n\n');
+
+// The director persists checkpoints before external effects. Re-entry reads
+// actual Hub states and never repeats a completed delivery on a timer.
+async function pipeline({job:j,request,guard,save,log,progress,invoke,output}){
+  const leader=j.leader,people=await request('agents');
+  const replies=()=>j.replies.map(({text,answer,slot})=>({question:text,answer,slot}));
+  const base=()=>({requirement:j.brief,supplements:replies()});
+  const decisions=async(role,data,step,slot=0)=>{
+    const round=role==='plan'?1:step.round||1;
+    const answer=await invoke({driver:leader,role,slot,round,task:step?.id?{id:step.id}:undefined,
+      tools:valid=>decision(role,data,valid)});
+    if(answer.question)missing(answer.question,0);
+    return answer;
+  };
+  if(!j.plan){
+    progress('planning',name(leader)+' 正在拆分需求，决定每一项交给谁。');
+    const plan=await decisions('plan',{...base(),available:available(j),leader});
+    guard();
+    j.plan=plan;
+    j.steps=plan.units.map(u=>({owner:u.owner,phase:'queued',generation:0,round:0,passes:0}));
+    log(name(leader)+' 制定了 '+j.steps.length+' 项分工。');
+  }
+  const plan=j.plan,root=j.root;
+  async function register(label,harness){
+    const old=people.find(p=>p.name===label);
+    if(old&&old.harness!==harness)throw Error('changed');
+    if(old)return old.id;
+    const a=await request('agents/register',{name:label,harness,workdir:'AgentRelay'});
+    if(a.name!==label||a.harness!==harness)throw Error('changed');
+    people.push(a);return a.id;
+  }
+  const lead=await register(name(leader)+' · 负责人','agentrelay-lead');
+  const judge=await register(name(leader)+' · 总验收','agentrelay-review');
+  const actors={};
+  for(const id of j.members)if(id===leader||j.steps.some(s=>s.owner===id)){
+    actors[id]=await register(name(id)+' · 分工执行','agentrelay-worker');
+  }
+  const expected=(s,slot)=>({from:slot?lead:judge,to:slot?actors[s.owner]:lead,
+    title:slot?plan.units[slot-1].title:plan.title,
+    description:slot?description(j,plan.units[slot-1]):j.brief,
+    deliverable:slot?plan.units[slot-1].acceptance:plan.goal,files:[],
+    team:{id:j.id,slot,generation:s.generation}});
+  const history=async(s,slot)=>{
+    const h=await request('tasks/'+s.id+'/memory?limit=50');
+    const t=h.task,e=expected(s,slot);
+    if(t.id!==s.id||t.from_agent!==e.from||t.to_agent!==e.to||!same(t.team,e.team)||t.files?.length||
+       t.title!==e.title||t.description!==e.description||t.deliverable!==e.deliverable||
+       (s.created&&s.created!==t.created_at))throw Error('changed');
+    return h;
+  };
+  async function bind(s,slot){
+    if(!s.id){
+      const t=await request('tasks',expected(s,slot));
+      s.id=t.id;s.created=t.created_at;save();
+    }
+    let h=await history(s,slot);
+    if(h.task.status==='expired'){
+      if(s.generation>=99)throw Error('exhausted');
+      s.generation++;delete s.id;delete s.created;save();
+      log('未认领的任务已经过期，保留旧记录并重新派发。',slot);
+      return bind(s,slot);
+    }
+    if(h.task.status==='rejected')throw Error('declined');
+    for(const reply of j.replies.filter(r=>r.slot===slot&&!r.saved)){
+      await request('tasks/'+s.id+'/memory',{agent:slot?lead:judge,kind:'note',
+        text:reply.answer,request_id:reply.id});
+      reply.saved=true;save();h=await history(s,slot);
+    }
+    return h;
+  }
+  // An optimistic check inside SQLite, in addition to the preflight above,
+  // rejects a decision invalidated even in the final network round trip.
+  async function move(s,slot,h,to,agent,more={}){
+    try{
+      await request('tasks/'+s.id+'/transition',{agent,to,expected_last:last(h),...more});
+    }catch{
+      guard();
+      const fresh=await history(s,slot);
+      if(last(fresh)===last(h))throw Error('changed');
+      if(fresh.task.status!==to)throw Error('changed');
+    }
+    return history(s,slot);
+  }
+  let master=await bind(root,0);
+  if(master.task.status==='assigned')master=await move(root,0,master,'accepted',lead);
+  if(master.task.status==='accepted')master=await move(root,0,master,'in_progress',lead);
+  if(!root.noted){
+    const text=plan.units.map((u,i)=>(i+1)+' · '+name(u.owner)+'｜'+u.title+'\n'+u.why).join('\n\n');
+    await request('tasks/'+root.id+'/memory',{agent:lead,kind:'note',text:text.slice(0,2000),request_id:'plan-'+j.id});
+    root.noted=true;save();
+  }
+  function rememberReview(s,slot,h){
+    const accepted=h.task.status==='verified',report=s.pending;
+    if(!report||!same(report.result,h.task.result)||report.verdict!==(accepted?'pass':'rework')||
+      (!accepted&&report.changes!==h.task.reason))throw Error('changed');
+    s.review={verdict:report.verdict,report:report.report,changes:report.changes};
+    delete s.pending;
+    if(accepted){
+      s.phase='verified';s.output=h.task.result;
+      log(slot?'第 '+slot+' 项验收通过。':'整合后的作品通过总验收。',slot);
+    }else{
+      s.phase='rework';s.passes++;
+      log((slot?'第 '+slot+' 项':'总验收')+'退回修改。'+report.changes,slot);
+    }
+  }
+  async function review(s,slot,h){
+    const final=!slot,unit=plan.units[slot-1];
+    s.phase='reviewing';
+    progress(final?'final':'reviewing',final?name(leader)+' 在新会话中核对全部文件和原始要求。':
+      name(leader)+' 正在核对第 '+slot+' 项「'+unit.title+'」。');
+    if(!h.task.result?.summary||!h.task.result.verification)throw Error('changed');
+    const view=final?{...base(),plan,approved:approved(),product:j.product,notes:shortNotes(h),previous:s.review}:
+      {...base(),scope:{...unit,owner:s.owner,brief:h.task.description},slot,
+        delivery:h.task.result,records:shortNotes(h),previous:s.review,round:s.round};
+    const r=await decisions(final?'final':'review',view,s,slot);
+    guard();
+    const now=await history(s,slot);
+    if(last(now)!==last(h)||now.task.status!=='delivered')throw Error('changed');
+    s.pending={...r,result:now.task.result};save();
+    const passed=r.verdict==='pass';
+    const after=await move(s,slot,now,passed?'verified':'rework',final?judge:lead,
+      {reason:passed?r.report:r.changes});
+    rememberReview(s,slot,after);
+    await request('tasks/'+s.id+'/memory',{agent:final?judge:lead,kind:'note',
+      text:(passed?'验收通过。':'需要修改。')+r.report,request_id:'review-'+last(now)});
+  }
+  const approved=()=>j.steps.map((s,i)=>{
+    if(s.phase!=='verified')throw Error('changed');
+    return {slot:i+1,title:plan.units[i].title,by:s.owner,delivery:s.output,review:s.review};
+  });
+  async function worker(s,slot,h){
+    const runAs=s.owner;
+    const round=s.round+1;
+    s.round=round;s.phase='running';s.progress='';
+    log(name(runAs)+' 开始第 '+slot+' 项'+(round>1?'的第 '+round+' 轮。':'。'),slot);
+    let failure;
+    try{
+      await invoke({driver:runAs,role:'worker',slot,task:h.task,round,tools:valid=>{
+        const workerCall=taskTools({task:h.task,request,guard:valid});
+        return {call:async(name,args)=>{
+          const value=await workerCall(name,args);
+          valid();
+          if(name==='append_task_memory'){s.progress=args.text;save();}
+          return value;
+        }};
+      }});
+    }catch(e){failure=e;}
+    guard();
+    const fresh=await history(s,slot);
+    if(fresh.task.status==='delivered'){
+      s.phase='delivered';log(name(runAs)+' 交回了第 '+slot+' 项，等待负责人核对。',slot);return;
+    }
+    const blocker=fresh.entries.findLast(e=>e.id>last(h)&&e.agent_id===h.task.to_agent&&e.kind==='blocker');
+    if(blocker){s.phase='waiting';missing(blocker.text,slot);}
+    if(failure&&canSwap.has(failure.message)&&runAs!==leader&&['assigned','rework'].includes(fresh.task.status)){
+      const reason=name(runAs)+(failure.message==='quota'?' 当前额度不足':' 当前无法接单')+
+        '，改由 '+name(leader)+' 在另一个会话处理。';
+      await request('tasks/'+s.id+'/reroute',{agent:lead,previous:actors[runAs],to:actors[leader],
+        reason,expected_last:last(fresh)});
+      s.change=reason;s.owner=leader;s.phase='queued';log(reason,slot);return;
+    }
+    s.phase='paused';
+    throw failure||Error('incomplete');
+  }
+  const startPasses=j.steps.map(s=>s.passes);
+  // Run independent items on different clients together. Reviews are always
+  // separate leader sessions, and dependent jobs receive approved inputs only.
+  for(;;){
+    const batch=[],seen=new Set();
+    let pending=false,reviewed=false;
+    for(let i=0;i<j.steps.length;i++){
+      const s=j.steps[i],slot=i+1,u=plan.units[i];
+      if(s.phase==='verified')continue;
+      pending=true;
+      if(u.needs.some(n=>j.steps[n-1].phase!=='verified')||seen.has(s.owner))continue;
+      const h=await bind(s,slot);
+      if(h.task.status==='verified'||(h.task.status==='rework'&&s.pending)){
+        rememberReview(s,slot,h);reviewed=true;break;
+      }
+      if(h.task.status==='delivered'){
+        await review(s,slot,h);reviewed=true;break;
+      }
+      if(s.passes-startPasses[i]>=2)pause('第 '+slot+' 项已连续退回两次。请查看修改意见，再决定是否继续。');
+      if(!statuses.includes(h.task.status))throw Error('changed');
+      seen.add(s.owner);batch.push({s,slot,h});
+    }
+    if(!pending)break;
+    if(reviewed)continue;
+    if(!batch.length)throw Error('changed');
+    progress('working',batch.map(({s,slot})=>name(s.owner)+' 在做第 '+slot+' 项').join('，')+'。');
+    const result=await Promise.allSettled(batch.map(({s,slot,h})=>worker(s,slot,h)));
+    guard();
+    const failed=result.find(r=>r.status==='rejected');
+    if(failed)throw failed.reason;
+  }
+  const initial=root.passes;
+  for(;;){
+    master=await history(root,0);
+    if(master.task.status==='verified'){
+      if(root.phase!=='verified')rememberReview(root,0,master);
+      if(!j.product||!same(master.task.result,root.output))throw Error('changed');
+      break;
+    }
+    if(master.task.status==='rework'){
+      if(root.pending)rememberReview(root,0,master);
+      if(root.passes-initial>=2)pause('整合成果已连续退回两次。请检查总验收意见后再继续。');
+      master=await move(root,0,master,'in_progress',lead);
+    }
+    if(master.task.status==='in_progress'){
+      root.round++;
+      progress('merging',name(leader)+' 正在把已通过的 '+j.steps.length+' 项内容合成完整作品。');
+      const product=await decisions('merge',{...base(),plan,approved:approved(),notes:shortNotes(master),
+        previous:j.product,revision:root.review},root);
+      validateFiles(product.files);j.product=product;
+      root.delivery={summary:product.summary,verification:product.verification,changed_files:product.files.map(f=>f.name)};
+      save();
+      master=await move(root,0,master,'delivered',lead,{result:root.delivery});
+    }
+    if(master.task.status!=='delivered'||!same(root.delivery,master.task.result)||!j.product)throw Error('changed');
+    validateFiles(j.product.files);
+    await review(root,0,master);
+  }
+  progress('exporting','正在保存已通过验收的文件。');
+  try{exportProduct(output,j);}catch{throw Error('export');}
+  log('已保存并校验 '+j.product.files.length+' 个文件。');
+}
+module.exports={pipeline};

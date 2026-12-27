@@ -1,0 +1,90 @@
+'use strict';
+const fs=require('node:fs');
+const path=require('node:path');
+const {randomUUID,createHash}=require('node:crypto');
+const {Script}=require('node:vm');
+const allowed=/\.(?:md|txt|csv|tsv|json|html|css|js|cjs|mjs|jsx|ts|tsx|py|java|go|rs|sql|xml|vue|yaml|yml|toml|c|cpp|h|cs)$/i;
+const hash=s=>createHash('sha256').update(s).digest('hex');
+function fail(text){throw Error(text);}
+function nameOf(value){
+  if(typeof value!=='string')fail('文件名无效。');
+  const name=value.normalize('NFC');
+  const parts=name.split('/');
+  if(!allowed.test(name)||name.length>112||parts.length>5||parts.some(p=>
+    !p||p.length>70||p.startsWith('.')||p.trim()!==p||p.endsWith('.')||
+    /[\\:*?"<>|\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/.test(p)||
+    /^(?:con|nul|prn|aux|com[1-9¹²³]|lpt[1-9¹²³]|conin\$|conout\$)(?:\s*\.|$)/i.test(p)))
+      fail('请用简短的普通文件名。不能使用绝对路径、隐藏目录、保留名称或可执行文件。');
+  return name;
+}
+function checkFile(name,text){
+  if(typeof text!=='string'||!text.trim()||text.includes('\0')||text.length>48000)fail('文件内容应为 1 到 48000 个字符。');
+  if(/\.json$/i.test(name))try{JSON.parse(text);}catch{fail('JSON 内容无法解析，请修正后重写。');}
+  if(/\.html$/i.test(name)&&(!/<html[\s>]/i.test(text)||!/<\/html\s*>/i.test(text)||!/<body[\s>]/i.test(text)))fail('请提供含 html 和 body 的完整页面。');
+  if(/\.cjs$/i.test(name))try{new Script(text);}catch{fail('CommonJS 语法未通过检查，请修正后重写。');}
+}
+function addFile(files,name,text){
+  name=nameOf(name);
+  checkFile(name,text);
+  const key=name.toLowerCase(),rest=files.filter(f=>f.name!==name);
+  if(rest.some(f=>{
+    const other=f.name.toLowerCase();
+    return other===key||other.startsWith(key+'/')||key.startsWith(other+'/');
+  }))fail('文件或目录名称冲突，请调整。');
+  if(rest.length>=12||rest.reduce((n,f)=>n+f.text.length,text.length)>110000)fail('交付最多 12 个文件、共 11 万字，请精简。');
+  const entry={name,text,sha256:hash(text)};
+  files.splice(0,files.length,...rest,entry);
+  return {saved:name,characters:text.length};
+}
+function validateFiles(files){
+  const out=[];
+  if(!Array.isArray(files))fail('文件列表无效。');
+  for(const f of files){
+    if(typeof f?.text!=='string'||hash(f.text)!==f.sha256)fail('文件内容已变化。');
+    addFile(out,f.name,f.text);
+  }
+  if(files.length!==out.length)fail('文件名重复。');
+  return out;
+}
+function checkFolder(folder){
+  const st=fs.lstatSync(folder);
+  if(!st.isDirectory()||st.isSymbolicLink())fail('成果目录已变化，请检查目录。');
+}
+function outputName(job){
+  if(!/^team-[0-9a-f]{32}$/.test(job.id))fail('项目编号无效。');
+  const prefix=String(job.plan.title).replace(/[^a-zA-Z0-9_\-\u3400-\u9fff]/gu,'').slice(0,24)||'作品';
+  return prefix+'-'+job.id.slice(5,15);
+}
+function folderFor(out,job){
+  const dest=path.resolve(out,outputName(job));
+  if(path.dirname(dest)!==path.resolve(out))fail('成果路径无效。');
+  return dest;
+}
+function exportProduct(out,job) {
+  const files=validateFiles(job.product.files);
+  if(!files.length)fail('没有可交付的文件。');
+  fs.mkdirSync(out,{recursive:true,mode:0o700});
+  checkFolder(out);
+  const dest=folderFor(out,job);
+  if(fs.existsSync(dest)){
+    checkFolder(dest);
+    for(const f of files){
+      const existing=path.join(dest,...f.name.split('/'));
+      if(!fs.realpathSync(existing).startsWith(fs.realpathSync(dest)+path.sep)||
+          !fs.lstatSync(existing).isFile()||hash(fs.readFileSync(existing))!==f.sha256)fail('已存在其他内容，未覆盖。');
+    }
+    return dest;
+  }
+  const staging=path.join(out,'draft-'+randomUUID());
+  fs.mkdirSync(staging,{mode:0o700});
+  for(const f of files){
+    const target=path.resolve(staging,...f.name.split('/'));
+    if(!target.startsWith(path.resolve(staging)+path.sep))fail('文件路径无效。');
+    fs.mkdirSync(path.dirname(target),{recursive:true,mode:0o700});
+    fs.writeFileSync(target,f.text,{flag:'wx',flush:true,mode:0o600});
+    if(hash(fs.readFileSync(target))!==f.sha256)fail('文件写入校验未通过。');
+  }
+  fs.renameSync(staging,dest);
+  return dest;
+}
+module.exports={nameOf,addFile,checkFile,validateFiles,folderFor,checkFolder,exportProduct};
