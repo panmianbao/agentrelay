@@ -2,7 +2,7 @@
 (() => {
 const relay=window.relay;
 const nav={
-  home:['首页','home'], tasks:['任务看板','tasks'], events:['过程回放','clock'],
+  home:['首页','home'], team:['自动分工','branch'], tasks:['任务看板','tasks'], events:['过程回放','clock'],
   files:['文件与约定','files'], demo:['协作演示','demo'], connect:['接入工具','connect'], settings:['工作区设置','settings']
 };
 const empty=()=>({tasks:[],agents:[],events:[],claims:[],decisions:[]});
@@ -12,6 +12,8 @@ let loading=true, inFlight=false, pending=false, editing=false, detailId, toastT
 let example, replay, player, demoBusy=false, demoError='', configuration=0;
 const limit=40;
 const ready=()=>state.phase==='ready';
+const teams=createTeamBoard({current:()=>live.team,visible:()=>page==='team'&&ready()&&!loading,sync,toast,problem});
+const projectMember=a=>['agentrelay-lead','agentrelay-worker','agentrelay-review'].includes(a?.harness);
 const who=id=>id==='system'?'系统':names.get(id) || id || '—';
 const sortedTasks=()=>live.tasks.slice().reverse().sort((a,b)=>TaskStory.date(b).localeCompare(TaskStory.date(a)));
 let journalView={filter:'',limit:8};
@@ -70,7 +72,7 @@ function newTask() {
   return button('new','派发任务','plus','primary');
 }
 function overview() {
-  if (!live.agents.length && !live.events.length) return title('工作区总览','本机服务已就绪，可以开始协作。')+onboarding();
+  if (!live.agents.length && !live.events.length) return title('工作区总览','本机服务已就绪，可以开始协作。',jump('team','自动分工','branch','primary'))+teams.home()+onboarding();
   const tasks=sortedTasks(),todo=mine();
   const priority=tasks.find(t=>['failed','waiting'].includes(t.pickup?.state)||t.memory?.report?.kind==='blocker') ||
     tasks.find(t=>possibleActions(t).length) || tasks[0];
@@ -82,8 +84,8 @@ function overview() {
     ['已验收',tasks.filter(t=>t.status==='verified').length,'done','green','tasks','verified']
   ];
   return title('协作进展',todo.length?'有 '+todo.length+' 项任务等你处理。':'点开任务，查看谁在做、做到了哪一步，以及最后的结果。',
-    jump('demo','协作演示','play','')+newTask())+
-    (priority?spotlight(priority):'')+
+    button('new','派发任务','plus')+jump('team','自动分工','branch','primary'))+
+    teams.home()+(priority&&(!live.team?.projects.length||!priority.team)?spotlight(priority):'')+
     '<div class="metrics">'+cards.map(([label,n,ico,tone,act,key])=>
       '<button class="panel metric" data-act="'+act+'" data-value="'+key+'">'+square(ico,tone,22)+
       '<span><small>'+label+'</small><b>'+n+'</b></span>'+icon('right',15)+'</button>').join('')+'</div>'+
@@ -115,7 +117,7 @@ function recentMembers() {
 function agentRow(a,full=false) {
   return '<div class="agent"><span class="avatar">'+esc(Array.from(a.name)[0])+'</span><div class="clip"><strong>'+esc(a.name)+'</strong>'+
     '<small>最近活动 '+stamp(a.last_seen)+'</small>'+(full?'<code>'+esc(a.harness)+' · '+esc(a.workdir)+'</code>':'')+'</div>'+badge(a.status)+
-    (full && a.id!==me?.id?button('new','派发任务','plus','link',a.id):'')+'</div>';
+    (full && a.id!==me?.id&&!projectMember(a)?button('new','派发任务','plus','link',a.id):'')+'</div>';
 }
 function taskRow(t) {
   const s=TaskStory.summary(t,who);
@@ -313,7 +315,7 @@ function form(action,inner,id='',remark='') {
     '<button class="btn primary" type="submit">'+esc(actions[action])+'</button>',action);
 }
 function newAssignment(target) {
-  const agents=recentMembers().filter(a=>a.id!==me?.id);
+  const agents=recentMembers().filter(a=>a.id!==me?.id&&!projectMember(a));
   if(live.auto?.available&&!target)agents.sort((a,b)=>pickupOrder(a)-pickupOrder(b));
   if (target && !agents.some(a=>a.id===target)) throw new Error('该成员已变更，请重新选择。');
   if (!agents.length) {
@@ -360,9 +362,10 @@ function detail(id,refresh=false) {
     field('任务说明',t.description||t.title)+field('交付要求',t.deliverable)+filesList(t.files)+
     field('核对方法',t.result?.verification)+filesList(t.result?.changed_files)+'</details>'+
     journalList(history,who,journalView);
-  const pickup=['assigned','rework'].includes(t.status) && t.to_agent!==me?.id &&
+  const pickup=!t.team&&['assigned','rework'].includes(t.status) && t.to_agent!==me?.id &&
     !['queued','running','waiting'].includes(t.pickup?.state);
   modal('任务进展',fields,button('task-events','查看完整过程','clock','link',id)+
+    (t.team&&live.team?.projects.some(p=>p.id===t.team.id)?button('team-open','查看整个项目','branch','slim',t.team.id):'')+
     (pickup?button('hint','复制查收指令','copy','primary',id):'')+
     available.map((action,i)=>button(action,actions[action],'',i===available.length-1?'primary':'',id)).join('')+
     (!pickup && !available.length?button('dismiss','知道了','','slim'):''));
@@ -413,6 +416,7 @@ function draw() {
       '<div class="buttons">'+button(ready()?'sync':'retry','重新连接','refresh','primary')+jump('settings','工作区设置','settings','')+'</div>')+'</div>';
     return;
   }
+  if (page==='team') return teams.mount();
   if (page==='history' && replay) {
     player=replay;
     player.mount();
@@ -429,6 +433,7 @@ function draw() {
 }
 function go(next,mode='',search='') {
   if (!Object.hasOwn(nav,next) && next!=='history') return;
+  if(page==='team')teams.remember();
   player?.stop();
   player=null;
   if ($('modal').open) $('modal').close();
@@ -486,6 +491,7 @@ async function sync() {
           shell();
           if (page==='tasks' || page==='events') results();
           if (page==='connect') connectionState();
+          if (page==='team') teams.update();
         }
         if ($('modal').open && current && (data.events.some(e=>e.payload.id===current.id || e.payload.task_id===current.id) ||
             JSON.stringify(current.pickup)!==JSON.stringify(data.tasks.find(t=>t.id===current.id)?.pickup))) {
@@ -501,6 +507,8 @@ async function sync() {
   } finally {inFlight=false;complete();}
 }
 function status(next) {
+  if(state.dir&&state.dir!==next.dir)teams.reset();
+  else if(page==='team')teams.remember();
   state={...state,...next};
   if (!state.defaults) return;
   generation++;
@@ -555,6 +563,8 @@ async function act(action,data) {
   } finally {if (btn) btn.disabled=false; editing=false;}
 }
 async function click(key,value) {
+  if(key==='team-open'){go('team');return teams.show(value);}
+  if(key.startsWith('team-'))return teams.act(key,value);
   switch(key) {
     case 'go': return go(value);
     case 'agents': return agentsModal();
@@ -617,7 +627,7 @@ async function click(key,value) {
     case 'sync': return sync();
     case 'web': return relay.web();
     case 'tray': return relay.tray({
-      page:page==='history'?'events':page,filter,term,pageNo,selected,aliases,
+      page:page==='history'?'events':page,filter,term,pageNo,selected,aliases,team:teams.remember(),
       exampleIndex:example?.index,dir:page==='settings'?directory:null,port:$('port')?.value
     });
     case 'retry': return relay.retry();
@@ -706,6 +716,7 @@ document.addEventListener('input',e=>{
   if (e.target.id==='agentName') { aliases[selected]=e.target.value; preview().catch(problem); }
 });
 document.addEventListener('change',e=>{
+  if(page==='team')teams.change(e.target);
   if(e.target.form?.dataset.action==='assign'&&['mode','to'].includes(e.target.name)){
     assignmentMode(e.target.form,e.target.name==='to');
   }
@@ -736,6 +747,7 @@ relay.onChanged(()=>{
 });
 relay.info().then(info=>{
   const saved=info.resume;
+  teams.reset(saved?.team);
   if (saved && Object.hasOwn(nav,saved.page)) {
     page=saved.page;
     filter=saved.filter||'';term=saved.term||'';pageNo=saved.pageNo||0;
