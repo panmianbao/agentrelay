@@ -8,7 +8,7 @@ const {join}=require('node:path');
 const {once}=require('node:events');
 const {tools}=require('./tools.cjs');
 
-async function serveTask(root,call,signal){
+async function serveTask(root,call,signal,toolset=tools){
   const fromRoot=createRequire(join(root,'package.json'));
   const {Server}=fromRoot('@modelcontextprotocol/sdk/server/index.js');
   const {StreamableHTTPServerTransport}=fromRoot('@modelcontextprotocol/sdk/server/streamableHttp.js');
@@ -26,16 +26,18 @@ async function serveTask(root,call,signal){
       const chunks=[];
       for await(const chunk of req){
         bytes+=chunk.length;
-        if(bytes>65536)return end(413);
+        // A full 48k-character UTF-8 product can exceed 64 KiB.
+        if(bytes>(toolset.some(t=>t.name==='write_product')?384*1024:65536))return end(413);
         chunks.push(chunk);
       }
       const body=JSON.parse(Buffer.concat(chunks).toString('utf8'));
       if(!body||Array.isArray(body))return end(400);
       const transport=new StreamableHTTPServerTransport({sessionIdGenerator:undefined,enableJsonResponse:true});
-      server=new Server({name:'agentrelay_pickup',version:'0.5.0'},{capabilities:{tools:{}}});
-      server.setRequestHandler(ListToolsRequestSchema,async()=>({tools}));
+      server=new Server({name:'agentrelay_pickup',version:'0.6.0'},{capabilities:{tools:{}}});
+      server.setRequestHandler(ListToolsRequestSchema,async()=>({tools:toolset}));
       server.setRequestHandler(CallToolRequestSchema,async ({params})=>{
         if(closed||signal.aborted)throw Error('Task stopped');
+        if(!toolset.some(t=>t.name===params.name))throw Error('Tool unavailable');
         try{
           const out=await call(params.name,params.arguments);
           return {content:[{type:'text',text:JSON.stringify(out)}]};

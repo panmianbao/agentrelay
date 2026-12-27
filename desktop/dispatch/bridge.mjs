@@ -1,5 +1,4 @@
-/* OpenCode Desktop plug-in. Loaded for the current launch only, unless the user
-   explicitly installs the identical plug-in from AgentRelay's settings. */
+/* OpenCode Desktop plug-in, loaded only for the current launch. */
 import fs from 'node:fs';
 import {dirname,join,resolve,basename} from 'node:path';
 import {setTimeout as wait} from 'node:timers/promises';
@@ -8,7 +7,9 @@ const home=process.env.AGENTRELAY_PICKUP_HOME || (process.env.APPDATA && join(pr
 const desktop=process.env.OPENCODE_CLIENT==='desktop' && basename(process.execPath).toLowerCase()==='opencode.exe';
 const free='deepseek-v4.1-flash-free';
 const model={providerID:'opencode',modelID:free};
-const names=['read_task_memory','update_task','append_task_memory','deliver_result'].map(x=>'relayworker_'+x);
+const known=new Set(['read_task_memory','update_task','append_task_memory','deliver_result',
+  'read_project','submit_plan','ask_owner','review_delivery','write_product','submit_product']);
+const permitted=job=>Array.isArray(job.tools)?job.tools.filter(n=>known.has(n)).map(n=>'relayworker_'+n):[];
 const lock=Symbol.for('io.agentrelay.desktop.pickup.v1');
 function read(file){
   try{return JSON.parse(fs.readFileSync(file,'utf8'));}catch{return null;}
@@ -42,7 +43,10 @@ async function handle(client,dir,job) {
   if(!active(job,dir))return end('cancelled');
   if(job.check===true)return end('ready');
   if(!fs.existsSync(join(dir,'protected')))return end('mcp');
-  const title='AgentRelay · '+job.task+' · 第 '+job.round+' 轮';
+  const names=permitted(job);
+  if(!names.length)return end('mcp');
+  const label=({plan:'规划',review:'验收',merge:'整合',final:'总验收',worker:'执行'})[job.role]||'执行';
+  const title='AgentRelay · '+job.task+' · '+label+' · 第 '+job.round+' 轮';
   const permission=[{permission:'*',pattern:'*',action:'deny'},...names.map(permission=>({permission,pattern:'*',action:'allow'}))];
   const s=await client.session.create({query,body:{title,permission}});
   if(!s.data||s.data.title!==title||resolve(s.data.directory).toLowerCase()!==resolve(dir).toLowerCase())return end('opencode-turn');
@@ -66,7 +70,7 @@ function host(client){
   async function tick(){
     try{
       if(!fs.existsSync(home))return;
-      save(join(home,'heartbeat.json'),{version:1,at:Date.now(),pid:process.pid});
+      save(join(home,'heartbeat.json'),{version:2,at:Date.now(),pid:process.pid});
       if(running)return;
       const message=read(join(home,'next.json'));
       if(!/^[0-9a-f-]{36}$/.test(message?.run||''))return;
@@ -97,6 +101,7 @@ export const AgentRelayPickup=async({client,directory})=>{
   if(!active(job,directory)||job.run!==basename(directory))return {};
   fs.writeFileSync(join(directory,'protected'),'v1');
   let calls=0;
+  const names=permitted(job);
   const valid=id=>active(job,directory)&&id&&id===read(join(directory,'opened.json'))?.session;
   return {
     config:async cfg=>{
@@ -104,7 +109,7 @@ export const AgentRelayPickup=async({client,directory})=>{
     },
     'chat.params':async ({sessionID,model:m},o)=>{
       if(!valid(sessionID)||m?.providerID!=='opencode'||m?.id!==free||++calls>14)throw Error('AgentRelay job inactive');
-      o.maxOutputTokens=2200;
+      o.maxOutputTokens=job.role==='merge'?8000:job.role==='plan'?4200:2200;
     },
     'tool.execute.before':async ({sessionID,tool})=>{
       if(!valid(sessionID)||!names.includes(tool))throw Error('Only scoped task tools are available');

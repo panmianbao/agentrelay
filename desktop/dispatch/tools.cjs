@@ -17,8 +17,8 @@ const tools=[
   define('append_task_memory','Write useful progress, a missing detail (blocker) or a result for this task. Do not include private data. Percent applies only to progress.',{
     kind:choice('progress','blocker','result'),text:string(),next_step:string(400),percent:{type:'integer',minimum:0,maximum:100}
   },['kind','text']),
-  define('deliver_result','Submit your finished answer with its actual verification. Only use for complete work. This returns the task to the requester.',{
-    summary:string(),verification:string()
+  define('deliver_result','Submit your actual finished answer in summary, with your verification. Only use for complete work. This returns the task to the requester.',{
+    summary:string(10000),verification:string()
   })
 ];
 const instructions=[

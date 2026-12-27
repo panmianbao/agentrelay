@@ -37,7 +37,7 @@ const open=t=>['assigned','accepted','in_progress','rework'].includes(t?.status)
 const final=t=>['verified','expired','rejected'].includes(t?.status);
 const isNote=(p,t,self)=>p?.kind==='note'&&(p.agent_id===t.from_agent||p.agent_id===self);
 const matches=(j,t)=>!!t&&j.id===t.id&&j.to===t.to_agent&&j.from===t.from_agent&&j.created===t.created_at;
-const validTask=t=>!!t&&/^task-[a-z0-9-]{1,64}$/.test(t.id)&&typeof t.created_at==='string'&&Array.isArray(t.files)&&!t.files.length;
+const validTask=t=>!!t&&!t.team&&/^task-[a-z0-9-]{1,64}$/.test(t.id)&&typeof t.created_at==='string'&&Array.isArray(t.files)&&!t.files.length;
 
 function bind(file){
   const folder=dirname(file);
@@ -76,6 +76,7 @@ class Pickup extends EventEmitter{
     this.context=null;
     this.checking=false;
     this.active=new Map();
+    this.reserved=new Set();
     this.status=s=>{if(s.phase==='ready')this.attach();else this.detach();};
     this.changed=()=>this.wake();
     hub.on('status',this.status);
@@ -205,7 +206,7 @@ class Pickup extends EventEmitter{
     if(!['retryPickup','stopPickup','armPickup','connectPickup'].includes(action))return this.hub.act(action,input);
     const ctx=this.require();
     if(action==='connectPickup'){
-      if(this.checking||this.active.has('opencode'))throw Error('OpenCode 正忙，请稍后再连接。');
+      if(this.checking||this.active.has('opencode')||this.reserved.has('opencode'))throw Error('OpenCode 正忙，请稍后再连接。');
       this.checking=true;
       ctx.check=new AbortController();
       try{
@@ -303,7 +304,7 @@ class Pickup extends EventEmitter{
            (job.state==='delivered'&&t.status==='rework')){
           this.update(ctx,job,{state:'queued',error:null});
         }
-        if(job.state!=='queued'||this.active.has(job.driver)||(this.checking&&job.driver==='opencode'))continue;
+        if(job.state!=='queued'||this.active.has(job.driver)||this.reserved.has(job.driver)||(this.checking&&job.driver==='opencode'))continue;
         if(job.chain>=5){this.update(ctx,job,{state:'failed',error:'limit'});continue;}
         // An outside client may have claimed an assignment while it waited.
         if(!job.round && t.status!=='assigned'){

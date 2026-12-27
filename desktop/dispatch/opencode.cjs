@@ -6,7 +6,7 @@ const {randomUUID}=require('node:crypto');
 const {spawn,execFile}=require('node:child_process');
 const {promisify}=require('node:util');
 const {setTimeout:delay}=require('node:timers/promises');
-const {instructions}=require('./tools.cjs');
+const {instructions,tools}=require('./tools.cjs');
 const {serveTask}=require('./scoped-server.cjs');
 
 async function read(file){
@@ -30,7 +30,7 @@ function desktopExe(shell,desktop){
 }
 async function connected(home) {
   const stamp=await read(join(home,'heartbeat.json'));
-  if(stamp?.version!==1||!Number.isSafeInteger(stamp.at)||stamp.at>Date.now()||Date.now()-stamp.at>4500||
+  if(stamp?.version!==2||!Number.isSafeInteger(stamp.at)||stamp.at>Date.now()||Date.now()-stamp.at>4500||
      !Number.isSafeInteger(stamp.pid)||stamp.pid<=0)return false;
   try{process.kill(stamp.pid,0);return true;}catch{return false;}
 }
@@ -66,13 +66,14 @@ async function ensureBridge({home,bridge,executable,signal,allowLaunch}){
 }
 
 async function runOpenCode({runtime,home,task,call,opened,signal,round,allowLaunch,executable,check=false,
+  directions=instructions,prompt='',toolset=tools,role='worker',
   bridge=join(runtime.root,'desktop','dispatch','bridge.mjs'),prepare=ensureBridge}) {
   await fs.mkdir(home,{recursive:true,mode:0o700});
   await prepare({home,bridge,executable,signal,allowLaunch});
   signal.throwIfAborted();
   const run=randomUUID(),dir=join(home,run);
   await fs.mkdir(dir,{mode:0o700});
-  const connection=await serveTask(runtime.root,call,signal);
+  const connection=await serveTask(runtime.root,call,signal,toolset);
   const next=join(home,'next.json'),project=join(dir,'opencode.json');
   let sent=false;
   try{
@@ -80,8 +81,8 @@ async function runOpenCode({runtime,home,task,call,opened,signal,round,allowLaun
     await write(project,{model,small_model:model,share:'disabled',snapshot:false,compaction:{auto:false},
       mcp:{agentrelay:{enabled:false},relayworker:connection.spec},
       permission:{'*':'deny','relayworker_*':'allow'}});
-    await write(join(dir,'job.json'),{run,task:task.id,round,check,until:Date.now()+205000,
-      prompt:'任务编号 '+task.id+'。下列工具的名字均以 relayworker_ 开头。\n'+instructions});
+    await write(join(dir,'job.json'),{run,task:task.id,round,check,role,tools:toolset.map(t=>t.name),until:Date.now()+205000,
+      prompt:'任务编号 '+task.id+'。下列工具的名字均以 relayworker_ 开头。\n'+directions+'\n'+prompt});
     signal.throwIfAborted();
     await write(next,{run});
     const start=Date.now();

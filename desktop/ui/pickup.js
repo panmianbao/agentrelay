@@ -32,7 +32,7 @@ const PickupView=(()=>{
       '不会自动启动 AI。请让对方在自己的聊天里查收，默认 10 分钟未接手会超时。';
   }
   function session(t,a){
-    if(!a||!supports(a))return '';
+    if(!a||!supports(a)||t.team)return '';
     const p=t.pickup,id=t.id;
     const canStart=!p&&t.status==='assigned'&&!t.files?.length;
     if(!p&&!canStart)return '';
