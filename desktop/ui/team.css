@@ -62,6 +62,12 @@
 .crew-unit.fix i{background:#fff3da;color:#9b6119}
 .crew-unit .crew-by{font-size:13px;margin:4px 0;color:var(--accent);font-weight:550}
 .crew-unit p,.crew-log{font-size:13.5px}
+.crew-revisions{margin:8px 0 2px;padding:10px 13px;background:#fff9ed;border-radius:8px;font-size:13.5px}
+.team-grid .crew-revisions>summary{color:#875416}
+.crew-steps{display:flex;gap:5px;flex-wrap:wrap}
+.crew-steps span{display:inline-flex;align-items:center;gap:6px;background:white;border:1px solid #efe5d0;border-radius:6px;padding:4px 8px}
+.crew-revisions b{display:block;margin-top:10px;color:#68482b}
+.crew-revisions .team-pre{max-height:240px;overflow:auto}
 .crew-links{align-items:start;margin-top:6px}
 .crew-links summary{line-height:30px}
 .crew-links details[open] b{display:block;margin-top:9px}

@@ -1,6 +1,7 @@
 'use strict';
 const {taskTools}=require('../dispatch/tools.cjs');
 const {decision}=require('./decisions.cjs');
+const {receipts,trace}=require('./evidence.cjs');
 const {exportProduct,validateFiles}=require('./product.cjs');
 const {providers,available}=require('./roster.cjs');
 const {isDeepStrictEqual:same}=require('node:util');
@@ -130,9 +131,9 @@ async function pipeline({job:j,request,guard,save,log,progress,invoke,output}){
     progress(final?'final':'reviewing',final?name(leader)+' 在新会话中核对全部文件和原始要求。':
       name(leader)+' 正在核对第 '+slot+' 项「'+unit.title+'」。');
     if(!h.task.result?.summary||!h.task.result.verification)throw Error('changed');
-    const view=final?{...base(),plan,approved:approved(),product:j.product,notes:shortNotes(h),previous:s.review}:
+    const view=final?{...base(),plan,approved,product:j.product,notes:shortNotes(h),previous:s.review,history:trace(h.entries)}:
       {...base(),scope:{...unit,owner:s.owner,brief:h.task.description},slot,
-        delivery:h.task.result,records:shortNotes(h),previous:s.review,round:s.round};
+        delivery:h.task.result,records:shortNotes(h),history:trace(h.entries),previous:s.review,round:s.round};
     const r=await decisions(final?'final':'review',view,s,slot);
     guard();
     const now=await history(s,slot);
@@ -145,10 +146,6 @@ async function pipeline({job:j,request,guard,save,log,progress,invoke,output}){
     await request('tasks/'+s.id+'/memory',{agent:final?judge:lead,kind:'note',
       text:(passed?'验收通过。':'需要修改。')+r.report,request_id:'review-'+last(now)});
   }
-  const approved=()=>j.steps.map((s,i)=>{
-    if(s.phase!=='verified')throw Error('changed');
-    return {slot:i+1,title:plan.units[i].title,by:s.owner,delivery:s.output,review:s.review};
-  });
   async function worker(s,slot,h){
     const runAs=s.owner;
     const round=s.round+1;
@@ -214,6 +211,7 @@ async function pipeline({job:j,request,guard,save,log,progress,invoke,output}){
     const failed=result.find(r=>r.status==='rejected');
     if(failed)throw failed.reason;
   }
+  const approved=await receipts(j,history,request);
   const initial=root.passes;
   for(;;){
     master=await history(root,0);
@@ -230,7 +228,7 @@ async function pipeline({job:j,request,guard,save,log,progress,invoke,output}){
     if(master.task.status==='in_progress'){
       root.round++;
       progress('merging',name(leader)+' 正在把已通过的 '+j.steps.length+' 项内容合成完整作品。');
-      const product=await decisions('merge',{...base(),plan,approved:approved(),notes:shortNotes(master),
+      const product=await decisions('merge',{...base(),plan,approved,notes:shortNotes(master),
         previous:j.product,revision:root.review},root);
       validateFiles(product.files);j.product=product;
       root.delivery={summary:product.summary,verification:product.verification,changed_files:product.files.map(f=>f.name)};

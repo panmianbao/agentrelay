@@ -12,7 +12,7 @@ let loading=true, inFlight=false, pending=false, editing=false, detailId, toastT
 let example, replay, player, demoBusy=false, demoError='', configuration=0;
 const limit=40;
 const ready=()=>state.phase==='ready';
-const teams=createTeamBoard({current:()=>live.team,visible:()=>page==='team'&&ready()&&!loading,sync,toast,problem});
+const teams=createTeamBoard({current:()=>live.team,events:()=>live.events,visible:()=>page==='team'&&ready()&&!loading,sync,toast,problem});
 const projectMember=a=>['agentrelay-lead','agentrelay-worker','agentrelay-review'].includes(a?.harness);
 const who=id=>id==='system'?'系统':names.get(id) || id || '—';
 const sortedTasks=()=>live.tasks.slice().reverse().sort((a,b)=>TaskStory.date(b).localeCompare(TaskStory.date(a)));

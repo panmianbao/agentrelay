@@ -1,7 +1,7 @@
 'use strict';
 // The setup form and the live view are separate. Incoming work never replaces
 // a focused text area or re-enables a provider the user just turned off.
-function createTeamBoard({current,visible,sync,toast,problem}){
+function createTeamBoard({current,events,visible,sync,toast,problem}){
   const labels={codex:'Codex',opencode:'OpenCode',ollama:'Ollama',lmstudio:'LM Studio'};
   const stages={planning:['在做计划','blue'],working:['正在处理','blue'],reviewing:['正在检查','blue'],
     merging:['正在整合','blue'],final:['最后检查','blue'],exporting:['保存文件','blue'],
@@ -81,6 +81,23 @@ function createTeamBoard({current,visible,sync,toast,problem}){
       '<div id="team-options"></div></section>';
   }
   const manifest=j=>'<details data-open="request" class="crew-extra"><summary>我的原始需求</summary><p class="team-pre">'+esc(j.brief)+'</p></details>';
+  function revisions(id,index){
+    if(!id)return '';
+    const records=events().filter(e=>e.type==='memory.added'?e.payload.task_id===id:e.payload.id===id&&e.type.startsWith('task.'));
+    const changes=records.filter(e=>e.type==='task.rework');
+    if(!changes.length)return '';
+    const labels={'task.delivered':'交回','task.rework':'退回','task.verified':'通过'};
+    const steps=records.filter(e=>Object.hasOwn(labels,e.type)).map(e=>'<span>'+time(e.ts,'time')+' '+labels[e.type]+'</span>').join('');
+    return '<details class="crew-revisions" data-open="fix'+index+'"><summary>为什么退回，后来怎么改了</summary>'+
+      '<div class="crew-steps">'+steps+'</div>'+changes.map((change,i)=>{
+        const report=records.find(e=>e.id>change.id&&e.id<(changes[i+1]?.id??Infinity)&&e.type==='memory.added'&&e.payload.agent_id===change.payload.by&&
+          e.payload.text?.startsWith('需要修改。'));
+        const resubmitted=records.find(e=>e.id>change.id&&e.type==='task.delivered');
+        return '<b>第 '+(i+1)+' 次退回的原因</b><p>'+esc(report?.payload.text.slice('需要修改。'.length)||change.payload.reason)+'</p>'+
+          (report?'<b>让它怎么改</b><p>'+esc(change.payload.reason)+'</p>':'')+
+          (resubmitted?'<b>修改后交回的结果</b><p class="team-pre">'+esc(resubmitted.payload.result?.summary)+'</p>':'<p>正在等新的交付。</p>');
+      }).join('')+'</details>';
+  }
   function line(s,i,j){
     const done=s.phase==='verified',fix=s.review?.verdict==='rework'&&!done;
     const a=s.passes>0?' · 退回过 '+s.passes+' 次':'';
@@ -93,7 +110,8 @@ function createTeamBoard({current,visible,sync,toast,problem}){
       '<div class="crew-by">'+esc(label(s.owner))+a+'</div><p>'+esc(description)+'</p>'+
       '<div class="crew-links"><details data-open="unit'+i+'"><summary>为什么这样分</summary><p>'+esc(s.why)+'</p>'+
       '<b>怎样算做好</b><p>'+esc(s.acceptance)+'</p></details>'+
-      (s.id?button('detail','看工作记录','right','link',s.id):'')+'</div></div></article>';
+      (s.id?button('detail','看工作记录','right','link',s.id):'')+'</div>'+
+      (s.passes?revisions(s.id,i):'')+'</div></article>';
   }
   function project(j){
     const done=j.stage==='done',held=['failed','paused','waiting'].includes(j.stage),inactive=source().busy&&source().busy!==j.id;
@@ -108,7 +126,7 @@ function createTeamBoard({current,visible,sync,toast,problem}){
       (done?'':held?button('team-resume',j.question?'补充并继续':'继续处理','play','primary slim',j.id,busy||!!inactive):
         button('team-pause','暂停','pause','slim',j.id,busy))+'</div>'+
       (held&&j.review?.changes?'<p>总验收意见　'+esc(j.review.changes)+'</p>':'')+
-      manifest(j)+'</section>'+
+      (j.passes?revisions(j.root,'root'):'')+manifest(j)+'</section>'+
       (done?'<section class="panel team-result"><div class="between"><h2>'+icon('done',20)+' 最终成果</h2>'+
         '<div class="buttons">'+button('team-copy','复制正文','copy','slim',j.id)+button('team-folder','打开成果文件夹','files','primary',j.id)+'</div></div>'+
         '<p class="team-pre">'+esc(j.result.summary)+'</p><div class="crew-files">'+j.result.files.map(f=>'<span>'+icon('files',15)+esc(f)+'</span>').join('')+'</div>'+

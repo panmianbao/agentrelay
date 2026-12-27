@@ -76,6 +76,14 @@ test('a lead splits, independent workers overlap, both review levels can reject 
     }
     if(r.role==='review'||r.role==='final'){
       const item=await r.call('read_project');
+      if(r.role==='final'){
+        const first=item.approved[0];
+        assert.match(first.taskId,/^task-/);
+        assert.deepEqual(first.history.filter(e=>e.action!=='in_progress').map(e=>e.action),
+          ['assigned','accepted','delivered','rework','delivered','verified']);
+        assert.equal(first.history.find(e=>e.action==='rework').reason,reject.changes);
+        assert.equal(first.history.find(e=>e.action==='delivered').earlierDelivery,'三人');
+      }
       const redo=r.role==='review'?item.delivery.summary==='三人':r.round===1;
       return r.call('review_delivery',redo?reject:pass);
     }
