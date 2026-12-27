@@ -48,8 +48,8 @@ const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css
 
 async function serveStatic(res, url) {
   const rel = url.pathname === '/' ? 'index.html' : url.pathname.slice(1);
-  if (!['index.html', 'style.css', 'app.js'].includes(rel)) return send(res, 404, { error: 'not found' });
-  const file = path.join(ROOT, 'public', rel);
+  if (!['index.html', 'style.css', 'app.js','story.js'].includes(rel)) return send(res, 404, { error: 'not found' });
+  const file = rel==='story.js' ? path.join(ROOT,'desktop','ui','story.js') : path.join(ROOT,'public',rel);
   try {
     let content = await readFile(file, 'utf8');
     if (rel === 'index.html') {

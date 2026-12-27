@@ -7,21 +7,13 @@ async function api(url) {
 }
 const $ = (id) => document.getElementById(id);
 
-const STATUS_LABEL = {
-  assigned: '待认领', accepted: '已认领', in_progress: '进行中',
-  delivered: '已交付', verified: '已验收', rework: '打回重做',
-  rejected: '已拒绝', expired: '已超时',
-};
-const COLUMNS = [
-  ['assigned', '待认领'], ['accepted', '已认领'], ['in_progress', '进行中'],
-  ['delivered', '待验收'], ['verified', '已验收'],
-];
+const {summary, line:entryLine, kinds, date:lastUpdate}=globalThis.TaskStory;
 const EVENT_LABEL = {
   'agent.registered': '注册接入', 'task.assigned': '派发任务', 'task.accepted': '认领任务',
   'task.in_progress': '开工', 'task.delivered': '交付结果', 'task.verified': '验收通过',
   'task.rework': '打回重做', 'task.rejected': '拒绝任务', 'task.expired': '超时过期',
   'claim.acquired': '占用文件', 'claim.released': '释放文件', 'claim.conflict': '⚠ 文件冲突',
-  'decision.logged': '记录决策',
+  'decision.logged': '记录约定','memory.added':'补充记录',
 };
 
 let agentNames = {};
@@ -36,31 +28,84 @@ function renderAgents(agents) {
     ? agents.map((a) => `
       <div class="agent">
         <div class="name">${esc(a.name)}</div>
-        <div class="meta">${esc(a.harness)} · ${esc(a.workdir || '—')}</div>
-        <span class="badge ${a.status}">${{ idle: '空闲', pending: '有单待领', busy: '忙碌' }[a.status]}</span>
+        <div class="meta">最近活动 ${stamp(a.last_seen)}</div>
+        <span class="badge ${a.status}">${{ idle: '暂无新任务', pending: '有任务待接手', busy: '有任务在处理' }[a.status]}</span>
       </div>`).join('')
-    : '<div class="empty">暂无 agent 接入。在任意 MCP 客户端配置 mcp/server.js 即可上线。</div>';
+    : '<div class="empty">暂无成员。请在桌面版的「接入工具」里选择要连接的 AI。</div>';
 }
 
+let tasks=[], selected='', maxRows=15, request=0;
+const stamp=s=>new Date(s).toLocaleString('zh-CN',{hour12:false});
 function renderBoard(tasks) {
-  const extras = tasks.filter((t) => ['rejected', 'expired'].includes(t.status));
-  $('board').innerHTML = COLUMNS.map(([status, label]) => {
-    const items = tasks.filter((t) => t.status === status || (status === 'assigned' && t.status === 'rework'));
-    return `<div class="col"><h3>${label} (${items.length})</h3>${items.map(card).join('')}</div>`;
-  }).join('') + (extras.length
-    ? '<div class="col exceptions"><h3>已拒绝 / 已超时 (' + extras.length + ')</h3>' + extras.map(card).join('') + '</div>'
-    : '');
+  const filter=$('show').value;
+  const items=tasks.filter(t=>filter==='all' || (filter==='blocked'?t.memory?.report?.kind==='blocker':
+    filter==='active'?!['rejected','expired','verified'].includes(t.status):t.status===filter));
+  $('board').innerHTML=items.length?items.map(card).join(''):'<div class="empty">暂无这类任务。</div>';
 }
 
 function card(t) {
-  return `<div class="card s-${t.status}">
-    <div class="t">${esc(t.title)}</div>
-    <div class="flow">${esc(name(t.from_agent))} → ${esc(name(t.to_agent))}</div>
-    <div class="flow">${t.id} · ${STATUS_LABEL[t.status]}</div>
-    ${t.result ? `<div class="flow">📦 ${esc(t.result.summary ?? '')}</div>` : ''}
-    ${['expired','rejected','rework'].includes(t.status) && t.reason ? `<div class="flow">↩ ${esc(t.reason)}</div>` : ''}
-  </div>`;
+  const s=summary(t,name);
+  return `<button type="button" class="card s-${esc(t.status)}${s.blocked?' blocked':''}" data-id="${esc(t.id)}">
+    <span class="t">${esc(t.title)}</span>
+    <span class="state">${esc(s.done?name(t.to_agent)+' 完成，'+name(t.from_agent)+' 已确认':s.now)}${s.pct!=null?' · '+s.pct+'%':''}</span>
+    <span class="flow">${esc(s.what)}</span>
+    <span class="meta">${stamp(s.date)} 更新　·　查看记录 ›</span>
+  </button>`;
 }
+
+function record(e) {
+  const state=e.kind==='status';
+  const label=state?entryLine(e):kinds[e.kind];
+  const text=state?e.result?.summary || (e.status!=='expired' && e.reason) || '':e.text;
+  return '<li><div><b>'+esc(e.author)+'</b> '+esc(label)+(e.percent!=null?' · '+e.percent+'%':'')+
+    ' <time>'+stamp(e.ts)+'</time></div>'+
+    (text?'<p>'+esc(text)+'</p>':'')+(e.next_step?'<p>下一步　'+esc(e.next_step)+'</p>':'')+
+    (e.result?.verification?'<details><summary>查看核对方法</summary>'+esc(e.result.verification)+'</details>':'')+'</li>';
+}
+
+async function showTask(id, fresh=false) {
+  const t=tasks.find(task=>task.id===id);
+  if (!t) return;
+  const serial=++request;
+  selected=id;
+  if (fresh) {
+    maxRows=15;
+    $('task-name').textContent=t.title;
+    $('task-story').textContent='正在读取记录…';
+    $('task-dialog').showModal();
+    $('task-dialog').scrollTop=0;
+  }
+  try {
+    const base='/api/tasks/'+encodeURIComponent(id)+'/memory?limit=15';
+    const data=await api(base);
+    let {entries,next_before:before}=data;
+    while (before && entries.length<maxRows && serial===request) {
+      const page=await api(base+'&before='+before);
+      entries=page.entries.concat(entries);
+      before=page.next_before;
+    }
+    if (serial!==request || !selected) return;
+    const s=summary({...data.task,memory:data.memory},name);
+    const scroll=$('task-dialog').scrollTop;
+    const expanded=$('spec')?.open;
+    $('task-story').innerHTML='<div class="by">'+esc(name(t.from_agent))+' 派给 '+esc(name(t.to_agent))+' · '+esc(t.id)+'</div>'+
+      '<ol class="stages">'+s.labels.map((stage,i)=>'<li class="'+(i<s.stage?'reached':'')+'">'+(i+1)+' '+esc(stage)+'</li>').join('')+'</ol>'+
+      '<div class="current'+(s.blocked?' stuck':'')+'"><h3>'+esc(s.now)+'</h3>'+
+      (s.pct!=null?'<p>'+esc(s.report.author)+' 报告已完成 '+s.pct+'%</p>':'')+
+      '<p>'+esc(s.what)+'</p>'+(!s.done?'<p>下一步　'+esc(s.next)+'</p>':'')+'</div>'+
+      '<details id="spec"'+(expanded?' open':'')+'><summary>查看任务要求</summary><p>'+esc(t.description || t.title)+'</p><p>'+esc(t.deliverable)+'</p></details>'+
+      '<h3>大家的记录</h3><ol class="entries">'+entries.reverse().map(record).join('')+'</ol>'+
+      (before?'<button class="btn" id="earlier">查看更早的记录</button>':'');
+    $('task-dialog').scrollTop=scroll;
+  } catch {
+    if (serial===request && selected) $('task-story').textContent='暂时读不到这项任务，请检查本机服务，稍后再试。';
+  }
+}
+$('show').onchange=()=>renderBoard(tasks);
+$('board').onclick=e=>{const card=e.target.closest('[data-id]'); if (card) showTask(card.dataset.id,true);};
+$('dismiss').onclick=()=>$('task-dialog').close();
+$('task-dialog').onclose=()=>{selected='';request++;};
+$('task-story').onclick=e=>{if (e.target.id==='earlier') {maxRows+=15;showTask(selected);}};
 
 function renderClaims(claims) {
   $('claims').innerHTML = claims.length
@@ -78,7 +123,7 @@ function renderDecisions(decisions) {
 function eventLine(e) {
   const div = document.createElement('div');
   div.className = 'ev' + (e.type === 'claim.conflict' ? ' conflict' : '');
-  div.innerHTML = `<span class="ts">${e.ts.slice(11, 19)}</span>
+  div.innerHTML = `<span class="ts">${stamp(e.ts)}</span>
     <span class="type">${esc(EVENT_LABEL[e.type] ?? e.type)}</span>
     <span class="detail">${esc(detail(e))}</span>`;
   return div;
@@ -87,14 +132,16 @@ function eventLine(e) {
 function detail(e) {
   const p = e.payload;
   switch (e.type) {
-    case 'agent.registered': return `${p.name} (${p.harness}) 接入总线`;
+    case 'agent.registered': return `${p.name} 连接了工作区`;
+    case 'memory.added': return p.author+' · '+kinds[p.kind]+' · '+p.text;
     case 'task.assigned': return `${name(p.from_agent)} → ${name(p.to_agent)}：${p.title}`;
     case 'claim.acquired': return `${name(p.agent_id)} 占用 ${p.paths.join(', ')}`;
     case 'claim.released': return `${name(p.agent_id)} 释放 ${p.paths.join(', ')}`;
     case 'claim.conflict': return `${name(p.agent_id)} 尝试占用被拒：` + p.conflicts.map((c) => `${c.path}（${name(c.held_by)} 持有）`).join('；');
     case 'decision.logged': return `${name(p.agent_id)}：${p.text}`;
     case 'task.delivered': return `${name(p.by)} 交付 ${p.id}：${p.result?.summary ?? ''}`;
-    default: return `${p.id ?? ''} ${p.title ?? ''} ${p.by ? 'by ' + name(p.by) : ''} ${p.reason ?? ''}`;
+    default: return (p.by && p.by!=='system'?name(p.by)+' · ':'')+(p.title || p.id || '')+
+      (['rejected','rework'].includes(p.status) && p.reason?' · '+p.reason:'');
   }
 }
 
@@ -119,7 +166,8 @@ async function sync(replay = false) {
       const reset = fullReplay;
       fullReplay = false;
       const s = await fetchState();
-      renderAgents(s.agents); renderBoard(s.tasks); renderClaims(s.claims); renderDecisions(s.decisions);
+      tasks=s.tasks.sort((a,b)=>lastUpdate(b).localeCompare(lastUpdate(a)));
+      renderAgents(s.agents); renderBoard(tasks); renderClaims(s.claims); renderDecisions(s.decisions);
       let after = reset ? 0 : cursor;
       const lines = [];
       for (;;) {
@@ -135,6 +183,7 @@ async function sync(replay = false) {
       if (reset) $('timeline').replaceChildren(fragment);
       else $('timeline').prepend(fragment);
       cursor = after;
+      if(selected) await showTask(selected);
     }
   } catch (err) {
     $('conn').textContent = '同步失败 · 点击回放重试';
