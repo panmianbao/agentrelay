@@ -197,7 +197,9 @@ test('QwenWork and Codex STDIO clients can start before Hub, then exchange, deli
     const client=new Client({name:spec.env.AGENT_HARNESS,version:'1'});
     t.after(()=>client.close());
     await client.connect(new StdioClientTransport({...spec,stderr:'pipe'}));
-    assert.equal((await client.listTools()).tools.length,9);
+    const catalog=(await client.listTools()).tools.map(t=>t.name);
+    assert.equal(catalog.length,12);
+    for (const key of ['find_tasks','read_task_memory','append_task_memory']) assert.ok(catalog.includes(key));
     return async (name,args={})=>{
       const result=await client.callTool({name,arguments:args});
       if (result.isError) throw new Error(result.content[0].text);
@@ -213,14 +215,40 @@ test('QwenWork and Codex STDIO clients can start before Hub, then exchange, deli
   await codex('poll_inbox');
   const dispatch=await codex('assign_task',{to:'千问办公',title:'检查数字',description:'3 + 4'});
   const task_id=dispatch.id;
+  const seed=await codex('append_task_memory',{task_id,kind:'note',text:'用加法',request_id:'a1'});
+  assert.equal(seed.author,'Codex');
+  assert.equal((await qwen('read_task_memory',{task_id})).entries.at(-1).text,'用加法');
   assert.equal((await qwen('poll_inbox'))[0].id,task_id);
   await qwen('update_task',{task_id,action:'accept'});
   await qwen('update_task',{task_id,action:'start'});
+  await qwen('append_task_memory',{task_id,kind:'progress',percent:50,text:'已检查输入',next_step:'计算总和'});
+  assert.equal((await codex('read_task_memory',{task_id})).memory.report.percent,50);
+  assert.deepEqual(await qwen('poll_inbox'),[]);
+  assert.equal((await qwen('find_tasks',{query:'检查数',mine:true})).items[0].task_id,task_id);
+  await assert.rejects(qwen('append_task_memory',{task_id,kind:'progress',percent:101,text:'无效'}));
+  await assert.rejects(codex('read_task_memory',{task_id:'../agents'}));
+  await Promise.all([
+    codex('append_task_memory',{task_id,kind:'note',text:'请注明算式'}),
+    qwen('append_task_memory',{task_id,kind:'result',text:'3 + 4 = 7'})
+  ]);
+  assert.equal((await qwen('read_task_memory',{task_id})).task.status,'in_progress');
   await qwen('deliver_result',{task_id,summary:'7',verification:'3 + 4 = 7'});
   assert.equal((await codex('poll_inbox'))[0].result.summary,'7');
   assert.equal((await codex('update_task',{task_id,action:'verify'})).status,'verified');
   assert.equal((await hub.snapshot()).agents.length,2);
   assert.deepEqual(await codex('poll_inbox'),[]);
+  const third=await open(JSON.parse(mcpConfig(runtime,config,'复核','generic')).mcpServers.agentrelay);
+  const found=await third('find_tasks',{query:task_id});
+  assert.equal(found.items[0].records,4);
+  const before=await third('read_task_memory',{task_id});
+  assert.equal(before.task.status,'verified');
+  assert.equal(before.task.result.summary,'7');
+  assert.equal(before.entries.find(e=>e.kind==='progress').author,'千问办公');
+  await third('append_task_memory',{task_id,kind:'result',text:'另行复算一致'});
+  const delta=await codex('read_task_memory',{task_id,after:before.entries.at(-1).id});
+  assert.deepEqual(delta.entries.map(e=>e.author),['复核']);
+  assert.deepEqual(delta.task,before.task);
+  assert.deepEqual(await third('find_tasks',{mine:true}),{items:[],next_offset:null});
 });
 
 test('reuses only the matching Hub, detaches on close and preserves events after restart', {timeout:30000}, async t => {
@@ -332,7 +360,7 @@ test('a generated configuration starts the MCP adapter and discovers the desktop
   const client = new Client({name:'desktop-test',version:'1.0.0'});
   try {
     await client.connect(new StdioClientTransport({...cfg,stderr:'pipe'}));
-    assert.equal((await client.listTools()).tools.length,9);
+    assert.equal((await client.listTools()).tools.length,12);
     const res = await client.callTool({name:'list_agents',arguments:{}});
     const agents = JSON.parse(res.content[0].text);
     assert.ok(agents.some(a=>a.id===self.id));
