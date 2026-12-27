@@ -1,7 +1,7 @@
 {
   "name": "agentrelay-desktop",
   "productName": "AgentRelay",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "private": true,
   "description": "AgentRelay 本地 AI 编程协作看板",
   "author": "panmianbao",

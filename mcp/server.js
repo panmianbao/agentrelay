@@ -52,7 +52,7 @@ const wrap = (fn) => async (args) => {
   try { return ok(await fn(args)); } catch (err) { return fail(err); }
 };
 
-const server = new McpServer({ name: 'agentrelay', version: '0.4.0' });
+const server = new McpServer({ name: 'agentrelay', version: '0.5.0' });
 // A dedicated connector may be restricted to one existing handoff. This
 // reduces exposed context; local processes still share the workspace trust.
 const scope=process.env.RELAY_TASK_ID;
@@ -83,7 +83,7 @@ workspaceTool('list_agents', {
 }));
 
 workspaceTool('assign_task', {
-  description: 'Assign a structured task to another agent: title, description, involved files, and the expected deliverable format. The task waits in the target inbox until it polls.',
+  description: 'Assign a structured task once. Include the full brief. If the user has enabled automatic pickup on the receiving desktop, a new text-only task can start immediately. Otherwise it waits for the target. Read the task history for actual progress.',
   inputSchema: {
     to: z.string().describe('target agent name or id'),
     title: z.string(),

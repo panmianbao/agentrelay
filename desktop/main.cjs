@@ -4,6 +4,8 @@ const { pathToFileURL } = require('node:url');
 const { Workspace, checkDir, checkPort, demo, loadSettings, saveSettings, mcpConfig } = require('./service.cjs');
 const { planCodex, saveCodex } = require('./clients.cjs');
 const { TrayPanel, launchIntent } = require('./tray.cjs');
+const { Pickup } = require('./dispatch/queue.cjs');
+const { desktopExe } = require('./dispatch/opencode.cjs');
 
 app.setName('AgentRelay');
 app.setAppUserModelId('io.github.panmianbao.agentrelay');
@@ -12,6 +14,7 @@ const profile = app.getPath('userData');
 const runtime = { root: app.isPackaged ? join(process.resourcesPath, 'relay') : join(__dirname, '..'), exe: process.execPath };
 const defaults = { dir: join(app.isPackaged ? profile : runtime.root, 'data'), port:8790 };
 const hub = new Workspace(runtime);
+let pickup;
 const page = join(__dirname,'ui','index.html');
 const localURL = pathToFileURL(page).href;
 const icon = join(__dirname, 'assets', 'icon.png');
@@ -124,14 +127,26 @@ function handle(channel, handler) {
   });
 }
 function setupIPC() {
+  pickup=new Pickup({hub,profile,runtime,executable:desktopExe(shell,app.getPath('desktop'))});
+  pickup.on('changed',()=>{
+    if(tray&&hub.phase==='ready'&&pickup.context){
+      const jobs=[...pickup.context.jobs.values()];
+      const pending=jobs.filter(j=>['queued','running'].includes(j.state)).length;
+      const paused=jobs.filter(j=>['failed','waiting'].includes(j.state)).length;
+      const delivered=jobs.filter(j=>j.state==='delivered').length;
+      const tips=[pending&&pending+' 项自动处理中',paused&&paused+' 项需关注',delivered&&delivered+' 项待验收'].filter(Boolean);
+      tray.setToolTip('AgentRelay · '+(tips.join('，')||'已连接 '+hub.config.port));
+    }
+    publish('relay:changed');
+  });
   hub.on('status',s=>{
     if (tray) tray.setToolTip('AgentRelay · '+(s.phase==='ready' ? '已连接 '+s.port : '本机服务未连接'));
     publish('relay:status',s);
   });
   hub.on('changed',()=>publish('relay:changed'));
   handle('info',()=>({ ...hub.info(), defaults, version:app.getVersion(), canHide:!!tray, resume, lastDemo }));
-  handle('snapshot',cursor=>hub.snapshot(cursor));
-  handle('act',(action,fields)=>hub.act(action,fields));
+  handle('snapshot',async cursor=>pickup.decorate(await hub.snapshot(cursor)));
+  handle('act',(action,fields)=>pickup.act(action,fields));
   handle('retry',()=>connect(config));
   handle('pick',async()=>{
     const result=await dialog.showOpenDialog(win,{title:'选择存放 relay.db 与 token.txt 的本机目录',
@@ -231,6 +246,7 @@ if (intent==='worker' || intent==='probe' || !app.requestSingleInstanceLock({int
     abortDemo?.abort();
     (async()=>{
       await Promise.allSettled([runningDemo,busy]);
+      await pickup?.close();
       await hub.close();
     })().finally(()=>{exiting=true;app.quit();});
   });

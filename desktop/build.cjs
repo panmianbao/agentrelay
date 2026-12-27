@@ -10,7 +10,8 @@ const nsisVersion='1.2.1';
 const root=join(__dirname,'..');
 const source=[
   'hub/server.js','hub/state.js','hub/db.js','hub/journal.js','mcp/server.js','scripts/simulate.js',
-  'public/index.html','public/app.js','public/style.css','desktop/ui/story.js','LICENSE','package.json','package-lock.json'
+  'public/index.html','public/app.js','public/style.css','desktop/ui/story.js','desktop/dispatch/bridge.mjs',
+  'LICENSE','package.json','package-lock.json'
 ];
 async function stage(dir) {
   for (const file of source) {
@@ -54,7 +55,7 @@ async function run() {
       config:{
         appId:'io.github.panmianbao.agentrelay',productName:'AgentRelay',directories:{output:'dist'},
         electronDist:dirname(require('electron')),npmRebuild:false,asar:true,
-        files:['main.cjs','preload.cjs','service.cjs','clients.cjs','tray.cjs','ui/*.html','ui/*.css','ui/*.js',
+        files:['main.cjs','preload.cjs','service.cjs','clients.cjs','tray.cjs','dispatch/*.cjs','ui/*.html','ui/*.css','ui/*.js',
           'assets/icon.png','assets/icon.ico','package.json'],
         afterPack:async ({appOutDir})=>{
           // extraResources normally drops node_modules. The stdio adapters
