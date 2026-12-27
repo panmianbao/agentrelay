@@ -2,8 +2,8 @@
 (() => {
 const relay=window.relay;
 const nav={
-  home:['工作区总览','home'], tasks:['任务看板','tasks'], events:['事件回放','clock'],
-  files:['文件与决策','files'], demo:['协作演示','demo'], connect:['接入工具','connect'], settings:['工作区设置','settings']
+  home:['首页','home'], tasks:['任务看板','tasks'], events:['过程回放','clock'],
+  files:['文件与约定','files'], demo:['协作演示','demo'], connect:['接入工具','connect'], settings:['工作区设置','settings']
 };
 const empty=()=>({tasks:[],agents:[],events:[],claims:[],decisions:[]});
 let live=empty(), names=new Map(), me, state={phase:'starting'}, page='home';
@@ -12,8 +12,10 @@ let loading=true, inFlight=false, pending=false, editing=false, detailId, toastT
 let example, replay, player, demoBusy=false, demoError='', configuration=0;
 const limit=40;
 const ready=()=>state.phase==='ready';
-const who=id=>names.get(id) || id || '—';
-const sortedTasks=()=>live.tasks.slice().reverse().sort((a,b)=>b.updated_at.localeCompare(a.updated_at));
+const who=id=>id==='system'?'系统':names.get(id) || id || '—';
+const sortedTasks=()=>live.tasks.slice().reverse().sort((a,b)=>TaskStory.date(b).localeCompare(TaskStory.date(a)));
+let journalView={filter:'',limit:8};
+let memorySearch=new Map();
 const possibleActions=t=>{
   if (!me) return [];
   if (t.from_agent===me.id && t.status==='delivered') return ['rework','verify'];
@@ -47,7 +49,7 @@ function shell() {
   $('version').textContent=state.version?'v'+state.version:'';
   $('hub').innerHTML='<button data-act="go" data-value="settings" class="hub '+state.phase+'">'+
     '<span><i></i>'+(ready()?(state.managed?'本机服务运行中':'已连接外部服务'):state.phase==='starting'?'连接中':'服务未连接')+'</span>'+
-    '<code>127.0.0.1:'+esc(state.port || '—')+'</code></button>';
+    '<small>查看连接设置</small></button>';
 }
 function launch() {
   return '<section class="hero"><div class="intro"><div class="overline">'+icon('branch',16)+' AGENTRELAY　/　快速开始</div>'+
@@ -70,14 +72,18 @@ function newTask() {
 function overview() {
   if (!live.agents.length && !live.events.length) return title('工作区总览','本机服务已就绪，可以开始协作。')+onboarding();
   const tasks=sortedTasks(),todo=mine();
+  const priority=tasks.find(t=>t.memory?.report?.kind==='blocker') ||
+    tasks.find(t=>possibleActions(t).length) || tasks.find(t=>!['verified','expired','rejected'].includes(t.status)) || tasks[0];
+  const recent=live.events.filter(e=>e.type!=='agent.registered');
   const cards=[
     ['协作成员',live.agents.length,'users','violet','agents',''],
     ['进行中',tasks.filter(t=>t.status==='in_progress').length,'activity','blue','tasks','in_progress'],
     ['待验收',tasks.filter(t=>t.status==='delivered').length,'archive','gold','tasks','delivered'],
     ['已验收',tasks.filter(t=>t.status==='verified').length,'done','green','tasks','verified']
   ];
-  return title('工作区总览',todo.length?'有 '+todo.length+' 项任务等你处理。':'查看任务进度、成员分工和最近的交接记录。',
+  return title('协作进展',todo.length?'有 '+todo.length+' 项任务等你处理。':'点开任务，查看谁在做、做到了哪一步，以及最后的结果。',
     jump('demo','协作演示','play','')+newTask())+
+    (priority?spotlight(priority):'')+
     '<div class="metrics">'+cards.map(([label,n,ico,tone,act,key])=>
       '<button class="panel metric" data-act="'+act+'" data-value="'+key+'">'+square(ico,tone,22)+
       '<span><small>'+label+'</small><b>'+n+'</b></span>'+icon('right',15)+'</button>').join('')+'</div>'+
@@ -88,28 +94,42 @@ function overview() {
     '<div class="agents">'+recentMembers().slice(0,4).map(a=>agentRow(a)).join('')+'</div></section>'+
     '</div><div class="stack">'+
     (todo.length?'<button class="todo panel" data-act="tasks" data-value="mine">'+square('tasks','green')+'<span>我的待办 <b>'+todo.length+'</b></span>'+icon('right')+'</button>':'')+
-    '<section class="panel">'+cap('最新动态',jump('events','回放'),live.events.length)+
-      '<div class="feed">'+live.events.slice(-7).reverse().map(feedRow).join('')+'</div></section>'+
+    '<section class="panel">'+cap('最近做了什么',jump('events','回放'))+
+      '<div class="feed">'+(recent.length?recent.slice(-6).reverse().map(feedRow).join(''):'<p class="no-records">派发任务后，这里会显示进展。</p>')+'</div></section>'+
     '<button class="panel quick between" data-act="go" data-value="files">'+icon('files',18)+'<b>'+live.claims.length+' 个文件占用</b>'+
       '<span>决策 '+live.decisions.length+'</span>'+icon('right',16)+'</button></div></div>';
+}
+function spotlight(t) {
+  const s=TaskStory.summary(t,who);
+  const subject=s.blocked?'需要帮助':s.done?'最近完成':s.stopped?'最近结束':possibleActions(t).length?'等你处理':'当前进展';
+  return '<button class="spotlight panel'+(s.blocked?' stuck':'')+'" data-act="detail" data-value="'+esc(t.id)+'">'+
+    '<span class="spot-stage"><small>'+subject+'</small><b>'+esc(s.now)+'</b>'+
+    (s.pct!=null?'<small>报告进度 '+s.pct+'%</small>':'')+'</span>'+
+    '<span class="spot-what"><strong>'+esc(t.title)+'</strong><span>'+esc(s.what)+'</span>'+
+    (!s.done?'<span class="spot-next">下一步　'+esc(s.next)+'</span>':'')+'</span>'+
+    '<span class="look">查看记录 '+icon('right',16)+'</span></button>';
 }
 function recentMembers() {
   return live.agents.slice().sort((a,b)=>b.last_seen.localeCompare(a.last_seen));
 }
 function agentRow(a,full=false) {
   return '<div class="agent"><span class="avatar">'+esc(Array.from(a.name)[0])+'</span><div class="clip"><strong>'+esc(a.name)+'</strong>'+
-    '<small>'+esc(a.harness)+' · '+stamp(a.last_seen)+'</small>'+(full?'<code>'+esc(a.workdir)+'</code>':'')+'</div>'+badge(a.status)+
+    '<small>最近活动 '+stamp(a.last_seen)+'</small>'+(full?'<code>'+esc(a.harness)+' · '+esc(a.workdir)+'</code>':'')+'</div>'+badge(a.status)+
     (full && a.id!==me?.id?button('new','派发任务','plus','link',a.id):'')+'</div>';
 }
 function taskRow(t) {
+  const s=TaskStory.summary(t,who);
   return '<button type="button" class="task entry" data-act="detail" data-value="'+esc(t.id)+'">'+
-    '<div class="clip"><strong>'+esc(t.title)+'</strong><small>'+esc(who(t.from_agent))+' → '+esc(who(t.to_agent))+
-      '　·　'+esc(t.id)+'</small></div>'+(possibleActions(t).length?'<span class="todo-dot" title="我的待办"></span>':'')+
-    badge(t.status)+time(t.updated_at)+icon('right',16)+'</button>';
+    '<div class="clip"><strong>'+esc(t.title)+'</strong><small class="who-now">'+
+    esc(s.done?who(t.to_agent)+' 完成，'+who(t.from_agent)+' 已确认':s.now)+
+    (s.pct!=null?' · 已报告 '+s.pct+'%':'')+'</small><small>'+esc(s.what)+'</small></div>'+
+    (possibleActions(t).length?'<span class="todo-dot" title="我的待办"></span>':'')+
+    (s.blocked?pill('需要帮助','red'):badge(t.status))+time(s.date)+icon('right',16)+'</button>';
 }
 function feedRow(e) {
   const [title,ico,tone]=labelFor(e);
-  return '<button class="feeditem" data-act="event" data-value="'+e.id+'">'+square(ico,tone,16)+
+  const taskId=e.type.startsWith('task.')?e.payload.id:e.payload.task_id;
+  return '<button class="feeditem" data-act="'+(taskId?'detail':'event')+'" data-value="'+esc(taskId||e.id)+'">'+square(ico,tone,16)+
     '<div class="clip"><div class="between"><b>'+esc(title)+'</b>'+time(e.ts)+'</div><small>'+esc(describe(e,names))+'</small></div></button>';
 }
 function eventRow(e) {
@@ -123,7 +143,8 @@ function results() {
   const needle=term.trim().toLocaleLowerCase();
   const includes=text=>!needle || text.toLocaleLowerCase().includes(needle);
   const items=tasks ? sortedTasks().filter(t=>(!filter || (filter==='mine'?possibleActions(t).length:t.status===filter)) &&
-    includes([t.title,t.description,t.id,who(t.from_agent),who(t.to_agent),list(t.files).join(' ')].join(' '))) :
+    includes([t.title,t.description,t.id,who(t.from_agent),who(t.to_agent),list(t.files).join(' '),
+      t.result?.summary,t.result?.verification,t.reason,memorySearch.get(t.id)].join(' '))) :
     live.events.slice().reverse().filter(e=>(!filter || e.type.startsWith(filter)) &&
     includes([e.id,e.type,labelFor(e)[0],describe(e,names),e.payload?.id,e.payload?.task_id].join(' ')));
   pageNo=Math.min(pageNo,Math.max(0,Math.ceil(items.length/limit)-1));
@@ -136,18 +157,18 @@ function results() {
 }
 function listPage(tasks) {
   const opts=tasks?[['','全部状态'],['mine','我的待办'],...Object.entries(statusLabels).slice(0,8).map(([k,v])=>[k,v[0]])]:
-    [['','全部事件'],['task.','任务'],['agent.','成员'],['claim.','文件'],['claim.conflict','仅冲突'],['decision.','决策']];
-  return (tasks?title('任务看板','点击任务查看交付、验收意见和历史进度。',
+    [['','全部事件'],['task.','任务'],['memory.','共享记录'],['agent.','成员'],['claim.','文件'],['claim.conflict','仅冲突'],['decision.','决策']];
+  return (tasks?title('任务看板','点开任务就能查看进展、补充记录或把任务交给另一个 AI 查看。',
     (me?button('agents','协作成员','users'):button('join','加入工作区','users'))+newTask()):
-    title('事件回放','按本机时间显示，最新事件在前。点击记录查看当时的详情。',
+    title('过程回放','按本机时间显示，最新记录在前。点击一条记录查看当时的详情。',
       button('history','播放历史','play','primary','',!live.events.length)))+
     '<div class="filters"><div class="search">'+icon('search',18)+'<input id="search" aria-label="搜索" type="search" placeholder="'+
-    (tasks?'搜索任务、成员、文件或编号':'搜索事件、成员、文件或任务编号')+'" value="'+esc(term)+'"></div>'+
+    (tasks?'搜索任务、成员、共享记录或结果':'搜索事件、成员、文件或任务编号')+'" value="'+esc(term)+'"></div>'+
     '<select id="filter" aria-label="筛选">'+opts.map(([key,label])=>'<option value="'+key+'"'+(filter===key?' selected':'')+'>'+label+'</option>').join('')+
     '</select>'+button('sync','刷新','refresh')+'</div><section class="panel" id="results"></section>';
 }
 function filesPage() {
-  return title('文件与决策','声明文件占用来减少重复修改。占用只做提醒，不会锁住磁盘文件。',
+  return title('文件与约定','查看谁在修改哪些文件。占用只做提醒，不会锁住磁盘文件。',
     me?button('claim','声明占用','pin')+button('decide','记录决策','plus','primary'):button('join','加入工作区','users','primary'))+
     '<div class="stack"><section class="panel">'+cap('文件占用',button('conflicts','查看冲突','alert','link'),live.claims.length)+
     (live.claims.length?live.claims.map(c=>'<div class="claim"><div class="path">'+icon('files',16)+'<code>'+esc(c.path)+'</code></div>'+
@@ -270,6 +291,8 @@ function settingsPage() {
 }
 function modal(title,inner,footer='',form='') {
   const el=$('modal');
+  el.classList.remove('task-dialog');
+  el.scrollTop=0;
   detailId=undefined;
   el.innerHTML='<div class="cap"><h2 id="modal-title">'+esc(title)+'</h2>'+
     '<button type="button" aria-label="关闭" class="btn icon ghost" data-act="dismiss">'+icon('close')+'</button></div>'+
@@ -299,26 +322,37 @@ function newAssignment(target) {
     longInput('交付要求','deliverable','期望结果和验收方式',false,2000,2),'',
     '以“桌面用户”名义派发。派单后请让对方查收，默认 10 分钟内未认领会超时。');
 }
-function detail(id) {
+function detail(id,refresh=false) {
   const t=live.tasks.find(t=>t.id===id);
   if (!t) throw new Error('任务记录已变化，请刷新。');
+  const dialog=$('modal');
+  const same=refresh && dialog.open && detailId===id;
+  const scroll=same?dialog.scrollTop:0;
+  const expanded=same && $('more-task')?.open;
+  const focus=same && document.activeElement?.id==='journal-filter';
+  if (!same) journalView={filter:'',limit:8};
   const available=possibleActions(t);
-  const history=live.events.filter(e=>e.type.startsWith('task.') && e.payload.id===id);
-  const output=t.result;
-  const fields='<div class="between"><code>'+esc(t.id)+'</code>'+badge(t.status)+'</div>'+
-    '<h3 class="task-title">'+esc(t.title)+'</h3><p>'+esc(who(t.from_agent))+'　→　'+esc(who(t.to_agent))+'</p>'+
-    field('任务说明',t.description)+field('交付要求',t.deliverable)+filesList(t.files)+
-    (output?'<div class="output"><h3>'+(t.status==='rework'||t.status==='in_progress'?'上次交付':'交付记录')+'</h3>'+
-      field('结果',output.summary)+field('验证方式',output.verification)+filesList(output.changed_files)+'</div>':'')+
-    field('最近一次处理意见',t.reason)+
-    '<h3 class="before">任务进度</h3><div class="history">'+history.map(e=>
-      '<div>'+time(e.ts,'long')+'<b>'+esc(labelFor(e)[0])+'</b><span>'+esc(who(e.payload.by || t.from_agent))+'</span></div>').join('')+
-    '</div>';
+  const history=live.events.filter(e=>(e.type.startsWith('task.') && e.payload.id===id) ||
+    (e.type==='memory.added' && e.payload.task_id===id));
+  const fields=taskSummary(t,who)+
+    '<div class="note-tools between">'+(t.memory?
+      '<div class="buttons">'+button('memory','补充记录','plus','primary slim',id)+
+      button('share-task','复制给 AI 查看','copy','slim',id)+'</div>':
+      '<small>请更新本机服务后再补充记录。</small>')+
+      '<code>'+esc(t.id)+'</code></div>'+
+    '<details id="more-task"'+(expanded?' open':'')+'><summary>查看原任务、交付要求和文件</summary>'+
+    field('任务说明',t.description||t.title)+field('交付要求',t.deliverable)+filesList(t.files)+
+    field('核对方法',t.result?.verification)+filesList(t.result?.changed_files)+'</details>'+
+    journalList(history,who,journalView);
   const pickup=['assigned','rework'].includes(t.status) && t.to_agent!==me?.id;
-  modal('任务详情',fields,button('task-events','相关事件','clock','link',id)+
+  modal('任务进展',fields,button('task-events','查看完整过程','clock','link',id)+
     (pickup?button('hint','复制查收指令','copy','primary',id):'')+
-    available.map((action,i)=>button(action,actions[action],'',i===available.length-1?'primary':'',id)).join(''));
+    available.map((action,i)=>button(action,actions[action],'',i===available.length-1?'primary':'',id)).join('')+
+    (!pickup && !available.length?button('dismiss','知道了','','slim'):''));
   detailId=id;
+  dialog.classList.add('task-dialog');
+  if (!focus) dialog.querySelector('[data-act="dismiss"]').focus({preventScroll:true});
+  dialog.scrollTop=scroll;
 }
 function eventDetail(id) {
   const e=live.events.find(e=>e.id===Number(id));
@@ -327,8 +361,8 @@ function eventDetail(id) {
   const taskId=e.type.startsWith('task.')?p.id:p.task_id;
   const [label,,color]=labelFor(e);
   modal('事件 #'+e.id,'<div class="between">'+pill(label,color)+time(e.ts,'long')+'</div>'+
-    field('事件内容',describe(e,names))+field('类型',e.type,true)+
-    '<details><summary>原始记录</summary><pre>'+esc(JSON.stringify(p,null,2))+'</pre></details>',
+    field('发生了什么',describe(e,names))+field('下一步',p.next_step)+
+    '<details><summary>查看技术信息</summary>'+field('类型',e.type,true)+'<pre>'+esc(JSON.stringify(p,null,2))+'</pre></details>',
     button('history','从这里播放','play','',id)+(taskId?button('detail','查看任务','tasks','primary',taskId):''));
 }
 function agentsModal() {
@@ -418,6 +452,12 @@ async function sync() {
         syncError='';
         const current=detailId && live.tasks.find(t=>t.id===detailId);
         live={...data,events:live.events.concat(data.events)};
+        for (const e of data.events) {
+          if (e.type!=='memory.added' && e.type!=='task.delivered') continue;
+          const p=e.payload, id=p.task_id || p.id;
+          const text=[p.author,p.text,p.next_step,p.result?.summary,p.result?.verification].join(' ');
+          memorySearch.set(id,(memorySearch.get(id)||'')+' '+text);
+        }
         names=nameMap(live.agents);
         me=live.agents.find(a=>a.name===state.self && a.harness==='agentrelay-desktop');
         if (page==='home' || page==='files' || (wasLoading && !['demo','settings'].includes(page))) draw();
@@ -426,7 +466,9 @@ async function sync() {
           if (page==='tasks' || page==='events') results();
           if (page==='connect') connectionState();
         }
-        if ($('modal').open && current && current.updated_at!==live.tasks.find(t=>t.id===current.id)?.updated_at) detail(current.id);
+        if ($('modal').open && current && data.events.some(e=>e.payload.id===current.id || e.payload.task_id===current.id)) {
+          detail(current.id,true);
+        }
       } catch (err) {
         if (epoch!==generation) continue;
         syncError=err.message;
@@ -442,7 +484,8 @@ function status(next) {
   generation++;
   loading=true;
   syncError='';
-  live=empty(); names.clear(); me=null; replay=null;
+  live=empty(); names.clear(); memorySearch.clear(); me=null; replay=null;
+  if ($('modal').open) $('modal').close();
   if (page==='history') {player?.stop();player=null;page='events';}
   if (page!=='demo') draw(); else shell();
   if (ready()) sync();
@@ -456,6 +499,10 @@ async function act(action,data) {
     const result=await relay.act(action,data);
     $('modal').close();
     await sync();
+    if (action==='memory') {
+      if (live.tasks.some(t=>t.id===data.id)) detail(data.id);
+      return;
+    }
     if (action==='assign') {
       go('tasks');
       toast('已派发给 '+who(result.to_agent)+'。可在任务详情复制查收指令。');
@@ -479,6 +526,26 @@ async function click(key,value) {
     case 'new': return newAssignment(value);
     case 'dismiss': return $('modal').close();
     case 'detail': return detail(value);
+    case 'older': {
+      journalView.limit+=10;
+      return detail(detailId,true);
+    }
+    case 'memory': {
+      const task=live.tasks.find(t=>t.id===value);
+      if (!task) throw new Error('请刷新后重试。');
+      modal('补充记录',memoryEditor(task),button('detail','返回任务','','',value)+
+        '<button class="btn primary" type="submit">保存并共享</button>','memory');
+      return;
+    }
+    case 'share-task': {
+      await relay.copyHint(value,'memory');
+      if ($('modal').open && detailId===value) {
+        const btn=$('modal').querySelector('[data-act="share-task"]');
+        btn.textContent='已复制，请发给 AI';
+        setTimeout(()=>{if(btn.isConnected)btn.innerHTML=icon('copy',17)+'复制给 AI 查看';},3500);
+      }
+      return;
+    }
     case 'event': return eventDetail(value);
     case 'sync': return sync();
     case 'web': return relay.web();
@@ -562,10 +629,21 @@ document.addEventListener('submit',async e=>{
   } catch (err) {problem(err);}
 });
 document.addEventListener('input',e=>{
+  const form=e.target.form;
+  if(form?.dataset.action==='memory') form.elements.request_id.value=crypto.randomUUID();
   if (e.target.id==='search') {term=e.target.value;pageNo=0;results();}
   if (e.target.id==='agentName') { aliases[selected]=e.target.value; preview().catch(problem); }
 });
 document.addEventListener('change',e=>{
+  if (e.target.id==='journal-filter' && detailId) {
+    journalView={filter:e.target.value,limit:8};
+    detail(detailId,true);
+  }
+  if (e.target.id==='note-kind') {
+    const active=e.target.value==='progress';
+    $('pct-field').hidden=!active;
+    e.target.form.elements.percent.disabled=!active;
+  }
   if (e.target.id==='filter') {filter=e.target.value;pageNo=0;results();}
   if (e.target.id==='format') selectClient(e.target.value).catch(problem);
 });

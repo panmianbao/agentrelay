@@ -14,10 +14,11 @@ const statusLabels = {
 const actions = {
   reject:'拒绝任务', accept:'认领任务', start:'开始处理', deliver:'提交交付',
   rework:'退回返工', verify:'验收通过', assign:'派发任务', decide:'记录决策',
-  claim:'声明占用', release:'释放文件'
+  claim:'声明占用', release:'释放文件', memory:'补充记录'
 };
 const eventLabels = {
   'agent.registered':['成员接入','users','violet'],
+  'memory.added':['补充记录','note','violet'],
   'task.assigned':['派发任务','arrow','violet'], 'task.accepted':['认领任务','check','blue'],
   'task.in_progress':['开始处理','activity','blue'], 'task.delivered':['交付结果','archive','gold'],
   'task.verified':['验收通过','done','green'], 'task.rework':['退回返工','back','red'],
@@ -60,12 +61,18 @@ function cap(name,extra='',count) {
 }
 function list(value) { return Array.isArray(value) ? value : []; }
 function labelFor(e) {
+  if (e.type==='memory.added') {
+    const kind=e.payload?.kind;
+    return {progress:['更新进度','activity','blue'],note:['补充说明','note','violet'],
+      blocker:['遇到困难','alert','red'],result:['补充结果','archive','green']}[kind] || eventLabels[e.type];
+  }
   return Object.hasOwn(eventLabels,e.type) ? eventLabels[e.type] : [e.type,'activity','gray'];
 }
 function describe(e,names) {
   const p=e.payload || {};
   const who=id=>names.get(id) || id || '—';
   switch(e.type) {
+    case 'memory.added': return p.author+' · '+(p.percent!=null?p.percent+'% · ':'')+p.text;
     case 'agent.registered': return p.name+' · '+p.harness;
     case 'task.assigned': return who(p.from_agent)+' → '+who(p.to_agent)+' · '+p.title;
     case 'claim.acquired':

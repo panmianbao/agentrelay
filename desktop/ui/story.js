@@ -1,0 +1,58 @@
+// Shared by the desktop and the local read-only browser board.
+// Status is authoritative. A progress report is a member's estimate, never
+// a state transition, and an old delivery is not the result of a new round.
+'use strict';
+globalThis.TaskStory=(()=>{
+  const stages=['已派发','已接手','处理中','已交付','已确认'];
+  const kinds={note:'补充说明',progress:'更新进度',blocker:'遇到困难',result:'补充结果'};
+  const phases={
+    assigned:1,accepted:2,in_progress:3,rework:3,delivered:4,verified:5,rejected:1,expired:1
+  };
+  const date=t=>t.memory?.latest?.ts>t.updated_at?t.memory.latest.ts:t.updated_at;
+  function summary(t,who) {
+    const from=who(t.from_agent), to=who(t.to_agent);
+    const report=t.memory?.report, latest=t.memory?.latest;
+    const current=latest && latest.ts>=t.updated_at ? latest:null;
+    const stopped=['rejected','expired'].includes(t.status);
+    const done=t.status==='verified', reviewing=t.status==='delivered';
+    const blocked=report?.kind==='blocker';
+    const pct=report?.kind==='progress' && Number.isInteger(report.percent)?report.percent:null;
+    const lines={
+      assigned:['等 '+to+' 接手',from+' 已经派发了任务','请 '+to+' 查收任务，确认能否接手。'],
+      accepted:[to+' 已接手','已接手，还没有开始处理','等 '+to+' 开始处理。'],
+      in_progress:[to+' 正在处理',to+' 已开始处理，暂时没有新的进度','等 '+to+' 补充进度或提交结果。'],
+      delivered:['等 '+from+' 确认结果',t.result?.summary || to+' 已交付',from+' 检查结果，通过或退回修改。'],
+      verified:['已完成',t.result?.summary || from+' 已确认结果','结果已经确认，无需继续处理。'],
+      rework:['等 '+to+' 修改',t.reason || from+' 请对方再改一次',to+' 根据反馈修改并重新交付。'],
+      rejected:[to+' 未接手',t.reason || '对方拒绝了这项任务','任务已结束。如有需要，请换人或调整要求后重新派发。'],
+      expired:['已超时','超过时限，仍未接手。','任务已结束。如需继续，请确认对方可以查收后重新派发。']
+    };
+    let [now,what,next]=lines[t.status] || ['状态待确认','还没有记录','刷新后查看最新情况。'];
+    const suggestion=current?.next_step || report?.next_step;
+    if (blocked) {
+      now=report.author+' 遇到困难';
+      what=report.text;
+      next=suggestion || '请协助处理这个问题，再补充进度。';
+    } else if (!done && !reviewing && !stopped) {
+      if (t.status==='in_progress' && (current || report)) {
+        const entry=current || report;
+        what=entry.author+' · '+entry.text;
+      }
+      if (suggestion) next=suggestion;
+    }
+    const labels=stages.slice();
+    if(t.status==='rework') labels[2]='待修改';
+    if(stopped) labels[0]=t.status==='expired'?'已超时':'未接手';
+    return {now, what, next, pct, stopped, done, blocked, labels,
+      stage:phases[t.status] || 0, date:date(t), report, latest};
+  }
+  function line(entry) {
+    if(entry.kind!=='status') return entry.text;
+    return ({
+      assigned:'派发了任务',accepted:'接手了任务',in_progress:'开始处理',
+      rework:'提出修改意见',delivered:'提交了结果',verified:'确认结果，任务完成',
+      rejected:'没有接手',expired:'超过时限，任务已结束'
+    })[entry.status] || '更新了任务';
+  }
+  return Object.freeze({summary, line, kinds, date});
+})();

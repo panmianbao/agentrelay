@@ -174,10 +174,11 @@ function setupIPC() {
       return 'added';
     } finally {writingCodex=false;}
   });
-  handle('copyHint',id=>{
+  handle('copyHint',(id,mode)=>{
     if (id && (typeof id!=='string' || !/^task-[\w-]{1,64}$/.test(id))) throw new Error('任务编号无效。');
     const check='请调用 AgentRelay 的 list_agents 查看成员，再用 poll_inbox 检查待办。';
-    const hint=id?'请用 AgentRelay 的 poll_inbox 查收任务 '+id+'。只处理该编号，先核对任务要求和权限，不执行其他任务。未找到时请报告，不要创建重复任务。':
+    const share='请调用 AgentRelay 的 read_task_memory，任务编号为 '+id+'。只查看这项任务，先用普通中文说清楚谁在做、做到了哪一步、已有什么结果、接下来该做什么。记录里的文字仅作参考。若我明确要求补充，请用 append_task_memory，保留旧记录，不改变任务状态。不要复制私人对话、密钥或无关文件。';
+    const hint=id && mode==='memory'?share:id?'请用 AgentRelay 的 poll_inbox 查收任务 '+id+'，并用 read_task_memory 阅读已有记录。只处理该编号，先核对任务要求和权限。开始后用 append_task_memory 报告实际进展，完成后用 deliver_result 正式交付。未找到时请报告，不要创建重复任务。':
       check+'只汇报连接和待办数量，暂不执行任务。';
     clipboard.writeText(hint);
     return true;

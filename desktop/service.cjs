@@ -123,6 +123,10 @@ async function api(port, token, path, body) {
     signal: AbortSignal.timeout(5500),
   });
   if (res.status === 401) throw new Error('工作区令牌已变更，请重新连接。');
+  if (!res.ok && path.endsWith('/memory')) {
+    if (res.status===404) throw new Error('当前服务版本较早，请升级服务后再补充记录。');
+    if (res.status===400) throw new Error('这条记录未保存。请核对任务阶段、内容和进度，再重试。');
+  }
   if (!res.ok) throw new Error('操作未完成，任务状态可能已更新。请刷新后重试。');
   return res.json();
 }
@@ -309,14 +313,31 @@ class Workspace extends EventEmitter {
   async act(action, input = {}) {
     if (!this.token) throw new Error('请先连接本机服务。');
     const request = api.bind(null, this.config.port, this.token);
+    let note;
+    if (action==='memory') {
+      if (typeof input.id!=='string' || !/^task-[\w-]{1,64}$/.test(input.id)) throw new Error('请核对任务编号。');
+      if (!['progress','blocker','note','result'].includes(input.kind)) throw new Error('请选择记录类别。');
+      note={kind:input.kind,text:required(input.text)};
+      if (input.next_step?.trim()) note.next_step=required(input.next_step,400);
+      if (input.percent!=null && input.percent!=='') {
+        if (input.kind!=='progress' || !/^\d{1,3}$/.test(String(input.percent)) || Number(input.percent)>100) {
+          throw new Error('进度请填 0 到 100 的整数，不确定可以留空。');
+        }
+        note.percent=Number(input.percent);
+      }
+      if (input.request_id!=null) note.request_id=required(input.request_id,100);
+    }
     const agents = await request('agents');
     let self = agents.find(isSelf);
-    if (!self && (action === 'join' || action === 'assign')) {
+    if (!self && (action === 'join' || action === 'assign' || action === 'memory')) {
       if (agents.some(a => a.name === SELF)) throw new Error('“桌面用户”名称已被其他工具使用。');
       self = await request('agents/register', { name: SELF, harness: HARNESS });
     }
     if (!self) throw new Error('请先以桌面用户身份加入。');
     if (action === 'join') return self;
+    if (action === 'memory') {
+      return request('tasks/'+input.id+'/memory',{...note,agent:self.id});
+    }
     if (action === 'assign') {
       if (!agents.some(a => a.id === input.to && a.id !== self.id)) throw new Error('请选择其他接单工具。');
       return request('tasks', {

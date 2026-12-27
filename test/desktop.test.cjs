@@ -8,6 +8,7 @@ const { tmpdir } = require('node:os');
 const { Workspace, demo, loadSettings, saveSettings, mcpConfig, checkPort, isSelf } = require('../desktop/service.cjs');
 const { planCodex, saveCodex } = require('../desktop/clients.cjs');
 const { TrayPanel, launchIntent } = require('../desktop/tray.cjs');
+require('../desktop/ui/story.js');
 const { parse } = require('node:module').createRequire(resolve(__dirname,'../desktop/package.json'))('smol-toml');
 
 const runtime = {
@@ -332,6 +333,62 @@ test('real MCP demo uses a disposable Hub and leaves live workspace unchanged', 
   assert.equal(d.tasks[0].status,'verified');
   assert.equal(d.claims.length,0);
   assert.deepEqual(await hub.snapshot(), before);
+});
+
+test('plain-language task steps never infer a percentage and do not mistake an old result for a new one',()=>{
+  const who=id=>({a:'派单人',b:'接单人'})[id];
+  const subject={id:'task-test',from_agent:'a',to_agent:'b',updated_at:'2026-01-01',result:{summary:'初版计算'}};
+  const view=(status,memory={})=>TaskStory.summary({...subject,status,memory},who);
+  assert.equal(view('assigned').stage,1);
+  assert.match(view('accepted').now,/接单人/);
+  assert.equal(view('in_progress').pct,null);
+  assert.doesNotMatch(view('in_progress').what,/初版/);
+  assert.match(view('delivered').now,/派单人/);
+  assert.equal(view('verified').stage,5);
+  assert.equal(view('verified').what,'初版计算');
+  assert.equal(view('rework').labels[2],'待修改');
+  for(const s of ['expired','rejected']) assert.equal(view(s).stopped,true);
+  const report={kind:'blocker',author:'复核人',text:'缺少数据',next_step:'请补数据'};
+  const stuck=view('in_progress',{report,latest:{kind:'note',text:'收到',ts:'2026-01-02'}});
+  assert.equal(stuck.blocked,true);
+  assert.equal(stuck.what,'缺少数据');
+  assert.equal(stuck.next,'请补数据');
+  assert.equal(view('in_progress',{report:{kind:'progress',percent:0}}).pct,0);
+});
+
+test('desktop can annotate a task between other members and keep the original roles and result', async t=>{
+  const {hub,config}=await setup(t);
+  await hub.open(config);
+  const a=await worker(config,'agents/register',{name:'A'});
+  const b=await worker(config,'agents/register',{name:'B'});
+  const {id}=await worker(config,'tasks',{from:a.id,to:b.id,title:'交叉核对'});
+  const data={id,kind:'note',text:'<img onerror="bad">',agent:b.id,request_id:'desktop-1'};
+  await assert.rejects(hub.act('memory',{...data,id:'../tasks'}));
+  await assert.rejects(hub.act('memory',{...data,kind:'executable'}));
+  await assert.rejects(hub.act('memory',{...data,percent:'0'}));
+  await assert.rejects(hub.act('memory',{...data,kind:'progress',percent:'110'}));
+  await assert.rejects(hub.act('memory',{...data,text:'  '}));
+  assert.equal((await hub.snapshot()).agents.length,2);
+  const entry=await hub.act('memory',data);
+  assert.equal(entry.author,'桌面用户');
+  assert.deepEqual(await hub.act('memory',data),entry);
+  await assert.rejects(hub.act('accept',{id}),/只能/);
+  const path='tasks/'+id+'/transition';
+  for(const to of ['accepted','in_progress']) await worker(config,path,{to,agent:b.id});
+  const changed=once(hub,'changed');
+  const p=await hub.act('memory',{id,kind:'progress',percent:'53',text:'表格已核对',next_step:'复算'});
+  await changed;
+  assert.equal(p.percent,53);
+  await worker(config,path,{to:'delivered',agent:b.id,result:{summary:'最后结果'}});
+  await worker(config,path,{to:'verified',agent:a.id});
+  await assert.rejects(hub.act('memory',{id,kind:'progress',text:'不能改进度'}));
+  const extra=await hub.act('memory',{id,kind:'result',text:'人工复核正确'});
+  const {tasks,events}=await hub.snapshot();
+  assert.equal(tasks[0].memory.latest.id,extra.id);
+  assert.equal(tasks[0].status,'verified');
+  assert.equal(tasks[0].memory.count,3);
+  assert.equal(tasks[0].result.summary,'最后结果');
+  assert.equal(events.filter(e=>e.type==='memory.added').length,3);
 });
 
 test('desktop file claims flag conflicts, respect ownership and release only selected paths', async t => {
