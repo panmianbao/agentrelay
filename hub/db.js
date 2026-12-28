@@ -7,6 +7,7 @@ import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { assertTransition, assertActor } from './state.js';
 import { Journal } from './journal.js';
+import { Claims, projectRoot } from './claims.js';
 
 const now = () => new Date().toISOString();
 const shortId = (p) => `${p}-${randomUUID().slice(0, 8)}`;
@@ -46,10 +47,12 @@ export class Store {
         updated_at TEXT NOT NULL
       );
       CREATE TABLE IF NOT EXISTS claims (
-        path TEXT PRIMARY KEY,
+        path TEXT NOT NULL,
         agent_id TEXT NOT NULL,
         task_id TEXT,
-        claimed_at TEXT NOT NULL
+        claimed_at TEXT NOT NULL,
+        file_key TEXT NOT NULL,
+        project_root TEXT NOT NULL
       );
       CREATE TABLE IF NOT EXISTS team_tasks (
         project_id TEXT NOT NULL,
@@ -65,6 +68,7 @@ export class Store {
         ts TEXT NOT NULL
       );
     `);
+    this.claims = new Claims(this.db);
     this.journal = new Journal(this.db);
     // Local auth token, generated once, never leaves the machine.
     const tokenFile = path.join(dataDir, 'token.txt');
@@ -283,7 +287,7 @@ export class Store {
         // Text-only sessions never acquire files. Do not clear unscoped
         // claims made by an ordinary chat under the same member name.
         const rows = this.db.prepare(
-          'SELECT path FROM claims WHERE agent_id = ? AND (task_id = ? OR (? = 1 AND task_id IS NULL))'
+          'SELECT rowid AS row_id,path FROM claims WHERE agent_id = ? AND (task_id = ? OR (? = 1 AND task_id IS NULL))'
         ).all(agentId, id, extra.expected_last===undefined?1:0);
         this.#release(agentId, rows);
       }
@@ -301,49 +305,41 @@ export class Store {
     return actionable;
   }
 
-  claimFiles(agentId, paths, taskId = null) {
+  claimFiles(agentId, paths, taskId = null, project) {
     return this.#tx(() => {
-      if (!this.getAgent(agentId)) throw new Error('Unknown agent');
+      const agent=this.getAgent(agentId);
+      if (!agent) throw new Error('Unknown agent');
       if (taskId && !this.getTask(taskId)) throw new Error('Unknown task');
-      const claimed = [];
-      const conflicts = [];
-      for (const p of paths) {
-        const holder = this.db.prepare('SELECT * FROM claims WHERE path = ?').get(p);
-        if (holder && holder.agent_id !== agentId) {
-          conflicts.push({ path: p, held_by: holder.agent_id, task_id: holder.task_id, since: holder.claimed_at });
-          continue;
-        }
-        this.db
-          .prepare(`INSERT INTO claims (path, agent_id, task_id, claimed_at) VALUES (?, ?, ?, ?)
-                    ON CONFLICT(path) DO UPDATE SET task_id=excluded.task_id, claimed_at=excluded.claimed_at`)
-          .run(p, agentId, taskId, now());
-        claimed.push(p);
-      }
-      if (conflicts.length) this.#emit('claim.conflict', { agent_id: agentId, conflicts });
-      if (claimed.length) this.#emit('claim.acquired', { agent_id: agentId, paths: claimed, task_id: taskId });
+      if (!Array.isArray(paths)||!paths.length||paths.length>100) throw Error('请填写 1 至 100 个文件路径。');
+      const root=projectRoot(agent.workdir,project);
+      const {claimed,conflicts}=this.claims.acquire(agentId, paths, taskId, root, now());
+      if (conflicts.length) this.#emit('claim.conflict', { agent_id: agentId, conflicts, project_root:root });
+      if (claimed.length) this.#emit('claim.acquired', { agent_id: agentId, paths: claimed, task_id: taskId, project_root:root });
       return { claimed, conflicts };
     });
   }
 
-  releaseFiles(agentId, paths = null) {
+  releaseFiles(agentId, paths = null, project) {
     return this.#tx(() => {
-      const rows = paths
-        ? paths.map((p) => this.db.prepare('SELECT * FROM claims WHERE path = ? AND agent_id = ?').get(p, agentId)).filter(Boolean)
-        : this.db.prepare('SELECT * FROM claims WHERE agent_id = ?').all(agentId);
+      const agent=this.getAgent(agentId);
+      if (!agent) throw new Error('Unknown agent');
+      if (paths && (!Array.isArray(paths)||paths.length>100)) throw Error('文件清单最多 100 行。');
+      const root=projectRoot(agent.workdir,project);
+      const rows=this.claims.owned(agentId,paths,root,project!=null);
       return this.#release(agentId, rows);
     });
   }
 
   #release(agentId, rows) {
-    const released = [...new Set(rows.map((r) => r.path))];
-    const del = this.db.prepare('DELETE FROM claims WHERE path = ? AND agent_id = ?');
-    for (const p of released) del.run(p, agentId);
+    const released = rows.map((r) => r.path);
+    const del = this.db.prepare('DELETE FROM claims WHERE rowid = ? AND agent_id = ?');
+    for (const r of rows) del.run(r.row_id, agentId);
     if (released.length) this.#emit('claim.released', { agent_id: agentId, paths: released });
     return { released };
   }
 
   listClaims() {
-    return this.db.prepare('SELECT * FROM claims ORDER BY path').all();
+    return this.db.prepare('SELECT path,agent_id,task_id,claimed_at,project_root FROM claims ORDER BY path,project_root').all();
   }
 
   addDecision(agentId, text) {

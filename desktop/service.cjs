@@ -362,10 +362,12 @@ class Workspace extends EventEmitter {
       if (input.task && !(await request('tasks')).some(t =>
         t.id === input.task && t.to_agent === self.id && t.status === 'in_progress'
       )) throw new Error('只能关联桌面用户正在处理的任务。');
-      return request('claims', { agent:self.id, paths:files, task_id:input.task || null });
+      return request('claims', { agent:self.id, paths:files, task_id:input.task || null,
+        project_root:input.project_root?.trim() ? required(input.project_root,1024) : undefined });
     }
     if (action === 'release') {
-      const result = await request('claims/release', { agent:self.id, paths:[required(input.id,1024)] });
+      const result = await request('claims/release', { agent:self.id, paths:[required(input.id,1024)],
+        project_root:input.project_root?.trim() ? required(input.project_root,1024) : undefined });
       if (!result.released.length) throw new Error('该文件已释放，或由其他成员占用。');
       return result;
     }

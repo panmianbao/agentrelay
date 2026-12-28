@@ -174,9 +174,10 @@ function filesPage() {
   return title('文件与约定','查看谁在修改哪些文件。占用只做提醒，不会锁住磁盘文件。',
     me?button('claim','声明占用','pin')+button('decide','记录决策','plus','primary'):button('join','加入工作区','users','primary'))+
     '<div class="stack"><section class="panel">'+cap('文件占用',button('conflicts','查看冲突','alert','link'),live.claims.length)+
-    (live.claims.length?live.claims.map(c=>'<div class="claim"><div class="path">'+icon('files',16)+'<code>'+esc(c.path)+'</code></div>'+
+    (live.claims.length?live.claims.map(c=>'<div class="claim"><div class="path">'+icon('files',16)+'<code>'+esc(c.path)+
+      (c.project_root?'<br><small>'+esc(c.project_root)+'</small>':'')+'</code></div>'+
       '<strong>'+esc(who(c.agent_id))+'</strong>'+(c.task_id?button('detail',c.task_id,'tasks','link',c.task_id):time(c.claimed_at))+
-      (me?.id===c.agent_id?button('release','释放','','slim',c.path):'')+'</div>').join(''):
+      (me?.id===c.agent_id?button('release','释放','','slim',JSON.stringify([c.path,c.project_root||''])):'')+'</div>').join(''):
       blank('files','暂无文件占用','成员声明占用后，这里会显示文件路径和负责人。'))+'</section>'+
     '<section class="panel">'+cap('协作决策','',live.decisions.length)+
     (live.decisions.length?live.decisions.slice().reverse().map(d=>'<div class="decision">'+square('note','violet',17)+
@@ -690,11 +691,16 @@ async function click(key,value) {
     case 'claim': {
       const tasks=live.tasks.filter(t=>t.to_agent===me?.id && t.status==='in_progress');
       return form(key,longInput('文件路径','files','例如 src/utils/math.js，每行一个路径',true,4000)+
+        '<label>项目文件夹（可选）<input name="project_root" maxlength="1024" placeholder="例如 D:\\作品\\报名系统"></label>'+
         '<label>关联任务<select name="task"><option value="">不关联</option>'+
         tasks.map(t=>'<option value="'+esc(t.id)+'">'+esc(t.title)+'</option>').join('')+'</select></label>','',
-        '使用项目相对路径，与其他工具保持一致。交付时会释放本任务和未关联任务的占用。');
+        '不同项目有同名文件时，请和其他工具使用相同的项目文件夹。都留空时按当前工作区比较。交付后释放本任务和未关联任务的占用。');
     }
-    case 'release': return form(key,field('确认释放文件',value,true),value);
+    case 'release': {
+      const [file,root]=JSON.parse(value);
+      return form(key,field('确认释放文件',file,true)+(root?field('项目文件夹',root):'')+
+        '<input type="hidden" name="project_root" value="'+esc(root)+'">',file);
+    }
     case 'history':
       if (!live.events.length) return;
       replay=new Player(live,false);

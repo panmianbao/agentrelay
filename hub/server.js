@@ -112,13 +112,13 @@ const routes = [
   ['POST', /^\/api\/claims$/, async (req, res) => {
     const b = await readBody(req);
     if (!b.agent || !Array.isArray(b.paths) || !b.paths.every(p => typeof p === 'string' && p.trim())) return send(res, 400, { error: 'agent and paths[] are required' });
-    send(res, 200, store.claimFiles(b.agent, b.paths, b.task_id ?? null));
+    send(res, 200, store.claimFiles(b.agent, b.paths, b.task_id ?? null,b.project_root));
   }],
   ['POST', /^\/api\/claims\/release$/, async (req, res) => {
     const b = await readBody(req);
     if (!b.agent) return send(res, 400, { error: 'agent is required' });
     if (b.paths != null && !Array.isArray(b.paths)) return send(res, 400, { error: 'Expected paths[]' });
-    send(res, 200, store.releaseFiles(b.agent, b.paths ?? null));
+    send(res, 200, store.releaseFiles(b.agent, b.paths ?? null,b.project_root));
   }],
   ['GET', /^\/api\/claims$/, async (req, res) => send(res, 200, store.listClaims())],
   ['POST', /^\/api\/decisions$/, async (req, res) => {

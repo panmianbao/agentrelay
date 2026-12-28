@@ -52,7 +52,7 @@ const wrap = (fn) => async (args) => {
   try { return ok(await fn(args)); } catch (err) { return fail(err); }
 };
 
-const server = new McpServer({ name: 'agentrelay', version: '0.7.0' });
+const server = new McpServer({ name: 'agentrelay', version: '0.7.1' });
 // A dedicated connector may be restricted to one existing handoff. This
 // reduces exposed context; local processes still share the workspace trust.
 const scope=process.env.RELAY_TASK_ID;
@@ -205,13 +205,14 @@ server.registerTool('deliver_result', {
 
 workspaceTool('claim_files', {
   description: 'Declare advisory ownership of files before editing. Returns claimed paths and conflicts (path already held by another agent). Conflicts are warnings, not hard locks — coordinate via assign_task or the board.',
-  inputSchema: { paths: z.array(z.string()), task_id: z.string().optional() },
-}, wrap(async (a) => hub('POST', '/api/claims', { agent: await ensureRegistered(), paths: a.paths, task_id: a.task_id })));
+  inputSchema: { paths: z.array(z.string()), task_id: z.string().optional(),
+    project_root: z.string().optional().describe('Absolute local project directory for relative paths. Use the same root when releasing. Omit for common workspace paths.') },
+}, wrap(async (a) => hub('POST', '/api/claims', { agent: await ensureRegistered(), paths: a.paths, task_id: a.task_id, project_root:a.project_root })));
 
 workspaceTool('release_files', {
   description: 'Release your file claims (all, or the listed paths). Delivery releases unscoped claims and claims tied to that task.',
-  inputSchema: { paths: z.array(z.string()).optional() },
-}, wrap(async (a) => hub('POST', '/api/claims/release', { agent: await ensureRegistered(), paths: a.paths })));
+  inputSchema: { paths: z.array(z.string()).optional(), project_root: z.string().optional().describe('The original project root. With no paths only release this project if supplied.') },
+}, wrap(async (a) => hub('POST', '/api/claims/release', { agent: await ensureRegistered(), paths: a.paths, project_root:a.project_root })));
 
 workspaceTool('log_decision', {
   description: 'Record a long-lived collaboration decision (e.g. "API format fixed to X") for the dashboard and local API. Context is not shared between agents — decisions are.',

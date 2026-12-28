@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, readFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawn } from 'node:child_process';
@@ -26,6 +27,47 @@ function setup(t) {
   const assign = title => store.createTask({ from, to, title }).id;
   return { store, from, to, assign, events, dir };
 }
+
+test('claim identity follows the local filesystem, keeps display names, and never releases another project', t => {
+  const {store,from,to,dir} = setup(t);
+  const one=join(dir,'one'),two=join(dir,'two');
+  for (const base of [one,two]) {
+    mkdirSync(join(base,'src'),{recursive:true});
+    writeFileSync(join(base,'src','example.js'),'fixture');
+  }
+  const same=existsSync(join(one,'src','EXAMPLE.js'));
+  if (!same) writeFileSync(join(one,'src','EXAMPLE.js'),'distinct');
+  const first='src\\example.js';
+  assert.deepEqual(store.claimFiles(from,[first,'./src/example.js','src/tmp/../example.js'],null,one).claimed,[first]);
+  assert.equal(store.claimFiles(to,[join(one,'src','example.js')]).conflicts.length,1);
+  assert.equal(store.claimFiles(to,['src/EXAMPLE.js'],null,one).conflicts.length,same?1:0);
+  if (!same) store.releaseFiles(to);
+  assert.deepEqual(store.claimFiles(from,[first],null,two).claimed,[first]);
+  assert.equal(store.listClaims().length,2);
+  assert.deepEqual(store.releaseFiles(to,[first],one).released,[]);
+  assert.deepEqual(store.releaseFiles(from,[same?'src/EXAMPLE.js':'./src/example.js'],one).released,[first]);
+  assert.equal(store.claimFiles(to,[first],null,one).claimed.length,1);
+  assert.equal(store.claimFiles(to,[first],null,two).conflicts.length,1);
+  assert.equal(store.releaseFiles(from,null,one).released.length,0);
+  assert.equal(store.releaseFiles(from,null,two).released.length,1);
+  assert.equal(store.listClaims().length,1);
+  assert.throws(()=>store.claimFiles(from,['ok','//private/share/a']));
+  assert.throws(()=>store.claimFiles(from,['ok'],null,'bad'));
+  assert.equal(store.listClaims().length,1);
+});
+
+test('upgrade retains legacy claims for both owners without merging their releases', t => {
+  const dir=tempData(), db=new DatabaseSync(join(dir,'relay.db'));
+  db.exec("CREATE TABLE claims(path TEXT PRIMARY KEY, agent_id TEXT NOT NULL, task_id TEXT, claimed_at TEXT NOT NULL);"+
+    "INSERT INTO claims VALUES('x.js','first',NULL,'t1'),('./x.js','second',NULL,'t2')");
+  db.close();
+  const store=new Store(dir);
+  t.after(()=>{store.db.close();cleanup(dir);});
+  assert.deepEqual(store.listClaims().map(x=>x.agent_id),['second','first']);
+  const third=store.registerAgent({name:'Third'}).id;
+  assert.equal(store.claimFiles(third,['sub/../x.js']).conflicts.length,1);
+  assert.equal(store.listClaims().length,2);
+});
 
 test('delivery preserves claims for other tasks and notifies only after commit', t => {
   const { store, from, to, assign, events } = setup(t);
