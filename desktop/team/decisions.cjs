@@ -2,6 +2,7 @@
 // The language model decides substance and routing. The host validates the
 // decision, owns the state machine, and never gives the model a generic API.
 const {addFile}=require('./product.cjs');
+const {directions}=require('./inspection.cjs');
 const word=(maxLength=2000)=>({type:'string',minLength:1,maxLength});
 const option=(...values)=>({type:'string',enum:values});
 const list=(items,minItems,maxItems)=>({type:'array',items,minItems,maxItems});
@@ -87,7 +88,7 @@ function decision(role,data,guard=()=>{}){
     }
     return {recorded:true,next:'请结束这一轮。'};
   }
-  return {toolset,call,directions:policy+'\n'+guidance[role]+
+  return {toolset,call,directions:policy+'\n'+guidance[role]+'\n'+directions(data)+
     (data.criteria?'\ncriteria 列出最终交付的必备文件名、类型、列名和核对数字。拆分时分配核对工作，整合时按原名逐一交付，在文件中明确写出数字标签和总数，验收时对照实际文件。':'')+
     (data.changes?.length?'\nchanges 是按时间排列的要求变更。它优先于旧数据、原计划和旧验收条件。后来的变更优先，逐项检查所有受影响的数字和文件。':''),
     prompt:'请完成本轮工作并提交决定。实际资料在 read_project 中。',

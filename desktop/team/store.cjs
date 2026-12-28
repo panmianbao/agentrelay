@@ -85,6 +85,8 @@ function summary(j){
     root:j.root.id,review:j.root.review,passes:j.root.passes,question:j.question,round:j.root.round,
     changes:j.changes||[],drafts:j.drafts?.length||0,reviewer:j.reviewer||j.leader,
     requirements:j.requirements,criteria:j.criteria,checks:j.checks,saved:j.saved,contentPassed:j.root.phase==='verified',
+    audit:j.audit?.mode==='parts'?{total:j.audit.count,done:j.audit.done.map(({name,start,end,report})=>({name,start,end,report})),
+      cross:j.audit.cross,canShorten:j.root.phase==='reviewing'&&!j.question}:undefined,
     steps:j.steps.map((s,i)=>{
       const u=j.plan.units[i];
       return {title:u.title,why:s.change||u.why,owner:s.owner,acceptance:u.acceptance,needs:u.needs,

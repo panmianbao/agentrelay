@@ -111,6 +111,87 @@ async function setup(t,answer=reply,transports={}){
   };
   return {hub,pickup,team,profile,config,run,history,http,api:hub.connection(),connect,tool};
 }
+
+function longProduct(){
+  const note='<html><body>读书会，19 人，预留 2 席，共 21 席。';
+  const end='</body></html>';
+  return {...result,files:[
+    {name:'notice.html',text:note+'席'.repeat(38120-note.length-end.length)+end},
+    {name:'details.txt',text:'人'.repeat(38000)},{name:'notes.md',text:'组'.repeat(30000)}
+  ]};
+}
+for(const driver of ['dsh','qwenwork']){
+  test(driver+' checks all 106120 characters via bounded turns then reconciles the evidence',timeout,async t=>{
+    const source=longProduct();
+    let interrupt=driver==='dsh';
+    const s=await setup(t,(who,prompt)=>{
+      const v=parse(prompt);
+      if(v.available)return plan(driver,driver);
+      if(v.task)return work('8+6+5+2=21');
+      if(v.delivery)return ok;
+      if(!v.product)return source;
+      if(interrupt&&v.inspection?.index===2){interrupt=false;throw Error('dsh-turn');}
+      return ok;
+    });
+    await s.connect(driver);
+    const j=await s.run(driver,[driver]);
+    if(driver==='dsh'){
+      assert.equal(j.stage,'failed');assert.equal(j.audit.done.length,1);
+      s.team.attach();
+      await s.team.act('resume',{id:j.id});await s.team.active?.promise;
+    }
+    const finished=s.team.ctx.jobs.get(j.id);
+    assert.equal(finished.stage,'done',finished.message);
+    assert.equal(finished.audit.count,3);
+    assert.equal(finished.audit.done.length,3);
+    assert.equal(finished.audit.cross,ok.report);
+    assert.equal(finished.audit.done.reduce((n,r)=>n+r.end-r.start,0),106120);
+    const parts=s.history.filter(h=>h.view.inspection?.mode==='part');
+    assert.equal(parts.filter(h=>h.view.inspection.index===1).length,1);
+    assert.equal(s.history.filter(h=>h.view.available).length,1);
+    for(const f of source.files){
+      const part=parts.find(p=>p.view.inspection.name===f.name);
+      assert.equal(part.view.product.files[0].text,f.text);
+      assert.equal(await fs.readFile(join(s.team.folder(j.id),f.name),'utf8'),f.text);
+    }
+    assert.equal(s.history.at(-1).view.inspection.mode,'join');
+    assert.equal(s.history.at(-1).view.inspection.checks.length,3);
+    assert.ok(s.history.every(x=>x.prompt.length<=98000));
+    assert.equal(s.pickup.channels.status()[driver].remaining,12-s.history.length);
+  });
+}
+test('a rejected long passage returns to merge without resending the entire old draft',timeout,async t=>{
+  let count=0;
+  const s=await setup(t,(_who,prompt)=>{
+    const v=parse(prompt);
+    if(v.available)return plan('dsh','dsh');
+    if(v.task)return work('8+6+5+2=21');
+    if(v.delivery)return ok;
+    if(!v.product)return ++count===1?longProduct():result;
+    if(v.inspection?.index===2)return bad;
+    return ok;
+  });
+  await s.connect('dsh');
+  const j=await s.run('dsh',['dsh']);
+  assert.equal(j.stage,'done',j.message);
+  assert.equal(j.root.passes,1);
+  assert.equal(j.audit.mode,'whole');
+  const retry=s.history.find(h=>h.view.previous?.files);
+  assert.ok(retry.view.previous.files.every(f=>!f.text&&f.sha256));
+  assert.match(retry.view.revision.changes,/details\.txt/);
+  assert.equal(j.product.files.length,1);assert.equal(j.product.files[0].name,'通知.md');
+});
+test('the local byte budget includes JSON escaping and preserves every UTF-16 character across pieces',()=>{
+  const {fits,sections}=require('../desktop/team/inspection.cjs');
+  const text='正文"\\\n🙂'.repeat(5100);
+  const view={requirement:'检查单文件',plan:plan('ollama','ollama'),product:{...result,files:[{name:'a.md',text,sha256:'fixture'}]}};
+  const {parts,assemble}=sections('ollama',view);
+  assert.ok(parts.length>3);
+  assert.ok(parts.every(p=>fits('ollama',p)));
+  assert.equal(parts.map(p=>p.product.files[0].text).join(''),text);
+  assert.ok(parts.every(p=>!/[\ud800-\udbff]$/.test(p.product.files[0].text)));
+  assert.ok(fits('ollama',assemble(parts.map(p=>({...p.inspection,report:'检查完成'.repeat(360)})))));
+});
 async function eventually(fn){
   for(let i=0;i<210;i++){const result=await fn();if(result)return result;await delay(35);}
   throw Error('No expected change');

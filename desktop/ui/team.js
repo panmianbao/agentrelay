@@ -96,7 +96,7 @@ function createTeamBoard({current,events,visible,sync,toast,problem}){
       (member('qwenwork')||member('dsh')?' 千问办公或 DeepSeek Harness 可能消耗额度或余额，返工和检查也会计轮。':'')+
       (options.members.some(id=>source().channels?.[id]?.mode==='chat')?' 接班时的工作和验收共用这条聊天，请保持聊天运行。':'')+
       (options?.members.length===1?' 只有一位成员，会分轮执行和检查。':'')+
-      ' 只生成文字和文件，不会自动执行程序。</div></div>'+
+      ' 较长文件会分段验收，每段各用一轮。只生成文字和文件，不会自动执行程序。</div></div>'+
       '<div class="crew-actions"><div class="buttons">'+button('team-save','记住这组选择','pin','link','',!owner()||busy)+
       '<small>开始时也会保存</small></div>'+button('team-start',busy?'启动中…':'开始自动分工','play','primary','',!owner()||busy||!!source().busy)+'</div>'+
       '<p class="crew-tip">参与这个项目无需开启额外接单。想让 AI 在项目外接收其他成员派来的任务，请到「接入工具」单独开启。</p>';
@@ -124,6 +124,9 @@ function createTeamBoard({current,events,visible,sync,toast,problem}){
       (rules.length?'<p>要核对的内容　'+esc(rules.join(' · '))+'</p>':'')+
       (report?'<details data-open="checks"'+(fail?' open':'')+'><summary>程序检查了什么</summary>'+
         report.items.map(x=>'<p>'+esc(x.ok?'已核对　'+x.label:'待修改　'+x.detail)+'</p>').join('')+'</details>':'')+
+      (j.audit?'<details data-open="segments"><summary>分段复核已通过 '+j.audit.done.length+' / '+j.audit.total+' 段 · '+
+        (j.audit.cross?'整体已核对':'等待整体核对')+'</summary>'+j.audit.done.map(p=>'<p><b>'+esc(p.name)+
+        '　'+(p.start+1)+'–'+p.end+'</b><br>'+esc(p.report)+'</p>').join('')+'</details>':'')+
       '<small>请你确认文风和资料真实性。程序只核对列出的条件，不运行生成的代码。</small></div>';
   }
   const manifest=j=>'<details data-open="request" class="crew-extra"><summary>我的原始需求</summary><p class="team-pre">'+esc(j.brief)+'</p></details>';
@@ -171,7 +174,8 @@ function createTeamBoard({current,events,visible,sync,toast,problem}){
       '<div class="crew-notice'+(held?' held':'')+'"><div role="status">'+icon(held?'alert':done?'done':'activity',18)+esc(j.message)+'</div>'+
       (j.question?'<textarea id="team-reply" rows="2" maxlength="2000" placeholder="在这里补充资料…" aria-label="补充资料">'+esc(answer)+'</textarea>':'')+
       (done?'':held&&j.contentPassed?button('team-saveCopy','重新保存一份','files','primary slim',j.id,busy||!!inactive):
-      held?button('team-resume',j.question?'补充并继续':'继续处理','play','primary slim',j.id,busy||!!inactive):
+      held?button('team-resume',j.question?'补充并继续':j.audit?.canShorten?'继续分段检查':'继续处理','play','primary slim',j.id,busy||!!inactive)+
+        (j.audit?.canShorten?button('team-shorten','缩短后重新整合','note','slim',j.id,busy||!!inactive):''):
         button('team-pause','暂停','pause','slim',j.id,busy))+'</div>'+
       (held?j.members.filter(id=>ChannelView.handles(id)&&!source().channels?.[id]?.ready&&
         (id===j.leader||!j.steps.length||j.steps.some(s=>s.owner===id&&s.phase!=='verified')))
@@ -284,7 +288,7 @@ function createTeamBoard({current,events,visible,sync,toast,problem}){
         await window.relay.team('preferences',options);toast('下次建项目会沿用这组选择。');return;
       }
       const result=key==='team-start'?await window.relay.team('start',{...options,brief,requirements}):
-        await window.relay.team(key.slice(5),{id,answer});
+        await window.relay.team(key==='team-shorten'?'resume':key.slice(5),{id,answer,shorten:key==='team-shorten'});
       if(mark!==epoch)return;
       selected=result.id;newProject=false;answer='';
       if(key==='team-start'){brief='';requirements={};}

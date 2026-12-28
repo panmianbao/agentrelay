@@ -155,6 +155,10 @@ class Team extends EventEmitter{
       }else{
         job=existing;
         if(!['paused','waiting','failed'].includes(job.stage))throw Error('该项目无需继续。');
+        if(fields.shorten===true){
+          if(job.audit?.mode!=='parts'||job.root.phase!=='reviewing'||job.question)throw Error('当前无需重新整合。');
+          job.shorten=true;
+        }
         if(job.question){
           if(!validText(fields.answer,2000))throw Error('请先补充缺少的信息，最多 2000 字。');
           job.replies.push({...job.question,answer:fields.answer.trim(),id:newID()});

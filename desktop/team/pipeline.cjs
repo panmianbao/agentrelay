@@ -7,6 +7,7 @@ const {providers,available}=require('./roster.cjs');
 const {isDeepStrictEqual:same}=require('node:util');
 const {instructions,changesFor,sync}=require('./revisions.cjs');
 const {contract,checkProduct}=require('./acceptance.cjs');
+const {mergeInput,inspect}=require('./inspection.cjs');
 
 const name=id=>providers[id].name;
 const last=h=>h.material??h.entries.at(-1)?.id;
@@ -159,9 +160,18 @@ async function run({job:j,request,guard,save,log,progress,invoke,output}){
     const view=final?{...base(),plan,approved,product:j.product,notes:shortNotes(h),previous:s.review,history:trace(h.entries)}:
       {...base(slot),scope:{...unit,owner:s.owner,brief:h.task.description},slot,
         delivery:h.task.result,records:shortNotes(h),history:trace(h.entries),previous:s.review,round:s.round};
-    const failed=final&&!j.checks.ok;
-    const r=failed?{verdict:'rework',report:'程序检查未通过。未交给 AI 放行。',
-      changes:j.checks.errors.join('。').slice(0,1450)}:await decisions(final?'final':'review',view,s,slot);
+    let r;
+    if(final&&!j.checks.ok){
+      r={verdict:'rework',report:'程序检查未通过。未交给 AI 放行。',changes:j.checks.errors.join('。').slice(0,1450)};
+    }else if(final&&j.shorten){
+      r={verdict:'rework',report:'用户选择缩短后再整合。',changes:'保留要求和全部必备文件，删除冗余内容，尽量将总篇幅缩短一半后重新提交。'};
+    }else if(final){
+      r=await inspect({job:j,view,save,progress,review:data=>decisions('final',data,s),
+        current:async()=>{
+          const fresh=await history(s,slot);
+          if(last(fresh)!==last(h)||fresh.task.status!=='delivered')throw Error('changed');
+        }});
+    }else r=await decisions('review',view,s,slot);
     guard();
     const now=await history(s,slot);
     if(last(now)!==last(h)||now.task.status!=='delivered')throw Error('changed');
@@ -170,6 +180,7 @@ async function run({job:j,request,guard,save,log,progress,invoke,output}){
     const after=await move(s,slot,now,passed?'verified':'rework',final?judge:lead,
       {reason:passed?r.report:r.changes});
     rememberReview(s,slot,after);
+    if(final)delete j.shorten;
     await request('tasks/'+s.id+'/memory',{agent:final?judge:lead,kind:'note',
       text:(passed?'验收通过。':'需要修改。')+r.report,request_id:'review-'+last(now)});
   }
@@ -257,10 +268,10 @@ async function run({job:j,request,guard,save,log,progress,invoke,output}){
     if(master.task.status==='in_progress'){
       root.round++;
       progress('merging',name(leader)+' 正在把已通过的 '+j.steps.length+' 项内容合成完整作品。');
-      const product=await decisions('merge',{...base(),plan,approved,notes:shortNotes(master),
-        previous:j.product,revision:root.review},root);
+      const product=await decisions('merge',mergeInput(leader,{...base(),plan,approved,notes:shortNotes(master),
+        previous:j.product,revision:root.review}),root);
       validateFiles(product.files);j.product=product;
-      delete j.saved;delete j.checks;
+      delete j.saved;delete j.checks;delete j.audit;delete j.shorten;
       root.delivery={summary:product.summary,verification:product.verification,changed_files:product.files.map(f=>f.name)};
       save();
       master=await move(root,0,master,'delivered',lead,{result:root.delivery});
