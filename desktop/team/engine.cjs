@@ -72,7 +72,7 @@ class Team extends EventEmitter{
     if(ctx&&Array.isArray(data.tasks))ctx.completed(data.tasks);
     const projects=ctx?[...ctx.jobs.values()].sort((a,b)=>b.updated.localeCompare(a.updated)).map(summary):[];
     return {...data,team:{projects,busy:this.active?.job.id,channels:data.auto?.channels,problem:!ctx||ctx.broken?messages.storage:
-      data.teamVersion!==1?'当前服务版本较早，请升级本机服务后再使用自动分工。':ctx.problem}};
+      data.teamVersion!==2?'当前服务版本较早，请升级本机服务后再使用自动分工。':ctx.problem}};
   }
   folder(id){
     const j=this.require().jobs.get(id);
@@ -117,7 +117,7 @@ class Team extends EventEmitter{
       }
       const state=await this.hub.snapshot(Number.MAX_SAFE_INTEGER);
       if(ctx!==this.ctx)throw Error(messages.changed);
-      if(state.teamVersion!==1)throw Error('请先升级本机服务。');
+      if(state.teamVersion!==2)throw Error('请先升级本机服务。');
       // Bind this run to the current consent. A reconnect cannot silently
       // redirect documents to another account or another personal chat.
       const stamps={};

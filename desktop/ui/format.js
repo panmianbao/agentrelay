@@ -8,7 +8,7 @@ const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({
 const statusLabels = {
   assigned:['待认领','violet'], accepted:['已认领','blue'], in_progress:['进行中','blue'],
   delivered:['待验收','gold'], verified:['已验收','green'], rework:['待返工','red'],
-  rejected:['已拒绝','gray'], expired:['已超时','gray'],
+  rejected:['已拒绝','gray'], expired:['已超时','gray'],superseded:['旧版本','gray'],
   idle:['无新待办','gray'], busy:['有未交付任务','blue'], pending:['有待办','gold']
 };
 const actions = {
@@ -24,6 +24,7 @@ const eventLabels = {
   'task.in_progress':['开始处理','activity','blue'], 'task.delivered':['交付结果','archive','gold'],
   'task.verified':['验收通过','done','green'], 'task.rework':['退回返工','back','red'],
   'task.rejected':['拒绝任务','close','gray'], 'task.expired':['任务超时','clock','gray'],
+  'task.superseded':['换用新版本','note','gray'],
   'claim.acquired':['占用文件','pin','blue'], 'claim.released':['释放文件','files','green'],
   'claim.conflict':['文件冲突','alert','red'], 'decision.logged':['记录决策','note','violet']
 };
@@ -65,6 +66,7 @@ function labelFor(e) {
   if (e.type==='memory.added') {
     const kind=e.payload?.kind;
     return {progress:['更新进度','activity','blue'],note:['补充说明','note','violet'],
+      memo:['仅作备注','note','gray'],change:['变更要求','note','gold'],
       blocker:['遇到困难','alert','red'],result:['补充结果','archive','green']}[kind] || eventLabels[e.type];
   }
   return Object.hasOwn(eventLabels,e.type) ? eventLabels[e.type] : [e.type,'activity','gray'];
@@ -83,6 +85,7 @@ function describe(e,names) {
     case 'decision.logged': return who(p.agent_id)+' · '+p.text;
     case 'task.delivered': return who(p.by)+' · '+(p.result?.summary || p.title);
     case 'task.expired': return (p.title || p.id)+' · 未及时认领';
+    case 'task.superseded': return (p.title || p.id)+' · 已按最新要求重新派发';
     default: return [p.by && who(p.by),p.title || p.id,['task.rejected','task.rework'].includes(e.type) && p.reason].filter(Boolean).join(' · ');
   }
 }

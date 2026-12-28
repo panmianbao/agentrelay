@@ -125,6 +125,11 @@ async function api(port, token, path, body) {
   if (res.status === 401) throw new Error('工作区令牌已变更，请重新连接。');
   if (!res.ok && path.endsWith('/memory')) {
     if (res.status===404) throw new Error('当前服务版本较早，请升级服务后再补充记录。');
+    if (res.status===400 && body?.kind==='change') {
+      const reason=String((await res.json().catch(()=>({}))).error||'');
+      if(reason.startsWith('项目已经结束'))throw Error('项目已结束，原成果会保留。请到自动分工页选择「按原要求新建一版」，或只添加备注。');
+      if(reason.startsWith('变更已很多'))throw Error('变更过多，请整理最新要求后新建项目。');
+    }
     if (res.status===400) throw new Error('这条记录未保存。请核对任务阶段、内容和进度，再重试。');
   }
   if (!res.ok) throw new Error('操作未完成，任务状态可能已更新。请刷新后重试。');
@@ -325,7 +330,7 @@ class Workspace extends EventEmitter {
     let note;
     if (action==='memory') {
       if (typeof input.id!=='string' || !/^task-[\w-]{1,64}$/.test(input.id)) throw new Error('请核对任务编号。');
-      if (!['progress','blocker','note','result'].includes(input.kind)) throw new Error('请选择记录类别。');
+      if (!['progress','blocker','note','memo','change','result'].includes(input.kind)) throw new Error('请选择记录类别。');
       note={kind:input.kind,text:required(input.text)};
       if (input.next_step?.trim()) note.next_step=required(input.next_step,400);
       if (input.percent!=null && input.percent!=='') {

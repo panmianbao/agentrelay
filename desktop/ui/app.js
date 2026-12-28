@@ -532,6 +532,10 @@ async function act(action,data) {
     $('modal').close();
     await sync();
     if (action==='memory') {
+      if(data.kind==='change'){
+        toast('已记下变更。下次整合与验收会按新要求核对。');
+        if(page==='team')return;
+      }
       if (live.tasks.some(t=>t.id===data.id)) detail(data.id);
       return;
     }
@@ -631,11 +635,14 @@ async function click(key,value) {
       journalView.limit+=10;
       return detail(detailId,true);
     }
+    case 'change':
     case 'memory': {
       const task=live.tasks.find(t=>t.id===value);
       if (!task) throw new Error('请刷新后重试。');
-      modal('补充记录',memoryEditor(task),button('detail','返回任务','','',value)+
+      const finished=task.team&&live.team?.projects.some(p=>p.id===task.team.id&&p.stage==='done');
+      modal('补充记录',memoryEditor(task,finished),button('detail','返回任务','','',value)+
         '<button class="btn primary" type="submit">保存并共享</button>','memory');
+      if(key==='change'&&!finished)$('note-kind').value='change';
       return;
     }
     case 'share-task': {

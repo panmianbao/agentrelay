@@ -130,7 +130,8 @@ function createTeamBoard({current,events,visible,sync,toast,problem}){
       '<div class="crew-by">'+esc(label(s.owner))+a+'</div><p>'+esc(description)+'</p>'+
       '<div class="crew-links"><details data-open="unit'+i+'"><summary>为什么这样分</summary><p>'+esc(s.why)+'</p>'+
       '<b>怎样算做好</b><p>'+esc(s.acceptance)+'</p></details>'+
-      (s.id?button('detail','看工作记录','right','link',s.id):'')+'</div>'+
+      (s.id?button('detail','看工作记录','right','link',s.id):'')+
+      (s.id&&j.stage!=='done'&&j.stage!=='exporting'?button('change','调整这项要求','note','link',s.id):'')+'</div>'+
       (s.passes?revisions(s.id,i):'')+'</div></article>';
   }
   function project(j){
@@ -149,7 +150,11 @@ function createTeamBoard({current,events,visible,sync,toast,problem}){
         (id===j.leader||!j.steps.length||j.steps.some(s=>s.owner===id&&s.phase!=='verified')))
         .map(id=>button('channelSetup','重新连接 '+label(id),'connect','link',id)).join(''):'')+
       (held&&j.review?.changes?'<p>总验收意见　'+esc(j.review.changes)+'</p>':'')+
-      (j.passes?revisions(j.root,'root'):'')+manifest(j)+'</section>'+
+      (j.passes?revisions(j.root,'root'):'')+manifest(j)+
+      (j.changes?.length?'<details class="crew-extra" data-open="changes" open><summary>要求已更新 '+j.changes.length+' 次</summary>'+
+        j.changes.map(x=>'<p><b>'+esc(x.author)+' · 影响第 '+esc(x.affects.join('、'))+' 项</b><br>'+esc(x.text)+'</p>').join('')+'</details>':'')+
+      (done?button('team-edition','按原要求新建一版','plus','link',j.id,busy||!!source().busy):
+        j.root&&j.stage!=='exporting'?button('change','调整整个项目的要求','note','link',j.root):'')+'</section>'+
       (done?'<section class="panel team-result"><div class="between"><h2>'+icon('done',20)+' 最终成果</h2>'+
         '<div class="buttons">'+button('team-copy','复制正文','copy','slim',j.id)+button('team-folder','打开成果文件夹','files','primary',j.id)+'</div></div>'+
         '<p class="team-pre">'+esc(j.result.summary)+'</p><div class="crew-files">'+j.result.files.map(f=>'<span>'+icon('files',15)+esc(f)+'</span>').join('')+'</div>'+
@@ -218,6 +223,14 @@ function createTeamBoard({current,events,visible,sync,toast,problem}){
   async function act(key,id){
     if(busy)return;
     if(key==='team-new'||key==='team-show')return show(id);
+    if(key==='team-edition'){
+      const j=pick();
+      if(!j||j.id!==id||j.stage!=='done')throw Error('请先选中已完成的项目。');
+      if(brief.trim())throw Error('新建项目里还有草稿，先保留或清空草稿后再试。');
+      const next=[j.brief,...(j.changes||[]).map(x=>'后续更正　'+x.text)].join('\n');
+      if(next.length>9900)throw Error('变更较多，请整理最终要求后新建。');
+      brief=next+'\n';show('');$('team-brief').focus();return;
+    }
     if(key==='team-example'){
       const el=$('team-brief');
       if(el.value.trim())throw Error('需求框已有内容，示例不会覆盖你的文字。');

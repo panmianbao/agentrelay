@@ -165,14 +165,15 @@ server.registerTool('read_task_memory', {
 server.registerTool('append_task_memory', {
   description: 'Append a visible local record to one task as yourself. Use note for shared facts or decisions, progress during in_progress, blocker for a problem, result for supplemental outcomes. All members can read these. Do not include secrets or private chat. Does not change status, submit or verify. Only the worker can deliver_result.',
   inputSchema: {
-    task_id:taskId, kind:z.enum(['note','progress','blocker','result']),
+    task_id:taskId, kind:(scope ? z.enum(['note','progress','blocker','result']) :
+      z.enum(['note','memo','progress','blocker','result','change'])).describe('memo is informational only. For active team projects use change only for a confirmed new requirement. It invalidates affected work and dependents.'),
     text:z.string().min(1).max(2000), percent:z.number().int().min(0).max(100).optional().describe('Optional actual reported percentage for progress only. Never guess.'),
     next_step:z.string().min(1).max(400).optional(),
     request_id:z.string().regex(/^[a-zA-Z0-9_.:-]{1,100}$/).optional().describe('Optional unique key per member and task. Reuse the same key only for retries of the same entry.')
   },
 }, wrap(async ({task_id,...body})=>{
   const agent=await ensureRegistered();
-  return hub('POST','/api/tasks/'+task_id+'/memory',{...body,agent});
+  return hub('POST','/api/tasks/'+task_id+'/memory',{...body,agent,informational:!!scope});
 }));
 
 server.registerTool('update_task', {

@@ -83,6 +83,7 @@ function summary(j){
   return {id:j.id,brief:j.brief,title:j.plan?.title||j.brief.slice(0,56),goal:j.plan?.goal,stage:j.stage,
     updated:j.updated,created:j.created,message:j.message,leader:j.leader,members:j.members,models:j.models,
     root:j.root.id,review:j.root.review,passes:j.root.passes,question:j.question,round:j.root.round,
+    changes:j.changes||[],drafts:j.drafts?.length||0,
     steps:j.steps.map((s,i)=>{
       const u=j.plan.units[i];
       return {title:u.title,why:s.change||u.why,owner:s.owner,acceptance:u.acceptance,needs:u.needs,

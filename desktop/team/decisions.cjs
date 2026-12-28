@@ -87,7 +87,9 @@ function decision(role,data,guard=()=>{}){
     }
     return {recorded:true,next:'请结束这一轮。'};
   }
-  return {toolset,call,directions:policy+'\n'+guidance[role],prompt:'请完成本轮工作并提交决定。实际资料在 read_project 中。',
+  return {toolset,call,directions:policy+'\n'+guidance[role]+
+    (data.changes?.length?'\nchanges 是按时间排列的要求变更。它优先于旧数据、原计划和旧验收条件。后来的变更优先，逐项检查所有受影响的数字和文件。':''),
+    prompt:'请完成本轮工作并提交决定。实际资料在 read_project 中。',
     result:()=>answer};
 }
 module.exports={decision,validatePlan,check};

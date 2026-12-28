@@ -27,7 +27,7 @@ function journalList(events,who,display) {
     if (!display.filter) return true;
     if (display.filter==='results') return e.type==='task.delivered' || e.type==='memory.added' && e.payload.kind==='result';
     if (display.filter==='updates') return e.type==='memory.added' && ['progress','blocker'].includes(e.payload.kind);
-    return e.type==='memory.added' && e.payload.kind==='note';
+    return e.type==='memory.added' && ['note','memo','change'].includes(e.payload.kind);
   }).reverse();
   const remaining=filtered.length-display.limit;
   return '<div class="journal-top between"><h3>大家的记录 <small>· 最新在前</small></h3>'+
@@ -64,8 +64,11 @@ function taskSummary(t,who) {
     '</div></section>';
 }
 
-function memoryEditor(t) {
+function memoryEditor(t,finished=false) {
   const kinds=Object.entries(TaskStory.kinds).filter(([kind])=>{
+    if(kind==='memo')return !!t.team;
+    if(kind==='change')return !!t.team&&!finished;
+    if(kind==='note'&&t.team)return false;
     if (kind==='progress') return t.status==='in_progress';
     if (kind==='blocker') return ['assigned','accepted','in_progress','rework'].includes(t.status);
     return true;
@@ -78,6 +81,8 @@ function memoryEditor(t) {
     '<label id="pct-field" hidden>实际进度（可不填）<input name="percent" type="number" min="0" max="100" step="1" disabled placeholder="0 到 100"></label></div>'+
     longInput('内容','text','例如，表格已核对，发现有两条重复报名。',true,2000,4)+
     longInput('下一步（可不填）','next_step','谁还要做什么？',false,400,2)+
-    '<small>'+(t.pickup?.state==='waiting'?'请选择「补充说明」。保存后 AI 会自动读这条说明并继续工作。':
+    '<small>'+(t.team?(finished?'项目已完成，备注会保留。想修改成果，请从项目页按原要求新建一版。':
+      '「仅作备注」不会触发重做。「变更要求」会在本轮结束后重做'+(t.team.slot?'本项和依赖它的工作':'全部分工')+'，再整合验收。已暂停的项目需要点继续。'):
+    t.pickup?.state==='waiting'?'请选择「补充说明」。保存后 AI 会自动读这条说明并继续工作。':
     '只会新增一条记录。确认交付或验收，请使用任务页上的对应按钮。')+'</small>';
 }

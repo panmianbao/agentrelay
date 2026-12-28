@@ -312,3 +312,64 @@ test('diagnostic errors and interrupted conversations do not leak provider outpu
   assert.equal(JSON.stringify(s.team.decorate(snapshot).team).includes('secret'),false);
   assert.equal(s.runs.length,1);
 });
+
+for(const timing of ['child','merge','final','memo','independent','global']){
+  test('project requirements are checked across every slot at '+timing,testOptions,async t=>{
+    const seen=[], marker='更正：加三位志愿者，请调整为 24 席，之前的数据已作废。';
+    let old, changed=false, root, reviewed=false;
+    const inject=async id=>{
+      changed=true;
+      const note={id,kind:timing==='memo'?'memo':timing==='child'?'note':'change',text:marker,request_id:'user-change'};
+      const event=await s.hub.act('memory',note);
+      const retry=await s.hub.act('memory',note);
+      assert.equal(event.id,retry.id);
+      assert.equal(event.kind,timing==='memo'?'memo':'change');
+    };
+    const s=await setup(t,async r=>{
+      if(r.role==='worker'){
+        const {task}=await r.call('read_task_memory');
+        seen.push([task.team.slot,task.id,task.description]);
+        if(task.team.slot===1)old??=task.id;
+        if(timing==='child'&&task.team.slot===2&&!changed)await inject(old);
+        await r.call('update_task',{action:'accept'});
+        await r.call('update_task',{action:'start'});
+        const next=task.description.includes(marker);
+        return r.call('deliver_result',{summary:next?'共 24 席':'共 21 席',verification:'核算席位'});
+      }
+      const v=await r.call('read_project');
+      if(r.role==='plan')return r.call('submit_plan',plan('codex','codex',timing==='independent'?[]:[1]));
+      if(r.role==='review')return r.call('review_delivery',pass);
+      root=r.task.id;
+      if(!changed && (timing===r.role || (r.role==='final'&&['independent','global','memo'].includes(timing))))
+        await inject(timing==='global'||timing==='memo'?root:old);
+      const seats=v.changes.length?24:21;
+      if(r.role==='merge'){
+        assert.equal(v.approved[0].delivery.summary,'共 '+seats+' 席');
+        return r.call('submit_product',{...product,summary:'共 '+seats+' 席',document:'共 '+seats+' 席'});
+      }
+      if(v.changes.length){
+        reviewed=true;
+        assert.equal(v.changes[0].text,marker);
+        assert.equal(v.product.document,'共 24 席');
+      }
+      return r.call('review_delivery',pass);
+    },async()=>({codex:true}));
+    const j=await s.run({brief:'请按原先的 21 席写入场通知。'});
+    assert.equal(j.stage,'done',j.message);
+    assert.ok(changed);
+    const memo=timing==='memo';
+    assert.equal(j.product.document,memo?'共 21 席':'共 24 席');
+    assert.equal(reviewed,!memo);
+    assert.equal(seen.length,memo?2:timing==='independent'?3:4);
+    assert.equal((await s.api('tasks/'+old+'/memory')).task.result.summary,'共 21 席');
+    if(!memo){
+      assert.notEqual(old,j.steps[0].id);
+      assert.deepEqual(j.changes[0].affects,timing==='independent'?[1]:[1,2]);
+      assert.ok(seen.at(-1)[2].includes(marker));
+    }
+    const events=(await s.hub.snapshot(0)).events;
+    assert.equal(events.filter(e=>e.type==='task.verified'&&e.payload.id===root).length,1);
+    assert.equal(events.find(e=>e.type==='task.verified'&&e.payload.id===root).payload.result.summary,j.product.summary);
+    await assert.rejects(s.hub.act('memory',{id:root,kind:'change',text:'改为 30 席'}),/已经结束|已结束/);
+  });
+}

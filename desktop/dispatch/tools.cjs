@@ -71,7 +71,7 @@ function taskTools({task,request,guard=()=>{},onRead=()=>{}}){
     if(!authoritative)throw Error('请先读取本任务的最新记录。');
     if(!['assigned','accepted','in_progress','rework'].includes(current.status)) throw Error('本轮已结束，请停止。');
     if((entries.length===12 && entries[0].id>lastRead)||
-      entries.some(e=>e.id>lastRead && e.agent_id!==actor)) {
+      entries.some(e=>e.id>lastRead && e.agent_id!==actor && e.kind!=='memo')) {
       authoritative=false;
       throw Error('刚收到新资料，请重新读取并核对后再继续。');
     }
@@ -86,7 +86,8 @@ function taskTools({task,request,guard=()=>{},onRead=()=>{}}){
       return request(url+'/memory',{...args,agent:actor,request_id:run+'-'+count});
     }
     return request(url+'/transition',{agent:actor,to:'delivered',
-      expected_last:latest,result:{summary:args.summary.trim(),verification:args.verification.trim(),changed_files:[]}});
+      ...(current.team?{expected_material:history.material}:{expected_last:latest}),
+      result:{summary:args.summary.trim(),verification:args.verification.trim(),changed_files:[]}});
   }
   return (name,args={})=>{
     const result=sequence.then(()=>execute(name,args));

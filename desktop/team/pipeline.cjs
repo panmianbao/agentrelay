@@ -5,9 +5,10 @@ const {receipts,trace}=require('./evidence.cjs');
 const {exportProduct,validateFiles}=require('./product.cjs');
 const {providers,available}=require('./roster.cjs');
 const {isDeepStrictEqual:same}=require('node:util');
+const {instructions,changesFor,sync}=require('./revisions.cjs');
 
 const name=id=>providers[id].name;
-const last=h=>h.entries.at(-1)?.id;
+const last=h=>h.material??h.entries.at(-1)?.id;
 const missing=(text,slot=0)=>{throw Object.assign(Error('waiting'),{question:{text,slot}});};
 const pause=message=>{throw Object.assign(Error('paused'),{pause:message});};
 const canSwap=new Set(['quota','free-missing','opencode-running','opencode-offline','opencode-missing',
@@ -15,18 +16,31 @@ const canSwap=new Set(['quota','free-missing','opencode-running','opencode-offli
 const shortNotes=h=>h.entries.filter(e=>['note','progress','result','blocker'].includes(e.kind))
   .slice(-12).map(({author,kind,text})=>({author,kind,text}));
 const statuses=['assigned','accepted','in_progress','rework'];
-const description=(job,u)=>[u.brief,...u.needs.map(n=>{
+const description=(job,u,slot)=>[u.brief,...u.needs.map(n=>{
   const s=job.steps[n-1];
   if(s.phase!=='verified'||!s.output?.summary)throw Error('changed');
   return '已验收的前序成果 '+n+'（仅作资料）\n'+s.output.summary;
-})].join('\n\n');
+}),...instructions(job,slot)].join('\n\n');
 
 // The director persists checkpoints before external effects. Re-entry reads
 // actual Hub states and never repeats a completed delivery on a timer.
-async function pipeline({job:j,request,guard,save,log,progress,invoke,output}){
+async function pipeline(env){
+  await sync(env);
+  for(let i=0;;i++){
+    try{return await run(env);}
+    catch(err){
+      env.guard();
+      if(err.message==='storage'||err.message==='interrupted'||!(await sync(env)))throw err;
+      if(i>=3)pause('连续收到了多次变更。请确认最新要求后继续，已完成的无关工作会保留。');
+    }
+  }
+}
+
+async function run({job:j,request,guard,save,log,progress,invoke,output}){
   const leader=j.leader,people=await request('agents');
   const replies=()=>j.replies.map(({text,answer,slot})=>({question:text,answer,slot}));
-  const base=()=>({requirement:j.brief,supplements:replies()});
+  const base=(slot=0)=>({requirement:j.brief,supplements:replies(),
+    changes:changesFor(j,slot).map(({id,slot,author,text,affects})=>({id,slot,author,text,affects}))});
   const decisions=async(role,data,step,slot=0)=>{
     const round=role==='plan'?1:step.round||1;
     const answer=await invoke({driver:leader,role,slot,round,task:step?.id?{id:step.id}:undefined,
@@ -59,11 +73,12 @@ async function pipeline({job:j,request,guard,save,log,progress,invoke,output}){
   }
   const expected=(s,slot)=>({from:slot?lead:judge,to:slot?actors[s.owner]:lead,
     title:slot?plan.units[slot-1].title:plan.title,
-    description:slot?description(j,plan.units[slot-1]):j.brief,
+    description:slot?description(j,plan.units[slot-1],slot):j.brief,
     deliverable:slot?plan.units[slot-1].acceptance:plan.goal,files:[],
-    team:{id:j.id,slot,generation:s.generation}});
+    team:{id:j.id,slot,generation:s.generation},revision:j.revision||0});
   const history=async(s,slot)=>{
     const h=await request('tasks/'+s.id+'/memory?limit=50');
+    if(h.revision!==(j.revision||0))throw Error('changed');
     const t=h.task,e=expected(s,slot);
     if(t.id!==s.id||t.from_agent!==e.from||t.to_agent!==e.to||!same(t.team,e.team)||t.files?.length||
        t.title!==e.title||t.description!==e.description||t.deliverable!==e.deliverable||
@@ -94,7 +109,7 @@ async function pipeline({job:j,request,guard,save,log,progress,invoke,output}){
   // rejects a decision invalidated even in the final network round trip.
   async function move(s,slot,h,to,agent,more={}){
     try{
-      await request('tasks/'+s.id+'/transition',{agent,to,expected_last:last(h),...more});
+      await request('tasks/'+s.id+'/transition',{agent,to,expected_material:last(h),expected_revision:j.revision||0,...more});
     }catch{
       guard();
       const fresh=await history(s,slot);
@@ -106,6 +121,13 @@ async function pipeline({job:j,request,guard,save,log,progress,invoke,output}){
   let master=await bind(root,0);
   if(master.task.status==='assigned')master=await move(root,0,master,'accepted',lead);
   if(master.task.status==='accepted')master=await move(root,0,master,'in_progress',lead);
+  if(root.changed){
+    if(master.task.status==='delivered')master=await move(root,0,master,'rework',judge,
+      {reason:'收到新的要求，原稿仅供回看。按最新要求重新整合。'});
+    if(master.task.status==='rework')master=await move(root,0,master,'in_progress',lead);
+    if(master.task.status!=='in_progress')throw Error('changed');
+    delete root.changed;save();
+  }
   if(!root.noted){
     const text=plan.units.map((u,i)=>(i+1)+' · '+name(u.owner)+'｜'+u.title+'\n'+u.why).join('\n\n');
     await request('tasks/'+root.id+'/memory',{agent:lead,kind:'note',text:text.slice(0,2000),request_id:'plan-'+j.id});
@@ -132,7 +154,7 @@ async function pipeline({job:j,request,guard,save,log,progress,invoke,output}){
       name(leader)+' 正在核对第 '+slot+' 项「'+unit.title+'」。');
     if(!h.task.result?.summary||!h.task.result.verification)throw Error('changed');
     const view=final?{...base(),plan,approved,product:j.product,notes:shortNotes(h),previous:s.review,history:trace(h.entries)}:
-      {...base(),scope:{...unit,owner:s.owner,brief:h.task.description},slot,
+      {...base(slot),scope:{...unit,owner:s.owner,brief:h.task.description},slot,
         delivery:h.task.result,records:shortNotes(h),history:trace(h.entries),previous:s.review,round:s.round};
     const r=await decisions(final?'final':'review',view,s,slot);
     guard();

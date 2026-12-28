@@ -4,7 +4,7 @@
 'use strict';
 globalThis.TaskStory=(()=>{
   const stages=['已派发','已接手','处理中','已交付','已确认'];
-  const kinds={note:'补充说明',progress:'更新进度',blocker:'遇到困难',result:'补充结果'};
+  const kinds={note:'补充说明',memo:'仅作备注',change:'变更要求',progress:'更新进度',blocker:'遇到困难',result:'补充结果'};
   const phases={
     assigned:1,accepted:2,in_progress:3,rework:3,delivered:4,verified:5,rejected:1,expired:1
   };
@@ -13,7 +13,7 @@ globalThis.TaskStory=(()=>{
     const from=who(t.from_agent), to=who(t.to_agent);
     const report=t.memory?.report, latest=t.memory?.latest;
     const current=latest && latest.ts>=t.updated_at ? latest:null;
-    const stopped=['rejected','expired'].includes(t.status);
+    const stopped=['rejected','expired','superseded'].includes(t.status);
     const done=t.status==='verified', reviewing=t.status==='delivered';
     const blocked=report?.kind==='blocker';
     const pct=report?.kind==='progress' && Number.isInteger(report.percent)?report.percent:null;
@@ -25,6 +25,7 @@ globalThis.TaskStory=(()=>{
       verified:['已完成',t.result?.summary || from+' 已确认结果','结果已经确认，无需继续处理。'],
       rework:['等 '+to+' 修改',t.reason || from+' 请对方再改一次',to+' 根据反馈修改并重新交付。'],
       rejected:[to+' 未接手',t.reason || '对方拒绝了这项任务','任务已结束。如有需要，请换人或调整要求后重新派发。'],
+      superseded:['已换新版本','要求更新，保留了原来的记录。','请在自动分工中查看新的任务。'],
       expired:['已超时','超过时限，仍未接手。','任务已结束。如需继续，请确认对方可以查收后重新派发。']
     };
     let [now,what,next]=lines[t.status] || ['状态待确认','还没有记录','刷新后查看最新情况。'];
@@ -59,7 +60,7 @@ globalThis.TaskStory=(()=>{
     }
     const labels=stages.slice();
     if(t.status==='rework') labels[2]='待修改';
-    if(stopped) labels[0]=t.status==='expired'?'已超时':'未接手';
+    if(stopped) labels[0]=t.status==='superseded'?'旧版本':t.status==='expired'?'已超时':'未接手';
     const attention=blocked&&!['queued','running'].includes(run?.state)||['failed','waiting'].includes(run?.state);
     return {now, what, next, pct, stopped, done, blocked:attention, labels,
       stage:phases[t.status] || 0, date:date(t), report, latest};
@@ -69,7 +70,7 @@ globalThis.TaskStory=(()=>{
     return ({
       assigned:'派发了任务',reassigned:'调整了接单人',accepted:'接手了任务',in_progress:'开始处理',
       rework:'提出修改意见',delivered:'提交了结果',verified:'确认结果，任务完成',
-      rejected:'没有接手',expired:'超过时限，任务已结束'
+      superseded:'要求已更新，原记录已保留',rejected:'没有接手',expired:'超过时限，任务已结束'
     })[entry.status] || '更新了任务';
   }
   return Object.freeze({summary, line, kinds, date});

@@ -68,6 +68,8 @@ export class Store {
         ts TEXT NOT NULL
       );
     `);
+    if(!this.db.prepare('PRAGMA table_info(team_tasks)').all().some(c=>c.name==='revision'))
+      this.db.exec('ALTER TABLE team_tasks ADD COLUMN revision INTEGER NOT NULL DEFAULT 0');
     this.claims = new Claims(this.db);
     this.journal = new Journal(this.db);
     // Local auth token, generated once, never leaves the machine.
@@ -149,7 +151,7 @@ export class Store {
     return this.db.prepare('SELECT * FROM agents WHERE id = ?').get(id);
   }
 
-  createTask({ from, to, title, description = '', files = [], deliverable = '', team }) {
+  createTask({ from, to, title, description = '', files = [], deliverable = '', team, revision=0 }) {
     return this.#tx(() => {
       if (!this.getAgent(from)) throw new Error(`Unknown dispatcher agent: ${from}`);
       if (!this.getAgent(to)) throw new Error(`Unknown target agent: ${to}`);
@@ -167,10 +169,17 @@ export class Store {
             throw Error('不能覆盖已有分工。');
           return t;
         }
+        if(revision!==this.journal.revision(id))throw Error('项目要求已改变，请先读取变更。');
         if(generation>0){
-          const old=this.db.prepare('SELECT t.* FROM tasks t JOIN team_tasks m ON t.id=m.task_id WHERE m.project_id=? AND m.slot=? AND m.generation=?').get(id,slot,generation-1);
-          if(old?.status!=='expired'||old.from_agent!==from||old.to_agent!==to||old.title!==title||
-             old.description!==description||old.deliverable!==deliverable)throw Error('只能补发同一项已过期的分工。');
+          const old=this.db.prepare('SELECT t.*,m.revision FROM tasks t JOIN team_tasks m ON t.id=m.task_id WHERE m.project_id=? AND m.slot=? AND m.generation=?').get(id,slot,generation-1);
+          const edited=slot>0 && old && revision>old.revision;
+          if(!old||old.from_agent!==from||old.to_agent!==to||old.title!==title||old.deliverable!==deliverable||
+            (!edited && (old.status!=='expired'||old.description!==description)))throw Error('只能补发已过期或要求有变更的分工。');
+          if(edited && !['verified','expired','rejected'].includes(old.status)){
+            this.db.prepare("UPDATE tasks SET status='superseded',reason=?,updated_at=? WHERE id=?")
+              .run('要求已更新，原结果仅供回看。',now(),old.id);
+            this.#emit('task.superseded',{...this.getTask(old.id),by:from});
+          }
         }
         if(slot!==0){
           const parent=this.db.prepare('SELECT t.to_agent,t.status FROM tasks t JOIN team_tasks m ON t.id=m.task_id WHERE m.project_id=? AND m.slot=0 ORDER BY m.generation DESC LIMIT 1').get(id);
@@ -198,8 +207,8 @@ export class Store {
         .run(task.id, task.from_agent, task.to_agent, task.title, task.description,
           task.files, task.deliverable, task.status, task.result, task.reason,
           task.created_at, task.updated_at);
-      if(team)this.db.prepare('INSERT INTO team_tasks(project_id,slot,generation,task_id) VALUES (?,?,?,?)')
-        .run(team.id,team.slot,team.generation,task.id);
+      if(team)this.db.prepare('INSERT INTO team_tasks(project_id,slot,generation,task_id,revision) VALUES (?,?,?,?,?)')
+        .run(team.id,team.slot,team.generation,task.id,revision);
       this.#emit('task.assigned', this.getTask(task.id));
       return this.getTask(task.id);
     });
@@ -263,6 +272,10 @@ export class Store {
       if (!task) throw new Error(`Unknown task: ${id}`);
       assertTransition(task.status, to);
       assertActor(task, to, agentId);
+      if(task.team && (extra.expected_revision!==undefined||(!task.team.slot&&['delivered','verified'].includes(to))) &&
+        (extra.expected_revision??0)!==this.journal.revision(task.team.id))throw Error('项目要求已改变，请重新核对。');
+      if(extra.expected_material!==undefined && (!task.team || this.journal.lastMaterial.get(id).id!==extra.expected_material))
+        throw Error('刚收到新的共享记录，请重新读取再继续。');
       // Do not commit an automatic delivery based on a stale snapshot.
       // Check the event watermark inside the same transaction as the write.
       if (extra.expected_last !== undefined &&
@@ -270,11 +283,14 @@ export class Store {
         throw new Error('刚收到新的共享记录，请重新读取再继续。');
       }
       if(task.team&&['delivered','verified'].includes(to)&&!task.team.slot){
-        const children=this.db.prepare(`SELECT m.slot,t.status FROM tasks t JOIN team_tasks m ON t.id=m.task_id
+        const children=this.db.prepare(`SELECT m.slot,m.revision,t.status FROM tasks t JOIN team_tasks m ON t.id=m.task_id
           WHERE m.project_id=? AND m.slot>0 AND m.generation=(
             SELECT MAX(m2.generation) FROM team_tasks m2 WHERE m2.project_id=m.project_id AND m2.slot=m.slot)
           ORDER BY m.slot`).all(task.team.id);
         if(children.length<2||children.some((x,i)=>x.slot!==i+1||x.status!=='verified'))throw Error('仍有分工尚未验收。');
+        const changed=this.journal.changes(task.team.id);
+        if(children.some(c=>changed.some(e=>(!e.slot||c.slot===e.slot)&&e.id>c.revision)))
+          throw Error('已变更的分工需要重新交付和验收。');
       }
       const result = to === 'delivered' ? JSON.stringify(extra.result ?? {}) : task.result ? JSON.stringify(task.result) : null;
       const reason = extra.reason ?? task.reason;
@@ -288,7 +304,7 @@ export class Store {
         // claims made by an ordinary chat under the same member name.
         const rows = this.db.prepare(
           'SELECT rowid AS row_id,path FROM claims WHERE agent_id = ? AND (task_id = ? OR (? = 1 AND task_id IS NULL))'
-        ).all(agentId, id, extra.expected_last===undefined?1:0);
+        ).all(agentId, id, extra.expected_last===undefined && extra.expected_material===undefined?1:0);
         this.#release(agentId, rows);
       }
       return updated;
@@ -377,7 +393,7 @@ export class Store {
 
   snapshot() {
     return {
-      teamVersion:1,
+      teamVersion:2,
       agents: this.listAgents(),
       tasks: this.listTasks({memory:true}),
       claims: this.listClaims(),

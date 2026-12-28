@@ -74,6 +74,9 @@ const routes = [
     send(res, 200, store.registerAgent(b));
   }],
   ['GET', /^\/api\/agents$/, async (req, res) => send(res, 200, store.listAgents())],
+  ['GET', /^\/api\/teams\/(team-[a-f0-9]{32})\/changes$/, async (req,res,url,m)=>{
+    send(res,200,store.journal.changes(m[1]));
+  }],
   ['POST', /^\/api\/tasks$/, async (req, res) => {
     const b = await readBody(req);
     if (!b.from || !b.to || !b.title) return send(res, 400, { error: 'from, to, title are required' });
