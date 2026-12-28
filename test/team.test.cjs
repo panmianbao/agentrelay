@@ -408,6 +408,25 @@ test('legacy recovery requires matching root and creation time, keeps old files 
   try{assert.equal(moved.jobs.get(j.id).stage,'done');}finally{moved.close();}
 });
 
+test('an incorrect CSV total or sum cannot hide behind a correct HTML page or a separate explanation',()=>{
+  const {checkProduct}=require('../desktop/team/acceptance.cjs');
+  const job={brief:'通知和表格',requirements:{names:'notice.html,seats.csv',columns:'类别,数量',numbers:'总座位=8+6+5+2+3'}};
+  const review=(total,volunteers=3)=>{
+    const files=[];
+    addFile(files,'notice.html','<html><body>总座位：8+6+5+2+3=24席。</body></html>');
+    addFile(files,'seats.csv','类别,数量\n读者,19\n志愿者,'+volunteers+'\n预留,2\n总座位,'+total);
+    return checkProduct(job,{files,summary:'24 席'});
+  };
+  assert.equal(review(24).ok,true);
+  assert.match(review(21).errors.join(' '),/seats.csv.*21/);
+  assert.match(review(24,2).errors.join(' '),/分项合计.*23/);
+  assert.equal(review('未知').ok,false);
+  const files=[];
+  addFile(files,'notice.html','<html><body>看通知</body></html>');
+  addFile(files,'seats.csv','类别,数量\n甲,1');
+  addFile(files,'说明.md','总座位 24 席');
+  assert.equal(checkProduct(job,{files}).ok,false);
+});
 test('a falsely approving reviewer cannot substitute Markdown for a requested web page',testOptions,async t=>{
   let bad=true;
   const s=await setup(t,async r=>{

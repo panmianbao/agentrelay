@@ -182,7 +182,7 @@ function summary(j){
     steps:j.steps.map((s,i)=>{
       const u=j.plan.units[i];
       return {title:u.title,why:s.change||u.why,owner:s.owner,acceptance:u.acceptance,needs:u.needs,
-        id:s.id,phase:s.phase,round:s.round,review:s.review,progress:s.progress,passes:s.passes};
+        id:s.id,previous:s.previous,phase:s.phase,round:s.round,review:s.review,progress:s.progress,passes:s.passes};
     }),timeline:j.events.slice(-60),recent:j.turns.slice(-60),
     result:j.stage==='done'?{summary:j.product.summary,document:j.product.document,
       verification:j.product.verification,files:j.product.files.map(f=>f.name)}:undefined};

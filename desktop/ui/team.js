@@ -160,6 +160,7 @@ function createTeamBoard({current,events,visible,sync,toast,problem}){
       '<div class="crew-links"><details data-open="unit'+i+'"><summary>为什么这样分</summary><p>'+esc(s.why)+'</p>'+
       '<b>怎样算做好</b><p>'+esc(s.acceptance)+'</p></details>'+
       (s.id?button('detail','看工作记录','right','link',s.id):'')+
+      (s.previous?button('detail','查看变更前的版本','clock','link',s.previous):'')+
       (s.id&&j.stage!=='done'&&j.stage!=='exporting'?button('change','调整这项要求','note','link',s.id):'')+'</div>'+
       (s.passes?revisions(s.id,i):'')+'</div></article>';
   }
@@ -264,7 +265,10 @@ function createTeamBoard({current,events,visible,sync,toast,problem}){
       if(brief.trim())throw Error('新建项目里还有草稿，先保留或清空草稿后再试。');
       const next=[j.brief,...(j.changes||[]).map(x=>'后续更正　'+x.text)].join('\n');
       if(next.length>9900)throw Error('变更较多，请整理最终要求后新建。');
-      brief=next+'\n';requirements={...(j.requirements||{})};show('');$('team-brief').focus();return;
+      brief=next+'\n';
+      requirements=j.criteria?{names:j.criteria.names.join('，'),columns:j.criteria.columns.join('，'),
+        numbers:j.criteria.numbers.map(n=>n.label+'='+n.expression).join('\n')}:{...(j.requirements||{})};
+      show('');$('team-brief').focus();return;
     }
     if(key==='team-example'){
       const el=$('team-brief');

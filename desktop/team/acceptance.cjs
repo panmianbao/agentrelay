@@ -127,8 +127,12 @@ const visible=text=>(text.match(/<body\b[^>]*>([\s\S]*?)<\/body\s*>/i)?.[1]||'')
 function values(text,r) {
   const normalized=text.normalize('NFKC');
   const escaped=r.label.replace(/[.*+?^$()|[\]\\]/g,'\\$&');
-  const exact=new RegExp(escaped+'\\s*(?:数|总数)?\\s*(?:为|是|共计|共|[:=])?\\s*(-?\\d+(?:\\.\\d+)?)','g');
-  const out=[...normalized.matchAll(exact)].map(m=>Number(m[1]));
+  const exact=new RegExp(escaped+'\\s*(?:数|总数)?\\s*(?:为|是|共计|共|[:=])?\\s*(-?\\d+(?:\\.\\d+)?(?:\\s*[+*/×÷-]\\s*\\d+(?:\\.\\d+)?)*)(?:\\s*=\\s*(-?\\d+(?:\\.\\d+)?))?','g');
+  const out=[];
+  for(const match of normalized.matchAll(exact)){
+    try{out.push(equation(match[1]));}catch{out.push('无效算式');}
+    if(match[2]!==undefined)out.push(Number(match[2]));
+  }
   if(!r.seats)return out;
   for(const m of normalized.matchAll(/(\d{1,7})\s*(?:个)?(?:座位|席位|席)/g)){
     const before=normalized.slice(Math.max(0,m.index-12),m.index);
@@ -162,12 +166,12 @@ function checkProduct(job,product=job.product){
         tables.push({name,headers:rows[0],rows:rows.slice(1)});
       }catch{check(name+' 的表格格式',false,name+' 的表头重复、列数不齐或引号未闭合');}
     }
-    if(ext==='json'&&spec.columns.length){
+    if(ext==='json'&&(spec.columns.length||spec.numbers.length)){
       const entry=JSON.parse(text),rows=Array.isArray(entry)?entry:[entry];
       const headers=rows.length?Object.keys(rows[0]||{}).filter(k=>rows.every(r=>r&&Object.hasOwn(r,k))):[];
       tables.push({name,headers,rows:rows.map(r=>headers.map(k=>String(r[k])))});
     }
-    if(['txt','md','csv','tsv','json','html'].includes(ext))sources.push({name,body});
+    if(['txt','md','csv','tsv','json','html'].includes(ext))sources.push({name,body,ext});
   }
   if(spec.columns.length){
     const ok=tables.some(t=>spec.columns.every(c=>t.headers.includes(c)));
@@ -180,13 +184,30 @@ function checkProduct(job,product=job.product){
       for(const v of values(f.body,n))hits.push({name:f.name,v});
     }
     for(const {headers,rows,name} of tables){
-      const i=headers.findIndex(c=>c===n.label||n.seats&&/^(?:总座位数?|总席位数?|座位总数)$/.test(c));
-      if(i>=0)for(const row of rows)if(row[i]&&!isNaN(Number(row[i])))hits.push({name,v:Number(row[i])});
+      const labeled=c=>c===n.label||n.seats&&/^(?:总座位数?|总席位数?|座位总数|总计座位|座位合计)$/.test(c);
+      const i=headers.findIndex(labeled);
+      if(i>=0)for(const row of rows)if(row[i]&&Number.isFinite(Number(row[i])))hits.push({name,v:Number(row[i])});
+      for(const row of rows){
+        const pos=row.findIndex(labeled);
+        if(pos<0||pos+1>=row.length)continue;
+        const field=row[pos+1].normalize('NFKC').replace(/\s*(?:个)?(?:座位|席位|席|人|元)$/,'');
+        if(field&&Number.isFinite(Number(field)))hits.push({name,v:Number(field)});
+        else if(row.length===2)hits.push({name,v:'非数字'});
+      }
+      // Recalculate unambiguous two-column itemizations without subtotals.
+      const lines=rows.slice(0,-1);
+      if(n.seats&&headers.length===2&&lines.length&&labeled(rows.at(-1)[0])&&
+        /^(?:数量|人数|座位|座位数|席位|席位数)$/.test(headers[1])&&
+        lines.every(row=>/^\d+$/.test(row[1])&&!/计|总数|共|合并/.test(row[0]))){
+        hits.push({name:name+' 的分项合计',v:lines.reduce((v,row)=>v+Number(row[1]),0)});
+      }
     }
     const summary=[...values(product.summary||'',n),...values(product.document||'',n)].map(v=>({name:'正文或摘要',v}));
     const bad=[...hits,...summary].find(x=>x.v!==n.value);
     const title=n.label+' = '+n.value;
-    check(title,hits.length&&!bad,bad?bad.name+' 写了 '+bad.v+'，应为 '+title:'请在交付文件中明确写出 '+title);
+    const required=sources.filter(s=>spec.names.includes(s.name)||spec.types.includes(s.ext));
+    const present=hits.some(x=>!required.length||required.some(f=>f.name===x.name));
+    check(title,present&&!bad,bad?bad.name+' 写了 '+bad.v+'，应为 '+title:'请在交付文件中明确写出 '+title);
   }
   const errors=items.filter(x=>!x.ok).map(x=>x.detail);
   return {items:items.map(x=>x.ok?{label:x.label,ok:true}:x),errors,ok:!errors.length,
