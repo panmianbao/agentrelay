@@ -78,6 +78,7 @@ function sections(driver,view){
 }
 
 function directions(view){
+  if(view.mode==='direct')return '这是直接做模式。请你独立完成原始需求，不用拆分任务，直接产出最终正文或文件。没有前序任务，不虚构其他成员或人工验收。';
   if(view.inspection?.mode==='part')return '本轮为分段验收。只检查 inspection 指定的文件片段或 product.material 原始材料，包括其中的数字和细节。片段外的文件另有验收，不因缺少其他部分退回。报告本段的核对依据和关键数据，供下一轮交叉比对。';
   if(view.inspection?.mode==='join')return '这是各段完成后的总核对。逐项比对 files 文件清单、原始要求和 inspection.checks 中各段的核验结果，只在覆盖完整、不同段结论一致并满足要求时通过。不能宣称本轮单独读了所有原文。';
   return '';

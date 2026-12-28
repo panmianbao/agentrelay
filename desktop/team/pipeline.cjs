@@ -43,7 +43,8 @@ async function run({job:j,request,guard,save,log,progress,invoke,budget=()=>{},s
   if(questions.waiting(j,0))questions.checkpoint(j);
   j.criteria=contract(j);
   const replies=()=>supplements?supplements(j):j.replies.map(({text,answer,slot})=>({question:text,answer,slot}));
-  const base=(slot=0)=>({requirement:j.brief,supplements:replies(),criteria:j.criteria,
+  const direct=j.mode==='direct';
+  const base=(slot=0)=>({...(direct?{mode:'direct'}:{}),requirement:j.brief,supplements:replies(),criteria:j.criteria,
     changes:changesFor(j,slot).map(({id,slot,author,text,affects})=>({id,slot,author,text,affects}))});
   const decisions=async(role,data,step,slot=0)=>{
     const round=role==='plan'?1:step.round||1;
@@ -55,6 +56,10 @@ async function run({job:j,request,guard,save,log,progress,invoke,budget=()=>{},s
     }
     return answer;
   };
+  if(!j.plan&&direct){
+    j.plan={title:j.brief.replace(/\s+/g,' ').slice(0,56),goal:'按需求直接交付，本机只检查文件和指定条件。',units:[]};
+    log(name(leader)+' 直接处理，不拆分任务。');
+  }
   if(!j.plan){
     progress('planning',name(leader)+' 正在拆分需求，决定每一项交给谁。');
     const plan=await decisions('plan',{...base(),available:available(j),leader});
@@ -76,7 +81,7 @@ async function run({job:j,request,guard,save,log,progress,invoke,budget=()=>{},s
     people.push(a);return a.id;
   }
   const lead=await register(name(leader)+' · 负责人','agentrelay-lead');
-  const judge=await register(name(reviewer)+' · 总验收','agentrelay-review');
+  const judge=await register(direct?'本机 · 文件核对':name(reviewer)+' · 总验收','agentrelay-review');
   const actors={};
   for(const id of j.members)if(id===leader||j.steps.some(s=>s.owner===id)){
     actors[id]=await register(name(id)+' · 分工执行','agentrelay-worker');
@@ -140,7 +145,7 @@ async function run({job:j,request,guard,save,log,progress,invoke,budget=()=>{},s
     delete root.changed;save();
   }
   if(!root.noted){
-    const text=plan.units.map((u,i)=>(i+1)+' · '+name(u.owner)+'｜'+u.title+'\n'+u.why).join('\n\n');
+    const text=direct?'由 '+name(leader)+' 直接处理，本机检查交付格式，不另请 AI 复核。':plan.units.map((u,i)=>(i+1)+' · '+name(u.owner)+'｜'+u.title+'\n'+u.why).join('\n\n');
     await request('tasks/'+root.id+'/memory',{agent:lead,kind:'note',text:text.slice(0,2000),request_id:'plan-'+j.id});
     root.noted=true;save();
   }
@@ -148,11 +153,11 @@ async function run({job:j,request,guard,save,log,progress,invoke,budget=()=>{},s
     const accepted=h.task.status==='verified',report=s.pending;
     if(!report||!same(report.result,h.task.result)||report.verdict!==(accepted?'pass':'rework')||
       (!accepted&&report.changes!==h.task.reason))throw Error('changed');
-    s.review={verdict:report.verdict,report:report.report,changes:report.changes};
+    s.review={verdict:report.verdict,report:report.report,changes:report.changes,...(direct?{local:true}:{})};
     delete s.pending;
     if(accepted){
       s.phase='verified';s.output=h.task.result;
-      log(slot?'第 '+slot+' 项验收通过。':'整合后的作品通过总验收。',slot);
+      log(slot?'第 '+slot+' 项验收通过。':direct?'本机核对文件通过，未另请 AI 复核。':'整合后的作品通过总验收。',slot);
     }else{
       s.phase='rework';s.passes++;
       log((slot?'第 '+slot+' 项':'总验收')+'退回修改。'+report.changes,slot);
@@ -162,7 +167,7 @@ async function run({job:j,request,guard,save,log,progress,invoke,budget=()=>{},s
     const final=!slot,unit=plan.units[slot-1];
     s.phase='reviewing';
     if(final){j.checks=checkProduct(j);save();}
-    progress(final?'final':'reviewing',final?name(reviewer)+' 正在重新核对全部文件和原始要求。':
+    progress(final?'final':'reviewing',direct?'正在本机核对文件和交付条件。':final?name(reviewer)+' 正在重新核对全部文件和原始要求。':
       name(leader)+' 正在核对第 '+slot+' 项「'+unit.title+'」。');
     if(!h.task.result?.summary||!h.task.result.verification)throw Error('changed');
     const view=final?{...base(),plan,approved,product:j.product,notes:shortNotes(h),previous:s.review,history:trace(h.entries)}:
@@ -171,6 +176,8 @@ async function run({job:j,request,guard,save,log,progress,invoke,budget=()=>{},s
     let r;
     if(final&&!j.checks.ok){
       r={verdict:'rework',report:'程序检查未通过。未交给 AI 放行。',changes:j.checks.errors.join('。').slice(0,1450)};
+    }else if(final&&direct){
+      r={verdict:'pass',report:'本机核对了保存内容与指定交付条件。未另请 AI 复核，请自行确认事实和文意。',changes:''};
     }else if(final&&j.shorten){
       r={verdict:'rework',report:'用户选择缩短后再整合。',changes:'保留要求和全部必备文件，删除冗余内容，尽量将总篇幅缩短一半后重新提交。'};
     }else if(final){
@@ -281,7 +288,7 @@ async function run({job:j,request,guard,save,log,progress,invoke,budget=()=>{},s
       root.phase='merging';
       budget();
       root.round++;
-      progress('merging',name(leader)+' 正在把已通过的 '+j.steps.length+' 项内容合成完整作品。');
+      progress('merging',direct?name(leader)+' 正在按要求直接制作成果。':name(leader)+' 正在把已通过的 '+j.steps.length+' 项内容合成完整作品。');
       const product=await decisions('merge',mergeInput(leader,{...base(),plan,approved,notes:shortNotes(master),
         previous:j.product,revision:root.review}),root);
       validateFiles(product.files);j.product=product;

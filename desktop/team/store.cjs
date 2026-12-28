@@ -23,8 +23,12 @@ function check(j){
     !j.members.includes(j.leader)||(j.reviewer&&!j.members.includes(j.reviewer))||!j.members.every(x=>Object.hasOwn(providers,x))||
     !Array.isArray(j.steps)||!Array.isArray(j.events)||!Array.isArray(j.replies)||!Array.isArray(j.turns)||
     !j.brief||typeof j.brief!=='string'||j.brief.length>10000)throw Error('storage');
+  if(j.limit!==undefined&&(!Number.isInteger(j.limit)||j.limit<1||j.limit>120))throw Error('storage');
+  if(j.mode==='direct'&&(j.members.length!==1||j.leader!==j.reviewer||j.steps.length))throw Error('storage');
   if(j.plan){
-    validatePlan(j.plan,available(j));
+    if(j.mode==='direct'){
+      if(!Array.isArray(j.plan.units)||j.plan.units.length||typeof j.plan.title!=='string'||typeof j.plan.goal!=='string')throw Error('storage');
+    }else validatePlan(j.plan,available(j));
     if(j.steps.length!==j.plan.units.length)throw Error('storage');
   }
   if(j.questions!==undefined){
@@ -139,8 +143,9 @@ function load(profile,dir){
       const j=check(JSON.parse(row.record));
       if(j.id!==row.id||!matching(db,j))throw Error('storage');
       // A restart never grants permission to issue a fresh model call.
-      if(running(j)){
-        j.stage='paused';j.message='上次运行中断。已保留进度，继续前会先核对已完成的内容。';
+      if(running(j)||j.stage==='queued'){
+        j.message=j.stage==='queued'?'重启后已暂停排队。请确认成员与用量，点击继续才会发送。':'上次运行中断。已保留进度，继续前会先核对已完成的内容。';
+        j.stage='paused';
         for(const t of j.turns)if(!t.end){t.end=now();t.state='interrupted';}
       }
       versions.set(row.id,row.revision);
@@ -196,7 +201,7 @@ function summary(j){
     const turns=j.turns.filter(t=>t.driver===driver&&(t.sentAt||t.state==='completed'||t.state==='running'));
     return {driver,roles:[...new Set(turns.map(t=>t.role))],models:[...new Set(turns.map(t=>t.model).filter(Boolean))]};
   }).filter(t=>t.roles.length);
-  return {id:j.id,brief:j.brief,title:plan?.title||j.brief.slice(0,56),goal:plan?.goal,stage:j.stage,
+  return {id:j.id,mode:j.mode||'team',limit:j.limit,archived:!!j.archived,brief:j.brief,title:plan?.title||j.brief.slice(0,56),goal:plan?.goal,stage:j.stage,
     updated:j.updated,created:j.created,message:j.message,leader:j.leader,members:j.members,models:j.models,
     root:j.root.id,review:j.root.review,passes:j.root.passes,question:j.question,questions:groups(j),round:j.root.round,
     changes:j.changes||[],drafts:j.drafts?.length||0,reviewer:j.reviewer||j.leader,tools,

@@ -8,7 +8,7 @@ function affected(units,slot) {
   for (const [i,u] of units.entries()) {
     if (!slot || slot===i+1 || u.needs.some(n=>selected.has(n))) selected.add(i+1);
   }
-  if (!selected.size) throw Error('changed');
+  if (!selected.size&&(units.length||slot)) throw Error('changed');
   return [...selected];
 }
 
@@ -67,7 +67,7 @@ async function sync({job:j,request,log,guard}) {
   j.root.changed=true;
   j.root.phase='working';
   j.stage='working';
-  j.message='已收到变更。重新处理第 '+slots.join('、')+' 项，再整合和验收。';
+  j.message=j.mode==='direct'?'已收到变更，将按新要求重新制作。':'已收到变更。重新处理第 '+slots.join('、')+' 项，再整合和验收。';
   log([...new Set(updates.map(x=>x.author))].join('、')+' 更新了要求。'+j.message);
   return true;
 }

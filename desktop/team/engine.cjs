@@ -5,10 +5,10 @@ const {setTimeout:delay}=require('node:timers/promises');
 const {errors}=require('../dispatch/queue.cjs');
 const {discover,catalogue,settings}=require('./roster.cjs');
 const {runLocal}=require('./local.cjs');
-const {load,summary,now,newID,running}=require('./store.cjs');
+const {load,summary,now,running}=require('./store.cjs');
 const {verifyExport,inspectExport,exportProduct}=require('./product.cjs');
 const {destinations,localParent}=require('./destinations.cjs');
-const {contract,checkProduct}=require('./acceptance.cjs');
+const {checkProduct}=require('./acceptance.cjs');
 const {randomUUID}=require('node:crypto');
 const {pipeline}=require('./pipeline.cjs');
 const {automatic}=require('../dispatch/channels.cjs');
@@ -29,7 +29,7 @@ const messages={...errors,
 };
 const textFor=e=>Object.hasOwn(messages,e?.message)?messages[e.message]:messages.unknown;
 const stages={plan:'拆分需求',worker:'处理任务',review:'检查交付',merge:'整合成果',final:'总验收'};
-const validText=(s,max)=>typeof s==='string'&&s.trim()&&s.length<=max&&!s.includes('\0');
+const {Line,prepareProject}=require('./schedule.cjs');
 
 // Only desktop IPC starts a run. Neither the Hub event stream nor a model's
 // answer can create a new project, add a provider, or change the destination.
@@ -40,6 +40,7 @@ class Team extends EventEmitter{
     Object.assign(this,{hub,pickup,profile,output,detect,timeout});
     this.defaultOutput=output;
     this.drivers={...pickup.drivers,ollama:runLocal,lmstudio:runLocal,...drivers};
+    this.line=new Line(this);
     this.active=null;this.ctx=null;this.starting=false;this.catalog=[];
     this.status=s=>s.phase==='ready'?this.attach():this.detach();
     hub.on('status',this.status);
@@ -56,6 +57,7 @@ class Team extends EventEmitter{
     this.emit('changed');
   }
   detach(){
+    this.line.clear();
     if(this.active)this.pause(this.active,'连接已断开。恢复连接后可以从上次进度继续。');
     this.ctx?.close();
     this.ctx=null;
@@ -115,7 +117,7 @@ class Team extends EventEmitter{
     if(!job?.product||!job.root.id||!['done','failed','paused'].includes(job.stage))throw Error('请先完成总验收。');
     if(this.saving||this.active?.job===job||this.starting)throw Error('项目正在处理中，请稍后再试。');
     this.saving=true;
-    try{return await this.recoverFiles(ctx,job,parent);}finally{this.saving=false;}
+    try{return await this.recoverFiles(ctx,job,parent);}finally{this.saving=false;this.line.kick();}
   }
   async recoverFiles(ctx,job,parent){
     const root=(await ctx.request('tasks/'+job.root.id+'/memory?limit=1')).task;
@@ -152,14 +154,16 @@ class Team extends EventEmitter{
     const ctx=this.require();
     if(action==='catalog')return this.refresh();
     const existing=ctx.jobs.get(fields.id);
+    if(['archive','cancel','setLimit'].includes(action))return this.line.edit(ctx,existing,action,fields);
     if(action==='checkFiles')return this.inspect(existing);
     if(action==='saveCopy')return this.saveCopy(ctx,existing);
     if(action==='pause'){
       if(!existing||existing!==this.active?.job)throw Error('这个项目已经停下来了。');
       this.pause(this.active,'已暂停，保留完成的部分。点击继续就能接着做。');return {id:existing.id};
     }
-    if(!['start','resume','preferences','adjust'].includes(action))throw Error('未知项目操作。');
-    if(this.starting||this.saving||(this.active&&action!=='preferences'))throw Error('还有一个项目正在运行或保存中，请稍后再试。');
+    const creating=['start','draft','enqueue'].includes(action);
+    if(!creating&&!['resume','preferences','adjust'].includes(action))throw Error('未知项目操作。');
+    if(this.starting||this.saving||((this.active||this.line.waiting.size)&&!['preferences','draft','enqueue'].includes(action)))throw Error('还有一个项目正在运行或保存中，请稍后再试。');
     this.starting=true;
     try{
       const {catalog,prefs}=await this.refresh();
@@ -172,6 +176,11 @@ class Team extends EventEmitter{
       const choice=action==='resume'?existing:fields.leader?fields:prefs;
       if(!choice)throw Error('找不到这个项目。');
       const options=action==='resume'?null:settings(catalog,choice,true);
+      if(action==='draft'){
+        const draft=prepareProject(ctx,fields,options);
+        draft.stage='draft';draft.message='已存为草稿，尚未发送。';
+        ctx.jobs.set(draft.id,draft);this.save(ctx,draft);return {id:draft.id};
+      }
       if(action==='resume'&&existing.reviewer&&existing.reviewer!==existing.leader&&
         existing.root.phase!=='verified'&&!catalog.some(c=>c.id===existing.reviewer&&c.ready&&
           (!c.local||c.models.includes(existing.models?.[c.id]))))
@@ -187,19 +196,18 @@ class Team extends EventEmitter{
       const stamps={};
       for(const driver of (options||existing).members){
         if(!automatic(driver))continue;
-        const needed=action==='start'||driver===existing.leader||driver===existing.reviewer||
+        const needed=creating||driver===existing.leader||driver===existing.reviewer||
           !existing.plan||existing.steps.some(s=>s.owner===driver&&s.phase!=='verified');
         if(needed)stamps[driver]=this.pickup.permit(driver,{project:true});
       }
       let job,applyAnswers;
-      if(action==='start'){
-        if(!validText(fields.brief,10000))throw Error('请用 1 到 10000 个字描述想要的成果。');
-        const requirements=Object.fromEntries(['names','columns','numbers'].map(k=>[k,fields.requirements?.[k]??'']));
-        const brief=fields.brief.trim();
-        const criteria=contract({brief,requirements});
-        ctx.preferences(options);
-        job={version:1,id:newID(),brief,criteria,requirements,...options,created:now(),stage:'planning',
-          steps:[],events:[],turns:[],replies:[],root:{generation:0,owner:options.leader,round:0,passes:0}};
+      if(creating){
+        job=prepareProject(ctx,fields,options);
+        if(job.mode!=='direct')ctx.preferences(options);
+        if(action==='enqueue'){
+          ctx.jobs.set(job.id,job);
+          this.line.add(ctx,job,stamps);return {id:job.id};
+        }
       }else{
         job=existing;
         if(!['paused','waiting','failed'].includes(job.stage))throw Error('该项目无需继续。');
@@ -210,7 +218,7 @@ class Team extends EventEmitter{
       }
       try{
         this.pickup.channels?.reserveProject(job.id,stamps);
-        if(action==='start')ctx.jobs.set(job.id,job);
+        if(creating)ctx.jobs.set(job.id,job);
         else{
           applyAnswers();
           delete job.budgetHold;
@@ -223,15 +231,18 @@ class Team extends EventEmitter{
         this.pickup.channels?.finish(job.id);
         throw Error(textFor(e));
       }
-      const run={ctx,job,controller:new AbortController(),turns:0,stamps};
-      this.active=run;
-      run.promise=this.run(run).finally(()=>{
-        this.pickup.channels?.finish(job.id);
-        if(this.active===run)this.active=null;
-        this.emit('changed');
-      });
+      this.begin(ctx,job,stamps);
       return {id:job.id};
-    }finally{this.starting=false;}
+    }finally{this.starting=false;this.line.kick();}
+  }
+  begin(ctx,job,stamps){
+    const run={ctx,job,controller:new AbortController(),turns:0,stamps};
+    this.active=run;
+    run.promise=this.run(run).finally(()=>{
+      this.pickup.channels?.finish(job.id);
+      if(this.active===run)this.active=null;
+      this.emit('changed');this.line.kick();
+    });
   }
   async run(run){
     const {job,ctx,controller}=run;
@@ -253,7 +264,7 @@ class Team extends EventEmitter{
     try{
       const budget=()=>{guard();checkBudget(job,this.pickup.channels?.status());};
       await pipeline({job,request,guard,save,log,progress,invoke,budget,supplements:ctx.supplements,output:this.output});
-      guard();job.stage='done';job.message='全部通过，成果已保存。';
+      guard();job.stage='done';job.message=job.mode==='direct'?'已直接完成并保存。本机核对了文件，未另请 AI 复核。':'全部通过，成果已保存。';
       this.save(ctx,job);
     }catch(e){
       if(ctx!==this.ctx||controller.signal.aborted||ctx.broken)return;
@@ -268,6 +279,8 @@ class Team extends EventEmitter{
     const {job,controller}=run,p=this.pickup;
     guard();
     if(!job.members.includes(driver)||!Object.hasOwn(this.drivers,driver))throw Error('changed');
+    if(job.limit!=null&&usage(job).used>=job.limit)
+      throw Object.assign(Error('budget'),{pause:'已达到本项目 '+job.limit+' 轮上限。请核对用量后决定是否增加。'});
     if(++run.turns>40)throw Error('exhausted');
     const signal=AbortSignal.any([controller.signal,AbortSignal.timeout(this.timeout)]);
     while(p.active.has(driver)||p.reserved.has(driver)||(driver==='opencode'&&p.checking)){
@@ -275,7 +288,7 @@ class Team extends EventEmitter{
     }
     guard();
     p.reserved.add(driver);
-    const turn={driver,role,label:stages[role],round,slot,at:now(),state:'running'};
+    const turn={driver,role,label:job.mode==='direct'?'直接做':stages[role],round,slot,at:now(),state:'running'};
     job.turns.push(turn);
     let live=true;
     const valid=()=>{guard();if(!live||signal.aborted)throw Error('timeout');};

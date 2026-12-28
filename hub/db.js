@@ -301,7 +301,16 @@ export class Store {
           WHERE m.project_id=? AND m.slot>0 AND m.generation=(
             SELECT MAX(m2.generation) FROM team_tasks m2 WHERE m2.project_id=m.project_id AND m2.slot=m.slot)
           ORDER BY m.slot`).all(task.team.id);
-        if(children.length<2||children.some((x,i)=>x.slot!==i+1||x.status!=='verified'))throw Error('仍有分工尚未验收。');
+        // Only a matching, desktop-created single-author project may skip
+        // the child gate. No request flag from a task client grants this.
+        const direct=!children.length&&this.db.prepare(`SELECT 1 FROM project_records
+          WHERE id=? AND json_extract(record,'$.mode')='direct'
+            AND json_extract(record,'$.root.id')=? AND json_extract(record,'$.root.created')=?
+            AND json_array_length(record,'$.steps')=0 AND json_array_length(record,'$.members')=1
+            AND json_extract(record,'$.leader')=json_extract(record,'$.reviewer')
+            AND json_extract(record,'$.stage') IN ('merging','final')`)
+          .get(task.team.id,task.id,task.created_at);
+        if(!direct&&(children.length<2||children.some((x,i)=>x.slot!==i+1||x.status!=='verified')))throw Error('仍有分工尚未验收。');
         const changed=this.journal.changes(task.team.id);
         if(children.some(c=>changed.some(e=>(!e.slot||c.slot===e.slot)&&e.id>c.revision)))
           throw Error('已变更的分工需要重新交付和验收。');
