@@ -102,7 +102,7 @@ async function runCodex({task,call,opened,sent,signal,folder,executable,launch=s
     }
   });
   try {
-    await rpc('initialize',{clientInfo:{name:'agentrelay_desktop',version:'0.7.1'},capabilities:{experimentalApi:true}});
+    await rpc('initialize',{clientInfo:{name:'agentrelay_desktop',version:'0.8.0'},capabilities:{experimentalApi:true}});
     send({method:'initialized'});
     const account=await rpc('account/read',{refreshToken:false});
     if(account?.account?.type!=='chatgpt')throw Error('codex-login');
