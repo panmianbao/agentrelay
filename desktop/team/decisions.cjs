@@ -89,6 +89,8 @@ function decision(role,data,guard=()=>{}){
     return {recorded:true,next:'请结束这一轮。'};
   }
   return {toolset,call,directions:policy+'\n'+guidance[role]+'\n'+directions(data)+
+    (data.requiredTools?'\n请让 requiredTools 中的每个工具都实际参与工作，按原始要求优先分派合适的子任务。':'')+
+    (data.materials?'\n请留意 materials 与 materialRule。原文只会在执行、验收与整合时按授权提供，规划阶段不要猜造内容。':'')+
     (data.supplements?.length?'\nsupplements.source 给出本次补充对应的原始分派、提问和回答事件。变更前的提问保留在原任务，后来的新要求优先。':'')+
     (data.approved?.some(a=>a.workerRuns)?'\nworkerRuns.sessions 是本项目中执行会话的临时序号。同一工具可分多轮完成多项工作。请区分工具、会话和分工，只有不同会话不能证明来自不同工具或模型。':'')+
     (data.criteria?'\ncriteria 列出最终交付的必备文件名、类型、列名和核对数字。拆分时分配核对工作，整合时按原名逐一交付，在文件中明确写出数字标签和总数，验收时对照实际文件。':'')+

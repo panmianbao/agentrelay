@@ -29,6 +29,7 @@ const messages={...errors,
 };
 const textFor=e=>Object.hasOwn(messages,e?.message)?messages[e.message]:messages.unknown;
 const stages={plan:'拆分需求',worker:'处理任务',review:'检查交付',merge:'整合成果',final:'总验收'};
+const {Materials,actions}=require('./materials.cjs');
 const {Line,prepareProject}=require('./schedule.cjs');
 
 // Only desktop IPC starts a run. Neither the Hub event stream nor a model's
@@ -50,7 +51,7 @@ class Team extends EventEmitter{
     this.detach();
     try{
       const request=this.hub.connection(),dir=this.hub.config.dir;
-      this.ctx={...load(this.profile,dir),request,serial:this.hub.serial,dest:destinations(this.profile,dir)};
+      this.ctx={...load(this.profile,dir),materials:new Materials(),request,serial:this.hub.serial,dest:destinations(this.profile,dir)};
       this.output=this.ctx.local?join(dir,'成果'):this.defaultOutput;
     }
     catch{this.ctx=null;}
@@ -150,10 +151,12 @@ class Team extends EventEmitter{
     for(const t of job.turns)if(!t.end){t.end=now();t.state='interrupted';}
     try{this.save(ctx,job);}catch{}
   }
+  openMaterial(file){return this.require().materials.open(file);}
   async act(action,fields={}){
     const ctx=this.require();
     if(action==='catalog')return this.refresh();
     const existing=ctx.jobs.get(fields.id);
+    if(actions.includes(action))return ctx.materials.act(this,ctx,existing,action,fields);
     if(['archive','cancel','setLimit'].includes(action))return this.line.edit(ctx,existing,action,fields);
     if(action==='checkFiles')return this.inspect(existing);
     if(action==='saveCopy')return this.saveCopy(ctx,existing);

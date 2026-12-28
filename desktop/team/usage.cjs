@@ -88,7 +88,7 @@ function adjust(job,fields,catalog){
     const units=job.plan.units.map((u,i)=>u.owner===owners[i]?u:{...u,owner:owners[i],why:'按你的选择，交给已允许的成员。'});
     plan={...job.plan,units};
   }
-  if(!plan)throw Error('无法在保留原要求的同时合并，请保留原分工或调整授权。');
+  if(!plan||job.mode==='direct')throw Error('无法在保留原要求的同时合并，请保留原分工或调整授权。');
   validatePlan(plan,available(job));
   job.initialPlan??=job.plan;
   job.plan=plan;

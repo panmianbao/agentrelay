@@ -868,3 +868,150 @@ test('review keeps the original question and answer events after a change, witho
   s.team.attach();
   assert.deepEqual(s.team.decorate({teamVersion:2}).team.projects[0].supplements,received.supplements);
 });
+
+test('everyday direct mode sends one request, keeps a real delivery, checks files and resumes after restart',testOptions,async t=>{
+  const s=await setup(t,async r=>{
+    assert.equal(r.driver,'codex');
+    assert.equal(r.role,'merge');
+    const data=await r.call('read_project');
+    assert.equal(data.mode,'direct');
+    assert.deepEqual(data.plan.units,[]);
+    await r.call('write_product',{name:'欢迎词.txt',text:'欢迎来图书馆。'});
+    return r.call('submit_product',product);
+  });
+  const j=await s.run({mode:'direct',leader:'codex',members:['codex'],limit:1,requirements:{names:'欢迎词.txt'}});
+  assert.equal(j.stage,'done',j.message);assert.equal(j.steps.length,0);
+  assert.equal(s.runs.length,1);assert.equal(j.root.review.local,true);
+  assert.equal((await s.api('tasks')).length,1);
+  assert.equal((await s.api('tasks'))[0].status,'verified');
+  assert.ok(s.team.inspect(j).ok);
+  s.team.attach();
+  const view=s.team.decorate(await s.hub.snapshot()).team.projects[0];
+  assert.equal(view.mode,'direct');assert.equal(view.result.summary,product.summary);
+  assert.equal(view.usage.sent,1);assert.equal(view.usage.needed,0);
+  await assert.rejects(s.team.act('start',{mode:'direct',brief:'只有一人',leader:'codex',reviewer:'opencode',members:['codex','opencode']}),/直接做|复核/);
+});
+test('everyday draft, queue cancellation and sequential start do not let a duplicate click launch a call',testOptions,async t=>{
+  let unblock;const hold=new Promise(r=>{unblock=r;});
+  const order=[];const s=await setup(t,async r=>{
+    const info=await r.call('read_project');order.push(info.requirement);
+    if(info.requirement==='first')await hold;
+    return r.call('submit_product',product);
+  });
+  const args={mode:'direct',leader:'codex',members:['codex'],limit:2};
+  const draft=await s.team.act('draft',{...args,brief:'first'});
+  s.team.attach();assert.equal(s.team.ctx.jobs.get(draft.id).stage,'draft');
+  assert.equal(s.runs.length,0);
+  await s.team.act('start',{...args,brief:'first',draftId:draft.id});
+  const a=s.team.active.promise;
+  const second=await s.team.act('enqueue',{...args,brief:'second'});
+  const last=await s.team.act('enqueue',{...args,brief:'cancel'});
+  assert.equal(s.team.ctx.jobs.get(second.id).stage,'queued');
+  await s.team.act('cancel',{id:last.id});
+  await assert.rejects(s.team.act('resume',{id:last.id}));
+  unblock();await a;
+  for(let i=0;i<140&&s.team.ctx.jobs.get(second.id).stage!=='done';i++)await delay(35);
+  assert.deepEqual(order,['first','second']);assert.equal(s.team.ctx.jobs.get(last.id).stage,'cancelled');
+  assert.equal(s.team.ctx.jobs.get(second.id).stage,'done');
+  assert.equal([...s.team.ctx.jobs.values()].filter(j=>j.stage==='draft').length,0);
+  assert.equal(s.team.active,null);
+  await s.team.act('archive',{id:second.id,value:true});
+  assert.ok(s.team.ctx.jobs.get(second.id).archived);
+  await s.team.act('archive',{id:second.id,value:false});
+  assert.ok(!s.team.ctx.jobs.get(second.id).archived);
+});
+test('everyday queued work loses auto-start on restart, and project limits are not extended implicitly',testOptions,async t=>{
+  const s=await setup(t);
+  const j=await s.run({limit:5});
+  assert.equal(j.stage,'paused');assert.equal(s.runs.length,1);assert.match(j.message,/项目.*轮/);
+  await s.run({id:j.id},'resume');assert.equal(s.runs.length,1);
+  await s.team.act('setLimit',{id:j.id,limit:8});
+  await s.run({id:j.id},'resume');assert.equal(j.stage,'done');assert.equal(s.runs.length,7);
+  const {id}=await s.team.act('draft',{brief:'写一份通知',leader:'codex'});
+  const item=s.team.ctx.jobs.get(id);
+  item.stage='queued';s.team.save(s.team.ctx,item);
+  s.team.attach();await delay(100);
+  assert.equal(s.team.ctx.jobs.get(id).stage,'paused');
+  assert.equal(s.runs.length,7);
+});
+test('everyday direct output with wrong columns stops at its limit and never passes local checks',testOptions,async t=>{
+  const s=await setup(t,async r=>{
+    await r.call('read_project');
+    await r.call('write_product',{name:'表.csv',text:'wrong\n2'});
+    return r.call('submit_product',product);
+  });
+  const j=await s.run({leader:'codex',members:['codex'],mode:'direct',limit:1,requirements:{names:'表.csv',columns:'人数'}});
+  assert.equal(j.stage,'paused',j.message);assert.ok(!j.checks.ok);assert.equal(j.turns.length,1);
+  assert.notEqual((await s.api('tasks'))[0].status,'verified');
+});
+
+test('selected sources pin an exact CSV version, row and column set. Private fields never enter another tool or the Hub',testOptions,async t=>{
+  const got=[],s=await setup(t,async r=>{
+    const data=await r.call(r.role==='worker'?'read_task_memory':'read_project');
+    got.push({role:r.role,driver:r.driver,view:JSON.stringify(data)});
+    return regular(r);
+  });
+  const first=join(s.profile,'名单.csv'),second=join(s.profile,'第二版','名单.csv');
+  await fs.mkdir(join(s.profile,'第二版'));
+  await fs.writeFile(first,'组别,人数,电话\n旧版,117,私人联系');
+  await fs.writeFile(second,'组别,人数,电话\n"甲,班",7,不可共享\n乙班,9,不发送\n丙班,6,保密');
+  const a=s.team.openMaterial(first),b=s.team.openMaterial(second);
+  assert.equal(a.name,b.name);assert.notEqual(a.hash,b.hash);
+  assert.doesNotMatch(JSON.stringify(b),/不可共享|不发送|Users/);
+  const cut=await s.team.act('preview',{handle:b.handle,columns:[0,1],first:1,last:2});
+  assert.match(cut.text,/甲,班/);assert.doesNotMatch(cut.text,/电话|旧版|不可共享|不发送|丙班/);
+  await fs.writeFile(second,'组别,人数\n换了,99');
+  const fields={sources:[{token:cut.token,allow:['codex']}],leader:'codex',members:['codex','opencode']};
+  const j=await s.run(fields);
+  assert.equal(j.stage,'done',j.message);
+  assert.ok(got.some(g=>g.driver==='codex'&&g.role==='worker'&&g.view.includes('甲,班')));
+  assert.ok(got.every(g=>!g.view.includes('不可共享')&&!g.view.includes('换了')));
+  assert.ok(got.filter(g=>g.driver==='opencode').every(g=>!g.view.includes('甲,班')));
+  assert.doesNotMatch(JSON.stringify(await s.hub.snapshot()),/甲,班|不发送|不可共享/);
+  assert.doesNotMatch(JSON.stringify(j),/不发送|不可共享|换了|旧版|\\Users\\/);
+  assert.equal(j.sources[0].hash,b.hash);
+  await assert.rejects(s.team.act('preview',{handle:first,columns:[0],first:1,last:1}));
+  await assert.rejects(s.team.act('start',{...fields,brief:'检查名单',reviewer:'opencode'}),/复核|重新/);
+  await s.team.act('withdraw',{id:j.id,ref:j.sources[0].ref});
+  assert.ok(j.sources[0].revoked);assert.ok(!j.sources[0].text);
+  s.team.attach();
+  assert.ok(!s.team.ctx.jobs.get(j.id).sources[0].text);
+});
+test('selected sources support plain text lines, explicit pin reuse and removal from outstanding drafts',testOptions,async t=>{
+  const s=await setup(t);
+  const file=join(s.profile,'说明.md');await fs.writeFile(file,'不能发\n周日上午\n不能传');
+  const b=s.team.openMaterial(file);
+  const cut=await s.team.act('preview',{handle:b.handle,first:2,last:2});
+  assert.equal(cut.text,'周日上午');
+  await assert.rejects(s.team.act('preview',{handle:b.handle,first:0,last:2}));
+  assert.throws(()=>s.team.openMaterial(join(s.profile,'data','relay.db')));
+  const bad=join(s.profile,'坏.txt');await fs.writeFile(bad,Buffer.from([0,255,1]));
+  assert.throws(()=>s.team.openMaterial(bad));
+  const j=await s.run();
+  const pin=await s.team.act('pin',{id:j.id,text:'日期按周日 10 点，地点留待确认'});
+  assert.equal((await s.team.act('pins'))[0].id,pin.id);
+  const ref=await s.team.act('choosePin',{id:j.id,pin:pin.id});
+  const args={brief:'新活动',leader:'codex',members:['codex'],sources:[{token:ref.token,allow:['codex']}]};
+  const {id}=await s.team.act('draft',args);
+  const draft=s.team.ctx.jobs.get(id);
+  assert.match(draft.sources[0].text,/周日/);
+  await s.team.act('unpin',{id:j.id,pin:pin.id});
+  assert.equal((await s.team.act('pins')).length,0);
+  assert.ok(draft.sources[0].revoked&&!draft.sources[0].text);
+  await assert.rejects(s.team.act('start',args),/撤回|重新/);
+  assert.ok(!(await s.run()).sources?.length);
+});
+test('selected sources prevent a restricted handoff and never silently replace a required participant',testOptions,async t=>{
+  const s=await setup(t,async r=>{
+    if(r.role==='plan'){await r.call('read_project');return r.call('submit_plan',plan('codex','opencode',[1]));}
+    return regular(r);
+  });
+  const file=join(s.profile,'说明.txt');await fs.writeFile(file,'只给负责人处理');
+  const handle=s.team.openMaterial(file).handle;
+  const {token}=await s.team.act('preview',{handle,first:1,last:1});
+  const j=await s.run({leader:'codex',members:['codex','opencode'],sources:[{token,allow:['codex']}]});
+  assert.equal(j.stage,'paused');assert.match(j.message,/资料/);assert.equal(s.runs.length,1);
+  const z=await setup(t,async r=>{if(r.driver==='opencode')throw Error('quota');return regular(r);});
+  const blocked=await z.run({strictTeam:true,leader:'codex',members:['codex','opencode']});
+  assert.notEqual(blocked.stage,'done');assert.equal(blocked.steps[0].owner,'opencode');
+});

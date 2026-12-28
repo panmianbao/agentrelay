@@ -20,9 +20,11 @@ function prepareProject(ctx,fields,options){
   const requirements=Object.fromEntries(['names','columns','numbers'].map(k=>[k,fields.requirements?.[k]??'']));
   const brief=fields.brief.trim();
   const criteria=contract({brief,requirements});
-  return {version:1,id:draft?.id||newID(),mode,limit,brief,criteria,requirements,...options,
+  const job={version:1,strictTeam:mode==='team'&&fields.strictTeam===true,id:draft?.id||newID(),mode,limit,brief,criteria,requirements,...options,
     created:draft?.created||now(),stage:'planning',steps:[],events:[],turns:[],replies:[],
     root:{generation:0,owner:options.leader,round:0,passes:0}};
+  ctx.materials.choose(ctx,fields,job);
+  return job;
 }
 
 // Only entries approved in this open workspace may start on their own.

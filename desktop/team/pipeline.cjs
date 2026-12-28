@@ -1,6 +1,7 @@
 'use strict';
 const {taskTools}=require('../dispatch/tools.cjs');
 const {decision}=require('./decisions.cjs');
+const {selected,reviewRoute}=require('./materials.cjs');
 const {receipts,trace}=require('./evidence.cjs');
 const {exportProduct,validateFiles}=require('./product.cjs');
 const {providers,available}=require('./roster.cjs');
@@ -48,7 +49,9 @@ async function run({job:j,request,guard,save,log,progress,invoke,budget=()=>{},s
     changes:changesFor(j,slot).map(({id,slot,author,text,affects})=>({id,slot,author,text,affects}))});
   const decisions=async(role,data,step,slot=0)=>{
     const round=role==='plan'?1:step.round||1;
-    const answer=await invoke({driver:role==='final'?reviewer:leader,role,slot,round,task:step?.id?{id:step.id}:undefined,
+    const driver=role==='final'?reviewer:leader;
+    if(role==='plan')data={...data,...selected(j,driver,true),...(j.strictTeam?{requiredTools:j.members}:{})};
+    const answer=await invoke({driver,role,slot,round,task:step?.id?{id:step.id}:undefined,
       tools:valid=>decision(role,data,valid)});
     if(answer.question){
       questions.ask(j,{text:answer.question,slot:0});
@@ -67,6 +70,14 @@ async function run({job:j,request,guard,save,log,progress,invoke,budget=()=>{},s
     j.plan=plan;
     j.steps=plan.units.map(u=>({owner:u.owner,phase:'queued',generation:0,round:0,passes:0}));
     log(name(leader)+' 制定了 '+j.steps.length+' 项分工。');
+  }
+  try{
+    reviewRoute(j);
+    if(j.strictTeam&&j.members.some(id=>id!==leader&&id!==reviewer&&!j.steps.some(s=>s.owner===id)))
+      pause('计划遗漏了指定工具，请调整成员分工后继续。');
+  }catch(e){
+    if(!j.root.id&&e.pause)j.budgetHold=true;
+    throw e;
   }
   const plan=currentPlan(j),root=j.root;
   // Before assigning anything, compare the actual plan with each connection.
@@ -170,8 +181,8 @@ async function run({job:j,request,guard,save,log,progress,invoke,budget=()=>{},s
     progress(final?'final':'reviewing',direct?'正在本机核对文件和交付条件。':final?name(reviewer)+' 正在重新核对全部文件和原始要求。':
       name(leader)+' 正在核对第 '+slot+' 项「'+unit.title+'」。');
     if(!h.task.result?.summary||!h.task.result.verification)throw Error('changed');
-    const view=final?{...base(),plan,approved,product:j.product,notes:shortNotes(h),previous:s.review,history:trace(h.entries)}:
-      {...base(slot),scope:{...unit,owner:s.owner,brief:h.task.description},slot,
+    const view=final?{...base(),...selected(j,reviewer),plan,approved,product:j.product,notes:shortNotes(h),previous:s.review,history:trace(h.entries)}:
+      {...base(slot),...selected(j,leader),scope:{...unit,owner:s.owner,brief:h.task.description},slot,
         delivery:h.task.result,records:shortNotes(h),history:trace(h.entries),previous:s.review,round:s.round};
     let r;
     if(final&&!j.checks.ok){
@@ -211,6 +222,7 @@ async function run({job:j,request,guard,save,log,progress,invoke,budget=()=>{},s
         return {call:async(name,args)=>{
           const value=await workerCall(name,args);
           valid();
+          if(name==='read_task_memory'&&!args?.before)return {...value,...selected(j,runAs)};
           if(name==='append_task_memory'){s.progress=args.text;save();}
           return value;
         }};
@@ -226,7 +238,7 @@ async function run({job:j,request,guard,save,log,progress,invoke,budget=()=>{},s
       for(const b of blockers)questions.ask(j,{text:b.text,slot});
       s.phase='waiting';save();return;
     }
-    if(failure&&canSwap.has(failure.message)&&runAs!==leader&&['assigned','rework'].includes(fresh.task.status)){
+    if(failure&&!j.strictTeam&&!j.sources?.some(f=>!f.revoked)&&canSwap.has(failure.message)&&runAs!==leader&&['assigned','rework'].includes(fresh.task.status)){
       const reason=name(runAs)+(failure.message==='quota'?' 当前额度不足':' 当前无法接单')+
         '，改由 '+name(leader)+' 单独处理。';
       await request('tasks/'+s.id+'/reroute',{agent:lead,previous:actors[runAs],to:actors[leader],
@@ -289,7 +301,7 @@ async function run({job:j,request,guard,save,log,progress,invoke,budget=()=>{},s
       budget();
       root.round++;
       progress('merging',direct?name(leader)+' 正在按要求直接制作成果。':name(leader)+' 正在把已通过的 '+j.steps.length+' 项内容合成完整作品。');
-      const product=await decisions('merge',mergeInput(leader,{...base(),plan,approved,notes:shortNotes(master),
+      const product=await decisions('merge',mergeInput(leader,{...base(),...selected(j,leader),plan,approved,notes:shortNotes(master),
         previous:j.product,revision:root.review}),root);
       validateFiles(product.files);j.product=product;
       delete j.saved;delete j.checks;delete j.audit;delete j.shorten;

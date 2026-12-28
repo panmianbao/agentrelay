@@ -136,7 +136,7 @@ async function manageArchive(action){
   const serial=hub.serial;
   const check=()=>{
     if(serial!==hub.serial||closing||busy||!win||win.isDestroyed())throw Error('连接有变化，请重新选择。');
-    if(team.active||team.starting||team.saving||pickup.active.size||[...(pickup.context?.jobs.values()||[])].some(j=>j.state==='queued'))
+    if(team.active||team.starting||team.saving||team.line.waiting.size||pickup.active.size||[...(pickup.context?.jobs.values()||[])].some(j=>j.state==='queued'))
       throw Error('请先暂停正在处理的项目，或等自动接单结束后再操作。');
   };
   const choose=async(title,defaultPath,create=false)=>{
@@ -215,7 +215,15 @@ function setupIPC() {
   handle('snapshot',async cursor=>team.decorate(await pickup.decorate(await hub.snapshot(cursor))));
   handle('archive',manageArchive);
   handle('team',async(action,fields)=>{
-    if(archiving&&['start','resume','preferences','saveCopy','saveAs','adjust'].includes(action))throw Error('请等工作区操作完成。');
+    if(archiving&&action!=='catalog')throw Error('请等工作区操作完成。');
+    if(action==='pickMaterial'){
+      const ctx=team.require();
+      const pick=await dialog.showOpenDialog(win,{title:'只读取你选中的一份资料',
+        filters:[{name:'表格或文字（UTF-8）',extensions:['csv','txt','md']}],properties:['openFile']});
+      if(pick.canceled||pick.filePaths.length!==1)return null;
+      if(closing||busy||archiving||team.require()!==ctx)throw Error('工作区已切换，请重新选择资料。');
+      return team.openMaterial(pick.filePaths[0]);
+    }
     if(action==='saveAs'){
       const ctx=team.require(),id=fields?.id,job=ctx.jobs.get(id);
       if(!job?.product||closing||busy||!win||win.isDestroyed())throw Error('请等内容验收完成。');

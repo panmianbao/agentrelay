@@ -8,6 +8,7 @@ const {providers,available}=require('./roster.cjs');
 const {validateFiles}=require('./product.cjs');
 const {affected,currentPlan}=require('./revisions.cjs');
 const {groups}=require('./questions.cjs');
+const {describe,validateSaved}=require('./materials.cjs');
 const {supplementReader}=require('./evidence.cjs');
 
 const projectID=/^team-[a-f0-9]{32}$/;
@@ -23,6 +24,7 @@ function check(j){
     !j.members.includes(j.leader)||(j.reviewer&&!j.members.includes(j.reviewer))||!j.members.every(x=>Object.hasOwn(providers,x))||
     !Array.isArray(j.steps)||!Array.isArray(j.events)||!Array.isArray(j.replies)||!Array.isArray(j.turns)||
     !j.brief||typeof j.brief!=='string'||j.brief.length>10000)throw Error('storage');
+  validateSaved(j);
   if(j.limit!==undefined&&(!Number.isInteger(j.limit)||j.limit<1||j.limit>120))throw Error('storage');
   if(j.mode==='direct'&&(j.members.length!==1||j.leader!==j.reviewer||j.steps.length))throw Error('storage');
   if(j.plan){
@@ -201,7 +203,7 @@ function summary(j){
     const turns=j.turns.filter(t=>t.driver===driver&&(t.sentAt||t.state==='completed'||t.state==='running'));
     return {driver,roles:[...new Set(turns.map(t=>t.role))],models:[...new Set(turns.map(t=>t.model).filter(Boolean))]};
   }).filter(t=>t.roles.length);
-  return {id:j.id,mode:j.mode||'team',limit:j.limit,archived:!!j.archived,brief:j.brief,title:plan?.title||j.brief.slice(0,56),goal:plan?.goal,stage:j.stage,
+  return {...describe(j),id:j.id,mode:j.mode||'team',limit:j.limit,archived:!!j.archived,brief:j.brief,title:plan?.title||j.brief.slice(0,56),goal:plan?.goal,stage:j.stage,
     updated:j.updated,created:j.created,message:j.message,leader:j.leader,members:j.members,models:j.models,
     root:j.root.id,review:j.root.review,passes:j.root.passes,question:j.question,questions:groups(j),round:j.root.round,
     changes:j.changes||[],drafts:j.drafts?.length||0,reviewer:j.reviewer||j.leader,tools,
