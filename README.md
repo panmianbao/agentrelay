@@ -4,11 +4,13 @@
 
 **Windows x64**　[已发布的安装包、免安装 ZIP 与校验值](https://github.com/panmianbao/agentrelay/releases/latest) · [桌面版指南](docs/desktop.md) · [参赛时的源码](https://github.com/panmianbao/agentrelay/tree/05292025cf924bd518cef4a8ae3e16d6e24240e4)
 
-安装后打开 **AgentRelay → 协作演示 → 一键演示**。免安装版请先完整解压，再运行文件夹里的 `AgentRelay.exe`。两种版本都自带运行环境，内置演示无需 AI 账号。真实协作使用各客户端自己的账号和权限。安装包未签名，请核对校验值。
+安装后打开 **AgentRelay → 首页 → 体验一次自动分工**。免安装版请先完整解压，再运行文件夹里的 `AgentRelay.exe`。两种版本都自带运行环境，内置演示无需 AI 账号。真实协作使用各客户端自己的账号和权限。安装包未签名，请核对校验值。
+
+**v0.8.0 可以直接在首页提需求。** 开始前看负责人、参与工具和预计轮数。打开「调整成员与复核」可选择另一位复核。项目缺资料时，一张卡可回答多个问题。保存后可以核对文件，从验收记录另存副本。离线体验会实际运行一轮模拟协作，并提供可保存的网页和表格。[从第一次打开到拿到文件](docs/desktop.md#第一次打开)。
 
 **v0.7.1 让变更跟着任务走。** 中途调整要求，系统会重做受影响的分工和依赖项。可指定文件、表头、核对算式和复核人，分段检查长文，保存后读回文件。新版也改进了文件占用提醒，支持[备份整个工作区和恢复项目](docs/desktop.md#备份和恢复)。[用读书会示例试试](docs/team-projects.md#中途改要求)。
 
-**v0.7.0 新增千问办公和 DeepSeek Harness 自动分工。** 在「自动分工」里写下想要的成果，选择负责人和允许参与的成员。负责人拆分需求、安排任务、检查交付，退回不合格的部分，再整合出正文和文件。负责人可选 Codex、OpenCode、千问办公、DeepSeek Harness、Ollama 或 LM Studio。千问办公和 Harness 需要先[授权连接或用聊天接班](docs/qwenwork-dsh.md)。详见[自动分工指南](docs/team-projects.md)。公开下载版本以 Releases 为准。
+**v0.7.0 新增千问办公和 DeepSeek Harness 自动分工。** 在首页写下想要的成果，选择负责人和允许参与的成员。负责人拆分需求、安排任务、检查交付，退回不合格的部分，再整合出正文和文件。负责人可选 Codex、OpenCode、千问办公、DeepSeek Harness、Ollama 或 LM Studio。千问办公和 Harness 需要先[授权连接或用聊天接班](docs/qwenwork-dsh.md)。详见[自动分工指南](docs/team-projects.md)。公开下载版本以 Releases 为准。
 
 若只想单独指派一项工作，在「派发任务」中选择支持自动接单的成员，填好任务文字后点「派发并自动开始」。详见[自动接单指南](docs/automatic-pickup.md)和[共享记录指南](docs/shared-memory.md)。
 
