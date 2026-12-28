@@ -33,7 +33,7 @@ async function serveTask(root,call,signal,toolset=tools){
       const body=JSON.parse(Buffer.concat(chunks).toString('utf8'));
       if(!body||Array.isArray(body))return end(400);
       const transport=new StreamableHTTPServerTransport({sessionIdGenerator:undefined,enableJsonResponse:true});
-      server=new Server({name:'agentrelay_pickup',version:'0.7.0'},{capabilities:{tools:{}}});
+      server=new Server({name:'agentrelay_pickup',version:'0.7.1'},{capabilities:{tools:{}}});
       server.setRequestHandler(ListToolsRequestSchema,async()=>({tools:toolset}));
       server.setRequestHandler(CallToolRequestSchema,async ({params})=>{
         if(closed||signal.aborted)throw Error('Task stopped');

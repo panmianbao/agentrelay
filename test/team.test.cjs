@@ -201,11 +201,10 @@ test('pause invalidates late tool calls, blocks a duplicate start, and restorati
   });
   const {id}=await s.team.act('start',{brief:'试验'});
   await active;await assert.rejects(s.team.act('start',{brief:'重入'}),/运行/);
-  const saved=join(directory(s.profile,s.config.dir),id+'.json');
-  const snapshot=await fs.readFile(saved,'utf8');
+  const snapshot=structuredClone(s.team.ctx.jobs.get(id));
   await s.team.act('pause',{id});await s.team.active?.promise;
   assert.equal(s.team.ctx.jobs.get(id).stage,'paused');
-  await fs.writeFile(saved,snapshot);
+  s.team.ctx.save(snapshot);
   s.team.attach();await delay(100);
   assert.equal(s.runs.length,1);assert.equal(s.team.ctx.jobs.get(id).stage,'paused');
   assert.equal((await s.run({id},'resume')).stage,'done');
@@ -311,6 +310,102 @@ test('diagnostic errors and interrupted conversations do not leak provider outpu
   const snapshot=await s.hub.snapshot(0);
   assert.equal(JSON.stringify(s.team.decorate(snapshot).team).includes('secret'),false);
   assert.equal(s.runs.length,1);
+});
+
+test('a live backup and a new profile recover every project, revision, verified file and task without credentials',testOptions,async t=>{
+  const {createBackup,preview,restore,status,delta}=require('../desktop/team/backup.cjs');
+  const {load}=require('../desktop/team/store.cjs');
+  const s=await setup(t,async r=>{
+    if(r.role==='review'){
+      const view=await r.call('read_project');
+      return r.call('review_delivery',view.delivery.summary==='三人'?reject:pass);
+    }
+    return regular(r);
+  });
+  const j=await s.run();
+  assert.equal(j.stage,'done',j.message);
+  const token=s.hub.token;
+  const source=await s.hub.snapshot(0),before=status(s.config.dir);
+  assert.equal(before.projects,1);assert.equal(before.tasks,3);assert.equal(before.files,1);assert.equal(before.rework,1);
+  assert.equal(before.events,source.events.length);
+  const identity=s.team.ctx.workspace;
+  const archive=await createBackup(s.config.dir,s.profile);
+  assert.equal(archive.workspace,identity);
+  assert.deepEqual((await fs.readdir(archive.dir)).sort(),['AgentRelay.json','relay.db']);
+  for(const f of ['AgentRelay.json','relay.db'])assert.ok(!(await fs.readFile(join(archive.dir,f))).includes(token));
+  const approved=await preview(archive.dir);
+  assert.deepEqual(approved.counts,before);
+  assert.match(delta({...before,tasks:0},before),/\+3/);
+  const newProfile=join(s.profile,'fresh-profile');
+  await fs.mkdir(newProfile);
+  await assert.rejects(restore(archive.dir,newProfile,{...approved,workspace:'invalid'}),/备份/);
+  assert.deepEqual(await fs.readdir(newProfile),[]);
+  const fresh=await restore(archive.dir,newProfile,approved);
+  assert.notEqual(fresh.dir,archive.dir);
+  await assert.rejects(fs.access(join(fresh.dir,'token.txt')));
+  const restored=new Workspace(runtime);
+  const probe=createServer();probe.listen(0,'127.0.0.1');await once(probe,'listening');
+  const port=probe.address().port;probe.close();await once(probe,'close');
+  const viewer=new Pickup({hub:restored,profile:newProfile,runtime});
+  const team=new Team({hub:restored,pickup:viewer});
+  try{
+    assert.equal((await restored.open({dir:fresh.dir,port})).phase,'ready');
+    assert.notEqual(restored.token,token);
+    assert.equal(team.ctx.workspace,identity);
+    assert.equal(team.ctx.jobs.size,1);assert.equal(team.ctx.jobs.get(j.id).steps[0].passes,1);
+    assert.equal(team.active,null);assert.equal(viewer.active.size,0);
+    assert.deepEqual((await restored.snapshot(0)).events,source.events);
+    assert.deepEqual((await restored.snapshot(0)).tasks,source.tasks);
+    assert.deepEqual(status(fresh.dir),before);
+    assert.notEqual(team.folder(j.id),s.team.folder(j.id));
+    assert.equal(await fs.readFile(join(team.folder(j.id),'工作成果.md'),'utf8'),product.document);
+  }finally{await team.close();await viewer.close();await restored.close();}
+  await fs.appendFile(join(archive.dir,'relay.db'),'unexpected');
+  await assert.rejects(preview(archive.dir),/备份/);
+  assert.deepEqual(status(s.config.dir),before);
+  const parent=join(newProfile,'moved');await fs.mkdir(parent);
+  await fs.copyFile(join(fresh.dir,'relay.db'),join(parent,'relay.db'));
+  const moved=load(newProfile,parent);
+  try{
+    assert.equal(moved.workspace,identity);
+    assert.equal(moved.jobs.size,1);
+    assert.equal(moved.jobs.get(j.id).product.files[0].text,product.document);
+  }finally{moved.close();}
+});
+test('legacy recovery requires matching root and creation time, keeps old files and can locate an earlier profile',testOptions,async t=>{
+  const {DatabaseSync}=require('node:sqlite');
+  const {load}=require('../desktop/team/store.cjs');
+  const s=await setup(t);
+  const j=await s.run();
+  assert.equal(j.stage,'done');
+  await s.hub.close();
+  const folder=directory(s.profile,s.config.dir);
+  await fs.mkdir(folder,{recursive:true});
+  const file=join(folder,j.id+'.json');
+  const archive=JSON.stringify(j);
+  await fs.writeFile(file,archive);
+  const db=new DatabaseSync(join(s.config.dir,'relay.db'));
+  db.exec('DELETE FROM project_records');
+  db.close();
+  const other=join(s.profile,'empty');
+  const data=load(other,s.config.dir);
+  try{
+    assert.match(data.problem,/找回旧项目/);
+    const wrong={...j,root:{...j.root,created:'2000-01-01'}};
+    await fs.writeFile(file,JSON.stringify(wrong));
+    assert.equal(data.find(folder).length,0);
+    assert.throws(()=>data.recover([wrong]));
+    await fs.writeFile(file,archive);
+    assert.equal(data.recover(data.find(folder)),1);
+    assert.equal(data.jobs.get(j.id).product.document,j.product.document);
+    assert.equal(data.recover(data.find(folder)),0);
+    assert.equal(await fs.readFile(file,'utf8'),archive);
+  }finally{data.close();}
+  const copy=join(s.profile,'move');await fs.mkdir(copy);
+  await fs.copyFile(join(s.config.dir,'relay.db'),join(copy,'relay.db'));
+  const old=new DatabaseSync(join(copy,'relay.db'));old.exec('DELETE FROM project_records');old.close();
+  const moved=load(s.profile,copy);
+  try{assert.equal(moved.jobs.get(j.id).stage,'done');}finally{moved.close();}
 });
 
 test('a falsely approving reviewer cannot substitute Markdown for a requested web page',testOptions,async t=>{

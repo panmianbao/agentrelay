@@ -35,6 +35,7 @@ class Team extends EventEmitter{
     timeout=240000,drivers={}}){
     super();
     Object.assign(this,{hub,pickup,profile,output,detect,timeout});
+    this.defaultOutput=output;
     this.drivers={...pickup.drivers,ollama:runLocal,lmstudio:runLocal,...drivers};
     this.active=null;this.ctx=null;this.starting=false;this.catalog=[];
     this.status=s=>s.phase==='ready'?this.attach():this.detach();
@@ -43,12 +44,17 @@ class Team extends EventEmitter{
   }
   attach(){
     this.detach();
-    try{this.ctx={...load(this.profile,this.hub.config.dir),request:this.hub.connection(),serial:this.hub.serial};}
+    try{
+      const request=this.hub.connection(),dir=this.hub.config.dir;
+      this.ctx={...load(this.profile,dir),request,serial:this.hub.serial};
+      this.output=this.ctx.local?join(dir,'成果'):this.defaultOutput;
+    }
     catch{this.ctx=null;}
     this.emit('changed');
   }
   detach(){
     if(this.active)this.pause(this.active,'连接已断开。恢复连接后可以从上次进度继续。');
+    this.ctx?.close();
     this.ctx=null;
   }
   async close(){

@@ -6,6 +6,7 @@ const { planCodex, saveCodex } = require('./clients.cjs');
 const { TrayPanel, launchIntent } = require('./tray.cjs');
 const { Pickup } = require('./dispatch/queue.cjs');
 const { Team } = require('./team/engine.cjs');
+const archive=require('./team/backup.cjs');
 const { desktopExe } = require('./dispatch/opencode.cjs');
 
 app.setName('AgentRelay');
@@ -22,7 +23,7 @@ const icon = join(__dirname, 'assets', 'icon.png');
 
 let win, tray, busy, pendingDir, runningDemo, abortDemo, exiting = false, closing = false;
 let config = defaults;
-let writingCodex = false;
+let writingCodex = false, archiving=false;
 const intent=launchIntent(process.argv.slice(1));
 let resume=null, lastDemo=null;
 const panel=new TrayPanel(createWindow,show);
@@ -79,8 +80,8 @@ function createWindow() {
   });
   return view;
 }
-async function connect(next, persist = false) {
-  if (busy || closing) throw new Error('正在切换工作区，请稍候。');
+async function connect(next, persist = false, confirmed=false) {
+  if (busy || closing || (archiving && !confirmed)) throw new Error('正在切换工作区，请稍候。');
   busy = (async()=>{
     const previous = config;
     if (persist) {
@@ -88,7 +89,7 @@ async function connect(next, persist = false) {
       if (hub.phase === 'ready' && !hub.child && next.dir.toLowerCase() === previous.dir.toLowerCase()) {
         throw new Error('此目录由外部 Hub 使用。请先停止外部服务，或为新端口选择另一个目录。');
       }
-      if (hub.child && hub.phase === 'ready') {
+      if (!confirmed && hub.child && hub.phase === 'ready') {
         const { response } = await dialog.showMessageBox(win,{
           title:'切换工作区',type:'question',buttons:['切换','取消'],defaultId:1,cancelId:1,
           message:'切换时将停止当前桌面端启动的 Hub。',
@@ -127,6 +128,64 @@ function handle(channel, handler) {
     }
   });
 }
+async function manageArchive(action){
+  if(archiving||closing||busy)throw Error('工作区正在切换，请稍候。');
+  if(!['backup','restore','recover'].includes(action))throw Error('请选择备份、恢复或找回旧项目。');
+  const serial=hub.serial;
+  const check=()=>{
+    if(serial!==hub.serial||closing||busy||!win||win.isDestroyed())throw Error('连接有变化，请重新选择。');
+    if(team.active||team.starting||pickup.active.size||[...(pickup.context?.jobs.values()||[])].some(j=>j.state==='queued'))
+      throw Error('请先暂停正在处理的项目，或等自动接单结束后再操作。');
+  };
+  const choose=async(title,defaultPath,create=false)=>{
+    check();
+    const result=await dialog.showOpenDialog(win,{title,defaultPath,properties:create?['openDirectory','createDirectory']:['openDirectory']});
+    check();
+    return result.canceled?null:checkDir(result.filePaths[0]);
+  };
+  archiving=true;
+  try{
+    check();
+    const documents=app.getPath('documents');
+    const ctx=action!=='restore'?team.require():null;
+    if(action==='backup'){
+      const dest=await choose('选择备份保存位置，将自动新建文件夹',documents,true);
+      if(!dest)return null;
+      const {dir,counts}=await archive.createBackup(config.dir,dest);
+      return {dir,counts};
+    }
+    if(action==='recover'){
+      const folder=await choose('选择旧版 teams 或其中的项目档案文件夹',join(profile,'teams'));
+      if(!folder)return null;
+      const items=ctx.find(folder);
+      if(!items.length)throw Error('没有可新增的匹配项目。请确认原任务库和旧版 teams 目录来自同一工作区。');
+      const {response}=await dialog.showMessageBox(win,{title:'找回旧项目',type:'question',defaultId:1,cancelId:1,
+        message:'找到 '+items.length+' 个与本工作区任务一致的项目。',detail:'仅补充缺失项目，保留原文件。不会启动 AI。',
+        buttons:['找回项目','取消']});
+      if(response!==0)return null;
+      check();
+      const count=ctx.recover(items);team.emit('changed');return {count};
+    }
+    if(hub.phase==='ready'&&!hub.child)throw Error('当前端口由外部服务使用。请先停止外部服务，或选择空闲端口后再恢复。');
+    const folder=await choose('选择含 AgentRelay.json 和 relay.db 的备份文件夹',documents);
+    if(!folder)return null;
+    const approved=await archive.preview(folder);
+    let counts;
+    try{counts=archive.status(config.dir);}catch{}
+    check();
+    const {response}=await dialog.showMessageBox(win,{type:'question',title:'恢复到新的工作区',defaultId:1,cancelId:1,
+      message:'核对恢复内容（当前 → 备份）',detail:archive.delta(counts,approved.counts)+
+        '\n\n将在你选择的位置新建工作区并切换过去，原工作区不变。只使用自己信任的备份。恢复后请重新连接工具，不会沿用账号授权或自动执行任务。',
+      buttons:['选择新位置','取消']});
+    if(response!==0)return null;
+    const dest=await choose('选择存放位置，自动新建恢复文件夹',documents,true);
+    if(!dest)return null;
+    const restored=await archive.restore(folder,dest,approved);
+    check();
+    await connect({dir:restored.dir,port:config.port},true,true);
+    return restored;
+  }finally{archiving=false;}
+}
 function setupIPC() {
   pickup=new Pickup({hub,profile,runtime,executable:desktopExe(shell,app.getPath('desktop'))});
   team=new Team({hub,pickup});
@@ -152,7 +211,9 @@ function setupIPC() {
   hub.on('changed',()=>publish('relay:changed'));
   handle('info',()=>({ ...hub.info(), defaults, version:app.getVersion(), canHide:!!tray, resume, lastDemo }));
   handle('snapshot',async cursor=>team.decorate(await pickup.decorate(await hub.snapshot(cursor))));
+  handle('archive',manageArchive);
   handle('team',async(action,fields)=>{
+    if(archiving&&['start','resume','preferences','saveCopy'].includes(action))throw Error('请等工作区操作完成。');
     if(action==='folder'){
       if(await shell.openPath(team.folder(fields?.id)))throw Error('无法打开成果目录，请检查文件是否存在。');
       return true;
@@ -166,6 +227,7 @@ function setupIPC() {
     return team.act(action,fields);
   });
   handle('act',async(action,fields)=>{
+    if(archiving)throw Error('请等工作区操作完成。');
     const result=await pickup.act(action,fields);
     if(action==='connectChannel'&&result.invitation){
       try{clipboard.writeText(result.invitation);}

@@ -233,8 +233,14 @@ for(const leader of ['qwenwork','dsh']){
     const ui=s.team.decorate(await s.pickup.decorate(await s.hub.snapshot()));
     assert.ok(!JSON.stringify([s.history,j,ui]).includes(token));
     assert.ok(!JSON.stringify(s.history).includes(s.hub.token));
-    const saved=await fs.readdir(join(s.profile,'teams'),{recursive:true});
-    for(const name of saved.filter(x=>x.endsWith('json')))assert.ok(!(await fs.readFile(join(s.profile,'teams',name),'utf8')).includes(token));
+    const archive=new (require('node:sqlite').DatabaseSync)(join(s.config.dir,'relay.db'),{readOnly:true});
+    try{
+      const saved=archive.prepare('SELECT record FROM project_records').all();
+      assert.equal(saved.length,2);
+      for(const {record} of saved){
+        assert.ok(!record.includes(token));assert.ok(!record.includes(s.hub.token));
+      }
+    }finally{archive.close();}
     const seen=s.history.length;
     await s.hub.open(s.config);await delay(100);
     assert.equal(s.history.length,seen);

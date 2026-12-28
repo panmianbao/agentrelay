@@ -1,4 +1,5 @@
 'use strict';
+const {DatabaseSync}=require('node:sqlite');
 const fs=require('node:fs');
 const {join}=require('node:path');
 const {randomUUID,createHash}=require('node:crypto');
@@ -10,11 +11,6 @@ const projectID=/^team-[a-f0-9]{32}$/;
 const running=j=>['planning','working','reviewing','merging','final','exporting'].includes(j.stage);
 const now=()=>new Date().toISOString();
 const newID=()=>'team-'+randomUUID().replaceAll('-','');
-function atomic(file,value){
-  const temp=file+'.'+randomUUID()+'.tmp';
-  fs.writeFileSync(temp,JSON.stringify(value),{flag:'wx',mode:0o600,flush:true});
-  fs.renameSync(temp,file);
-}
 function directory(profile,dir){
   const key=createHash('sha256').update(process.platform==='win32'?dir.toLowerCase():dir).digest('hex');
   return join(profile,'teams',key);
@@ -33,51 +29,147 @@ function check(j){
        (s.id&&!/^task-[a-z0-9-]{1,60}$/.test(s.id))||!j.members.includes(s.owner))throw Error('storage');
   }
   if(j.product)validateFiles(j.product.files);
+  if(j.stage==='done'&&(!j.product?.files?.length||!j.plan||!j.root?.id))throw Error('storage');
   return j;
 }
-function load(profile,dir){
-  const folder=directory(profile,dir);
-  fs.mkdirSync(folder,{recursive:true,mode:0o700});
-  const jobs=new Map(),prefFile=join(folder,'preferences.json');
-  const save=j=>{
-    if(!projectID.test(j.id))throw Error('storage');
-    atomic(join(folder,j.id+'.json'),j);
-  };
-  let prefs={},problem='';
-  if(fs.existsSync(prefFile)){
-    try{prefs=JSON.parse(fs.readFileSync(prefFile,'utf8'))||{};}catch{problem='上次的成员设置未能读取，请重新选择。';}
+function matching(db,j){
+  const link=db.prepare('SELECT t.id,t.created_at,t.status,t.result,m.generation FROM team_tasks m JOIN tasks t ON t.id=m.task_id WHERE m.project_id=? AND m.slot=? AND m.task_id=?');
+  for(const [slot,s] of [j.root,...j.steps].entries()){
+    if(!s.id){
+      if(j.stage==='done')return false;
+      continue;
+    }
+    const row=link.get(j.id,slot,s.id);
+    if(!row||row.created_at!==s.created||row.generation!==s.generation)return false;
+    if(j.stage==='done'&&(row.status!=='verified'||!row.result||
+      JSON.parse(row.result).summary!==(slot?s.output?.summary:j.product?.summary)))return false;
   }
-  for(const name of fs.readdirSync(folder)){
-    if(!name.endsWith('.json')||!projectID.test(name.slice(0,-5)))continue;
-    try{
-      const j=check(JSON.parse(fs.readFileSync(join(folder,name),'utf8')));
-      if(j.id+'.json'!==name)throw Error();
-      // After a power cut, never replay an external request by inference.
-      if(running(j)){
-        j.stage='paused';j.message='上次运行中断。已保留进度，继续前会先核对已完成的内容。';
-        for(const t of j.turns)if(!t.end){t.end=now();t.state='interrupted';}
-        save(j);
-      }
-      jobs.set(j.id,j);
-    }catch{problem='有项目记录无法读取。原文件仍保留，请检查本机存储。';}
-  }
-  // A second local client can finish a project while this window is parked.
-  // Only show a matching completed archive. Never resume a call from the Hub.
-  const completed=tasks=>{
-    for(const t of tasks){
-      const id=t.team?.id;
-      if(t.team?.slot!==0||t.status!=='verified'||!projectID.test(id)||jobs.has(id))continue;
+  return true;
+}
+function plainFile(file){
+  const fileStat=fs.lstatSync(file);
+  if(!fileStat.isFile()||fileStat.size>32*1024*1024)throw Error('storage');
+  return JSON.parse(fs.readFileSync(file,'utf8'));
+}
+function candidates(folder){
+  if(!fs.existsSync(folder))return [];
+  const s=fs.lstatSync(folder);
+  if(!s.isDirectory()||s.isSymbolicLink())throw Error('请选择本机项目档案文件夹。');
+  return [folder,...fs.readdirSync(folder,{withFileTypes:true})
+    .filter(e=>e.isDirectory()&&/^[0-9a-f]{64}$/.test(e.name)).map(e=>join(folder,e.name))];
+}
+function missing(db){
+  return db.prepare("SELECT DISTINCT project_id AS id FROM team_tasks WHERE slot=0 AND project_id NOT IN (SELECT id FROM project_records)").all()
+    .map(row=>row.id).filter(id=>projectID.test(id));
+}
+// Import by project identity AND the task's creation time. Reusing a previous
+// folder name must not expose another workspace's projects.
+function collect(db,folders){
+  const wanted=missing(db),found=new Map();
+  for(const folder of folders){
+    for(const id of wanted){
+      if(found.has(id))continue;
       const file=join(folder,id+'.json');
       if(!fs.existsSync(file))continue;
       try{
-        const j=check(JSON.parse(fs.readFileSync(file,'utf8')));
-        if(j.id===id&&j.stage==='done'&&j.root.id===t.id&&j.root.created===t.created_at&&j.product&&
-          j.steps.every(s=>tasks.some(a=>a.id===s.id&&a.created_at===s.created&&a.team?.id===id&&a.status==='verified')))
-          jobs.set(id,j);
-      }catch{ /* Ignore an incomplete write and try the next snapshot. */ }
+        const j=check(plainFile(file));
+        if(j.id===id&&j.root.id&&matching(db,j))found.set(id,j);
+      }catch{}
     }
-  };
-  return {jobs,prefs,save,problem,completed,preferences(value){atomic(prefFile,value);this.prefs=value;}};
+  }
+  return [...found.values()];
+}
+function importRecords(db,records){
+  const insert=db.prepare('INSERT OR IGNORE INTO project_records(id,revision,record) VALUES (?,1,?)');
+  db.exec('BEGIN IMMEDIATE');
+  try{
+    let count=0;
+    for(const j of records){
+      if(!j.root.id||!matching(db,check(j)))throw Error('档案与当前任务不匹配，未导入。');
+      count+=insert.run(j.id,JSON.stringify(j)).changes;
+    }
+    db.exec('COMMIT');return count;
+  }catch(e){db.exec('ROLLBACK');throw e;}
+}
+
+function load(profile,dir){
+  const file=join(dir,'relay.db');
+  if(!fs.existsSync(file))throw Error('storage');
+  const db=new DatabaseSync(file,{timeout:4000});
+  try{
+    db.exec('PRAGMA trusted_schema=OFF; PRAGMA busy_timeout=4000');
+    const identity=db.prepare('SELECT id,output_local FROM relay_workspace WHERE singleton=1').get();
+    if(!identity?.id)throw Error('storage');
+    const old=directory(profile,dir);
+    const rows=db.prepare('SELECT id,revision,record FROM project_records');
+    const one=db.prepare('SELECT id,revision,record FROM project_records WHERE id=?');
+    const insert=db.prepare('INSERT INTO project_records (id,revision,record) VALUES (?,1,?)');
+    const update=db.prepare('UPDATE project_records SET revision=revision+1,record=? WHERE id=? AND revision=?');
+    const versions=new Map(), jobs=new Map();
+    const write=(id,value)=>{
+      const raw=JSON.stringify(value),rev=versions.get(id);
+      const result=rev?update.run(raw,id,rev):insert.run(id,raw);
+      if(result.changes!==1)throw Error('storage');
+      versions.set(id,(rev||0)+1);
+    };
+    const save=j=>{
+      if(!projectID.test(j.id))throw Error('storage');
+      write(j.id,j);
+    };
+    const install=row=>{
+      const j=check(JSON.parse(row.record));
+      if(j.id!==row.id||!matching(db,j))throw Error('storage');
+      // A restart never grants permission to issue a fresh model call.
+      if(running(j)){
+        j.stage='paused';j.message='上次运行中断。已保留进度，继续前会先核对已完成的内容。';
+        for(const t of j.turns)if(!t.end){t.end=now();t.state='interrupted';}
+      }
+      versions.set(row.id,row.revision);
+      jobs.set(j.id,j);
+    };
+    let prefs={},problem='';
+    try{
+      if(missing(db).length){
+        const imports=collect(db,[old,...candidates(join(profile,'teams')).filter(d=>d!==old)]);
+        if(imports.length)importRecords(db,imports);
+        if(imports.length&&!one.get('preferences')&&fs.existsSync(join(old,'preferences.json'))){
+          const {members,models,leader,reviewer}=plainFile(join(old,'preferences.json'));
+          write('preferences',{members,models,leader,reviewer});
+        }
+      }
+    }catch{problem='旧档案没有自动导入。请到工作区设置选择「找回旧项目」。';}
+    for(const row of rows.all()){
+      try{
+        if(row.id==='preferences'){
+          versions.set(row.id,row.revision);prefs=JSON.parse(row.record)||{};
+        }else install(row);
+      }catch{problem='有项目记录与当前任务不匹配。原记录仍保留，请核对工作区或从备份恢复。';}
+    }
+    const unmatched=missing(db).length;
+    if(unmatched)problem='有 '+unmatched+' 个项目只有任务记录。请在工作区设置中选择「找回旧项目」，原记录仍保留。';
+    const completed=tasks=>{
+      for(const t of tasks){
+        const id=t.team?.id;
+        if(t.team?.slot!==0||t.status!=='verified'||!projectID.test(id)||jobs.get(id)?.stage==='done')continue;
+        const row=one.get(id);
+        if(!row||row.revision===versions.get(id))continue;
+        try{
+          const j=JSON.parse(row.record);
+          if(j.stage==='done'&&j.root.id===t.id&&j.root.created===t.created_at)install(row);
+        }catch{}
+      }
+    };
+    return {jobs,prefs,save,problem,completed,workspace:identity.id,local:!!identity.output_local,
+      close(){if(db.isOpen)db.close();},
+      find(folder){return collect(db,candidates(folder));},
+      recover(records){
+        const count=importRecords(db,records);
+        for(const j of records)install(one.get(j.id));
+        if(!missing(db).length)this.problem='';
+        return count;
+      },
+      preferences(value){write('preferences',value);this.prefs=value;}};
+  }catch(e){db.close();throw e;}
 }
 function summary(j){
   return {id:j.id,brief:j.brief,title:j.plan?.title||j.brief.slice(0,56),goal:j.plan?.goal,stage:j.stage,
@@ -95,4 +187,4 @@ function summary(j){
     result:j.stage==='done'?{summary:j.product.summary,document:j.product.document,
       verification:j.product.verification,files:j.product.files.map(f=>f.name)}:undefined};
 }
-module.exports={directory,load,summary,now,newID,running};
+module.exports={check,matching,missing,directory,load,summary,now,newID,running};

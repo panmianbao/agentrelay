@@ -287,15 +287,20 @@ function settingsPage() {
     (state.problem?'<div class="caution">'+esc(state.problem)+'</div>':'')+
     '<form id="preferences"><label>数据目录<output id="directory">'+esc(directory)+'</output></label>'+
     '<div class="between">'+button('pick','选择文件夹','files','slim')+button('default','恢复默认值','refresh','link')+'</div>'+
-    '<p class="muted">如需继续原来的协作，请选择含 relay.db 和 token.txt 的目录。选择一个空目录可新建工作区。</p>'+
+    '<p class="muted">回到原工作区时，选择原来存放 relay.db 的文件夹。选择空目录会新建工作区。迁移请用下方的备份与恢复。</p>'+
     '<label>本机端口<div class="port"><code>127.0.0.1</code><input id="port" type="number" min="1024" max="65535" step="1" required value="'+esc(state.port)+'"></div></label>'+
     '<div class="buttons"><button class="btn primary" type="submit" '+(state.phase==='starting'?'disabled':'')+'>'+icon('check',17)+'保存并连接</button>'+
-      (!ready()?button('retry','重新连接','refresh','','',state.phase==='starting'):'')+'</div></form></section>'+
+      (!ready()?button('retry','重新连接','refresh','','',state.phase==='starting'):'')+'</div></form>'+
+    '<div class="crew-extra"><h3>备份与恢复</h3><p class="muted">包含任务、共享记录、项目和验收时的文件内容。保留你的现有文件。备份含工作资料，请妥善保管。</p>'+
+    '<div class="buttons">'+button('archive','备份整个工作区','archive','slim','backup',!ready())+
+    button('archive','从备份恢复','files','slim','restore',state.phase==='starting')+
+    button('archive','找回旧项目','refresh','link','recover',!ready())+'</div></div></section>'+
     '<div class="stack"><section class="panel padded guidebook"><h2>使用说明</h2><h3>关闭与托盘</h3>'+
     '<p>点窗口右上角的 × 或按 Ctrl + Q 退出。退出只停止桌面端启动的服务。'+
     (state.canHide?'点「收至托盘」后服务继续运行。双击托盘图标，或右键选择「显示 AgentRelay」恢复。':'')+'</p>'+
     '<h3>工具连接</h3><p>切换端口、数据目录或移动程序后，请重新复制客户端配置，再重启客户端。</p>'+
-    '<h3>保留数据</h3><p>备份前先退出使用该工作区的服务，复制整个数据目录。请妥善保管其中的令牌文件。</p></section>'+
+    '<h3>保留数据</h3><p>项目和交付原稿随任务库一起保存。另存的修改、登录授权和连接密钥需单独保管。恢复会先显示差异，再新建目录，随时可选回原工作区。</p>'+
+    '<h3>升级前的项目</h3><p>如果只看到任务，请用「找回旧项目」选择原电脑的 AgentRelay / teams 文件夹。系统会核对项目和任务编号。</p></section>'+
     '<div class="footnote">'+icon('shield',16)+'仅监听本机 127.0.0.1，请勿转发端口。</div></div></div>';
 }
 function modal(title,inner,footer='',form='') {
@@ -676,6 +681,18 @@ async function click(key,value) {
     case 'hint':
       await relay.copyHint(value);
       return toast(value?'已复制任务编号与查收指令，请发给接单方。':'已复制检查指令，请发给客户端。');
+    case 'archive': {
+      const result=await relay.archive(value);
+      if(!result)return;
+      if(value==='recover'){await sync();return toast('找回了 '+result.count+' 个项目。');}
+      if(value==='restore'){go('home');await sync();}
+      const c=result.counts;
+      return modal(value==='backup'?'备份已核对':'已恢复到新工作区',
+        '<p>'+c.tasks+' 项任务 · '+c.projects+' 个项目 · '+c.rework+' 条退回记录 · '+c.files+' 个验收文件</p>'+
+        (c.unlinked?'<p class="caution">另有 '+c.unlinked+' 个项目缺少旧档案，可在工作区设置中找回。</p>':'')+
+        field('存放位置',result.dir,true)+'<p>'+(value==='backup'?'迁移时请复制这个完整文件夹。':
+        '原工作区已保留。请到「接入工具」更新各客户端配置。')+'</p>',button('dismiss','知道了','','primary'));
+    }
     case 'pick': {
       const dir=await relay.pick();
       if (dir && page==='settings') $('directory').textContent=directory=dir;

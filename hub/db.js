@@ -17,7 +17,7 @@ export class Store {
     mkdirSync(dataDir, { recursive: true });
     this.onEvent = onEvent;
     this.db = new DatabaseSync(path.join(dataDir, 'relay.db'));
-    this.db.exec('PRAGMA journal_mode = WAL;');
+    this.db.exec('PRAGMA busy_timeout=5000; PRAGMA journal_mode = WAL;');
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS events (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -61,6 +61,16 @@ export class Store {
         task_id TEXT NOT NULL UNIQUE REFERENCES tasks(id),
         PRIMARY KEY(project_id,slot,generation)
       );
+      CREATE TABLE IF NOT EXISTS relay_workspace (
+        singleton INTEGER PRIMARY KEY CHECK (singleton=1),
+        id TEXT UNIQUE NOT NULL,
+        output_local INTEGER NOT NULL DEFAULT 0
+      );
+      CREATE TABLE IF NOT EXISTS project_records (
+        id TEXT PRIMARY KEY,
+        revision INTEGER NOT NULL,
+        record TEXT NOT NULL
+      );
       CREATE TABLE IF NOT EXISTS decisions (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         agent_id TEXT NOT NULL,
@@ -68,6 +78,7 @@ export class Store {
         ts TEXT NOT NULL
       );
     `);
+    this.db.prepare('INSERT OR IGNORE INTO relay_workspace(singleton,id) VALUES (1,?)').run(randomUUID());
     if(!this.db.prepare('PRAGMA table_info(team_tasks)').all().some(c=>c.name==='revision'))
       this.db.exec('ALTER TABLE team_tasks ADD COLUMN revision INTEGER NOT NULL DEFAULT 0');
     this.claims = new Claims(this.db);
@@ -92,7 +103,9 @@ export class Store {
   }
 
   #tx(fn) {
-    this.db.exec('BEGIN');
+    // Desktop checkpoints also write this WAL. Reserve the write slot before
+    // reading so an intervening checkpoint cannot invalidate the snapshot.
+    this.db.exec('BEGIN IMMEDIATE');
     let out;
     try {
       out = fn();
