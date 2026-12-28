@@ -186,8 +186,9 @@ export class Store {
         if(generation>0){
           const old=this.db.prepare('SELECT t.*,m.revision FROM tasks t JOIN team_tasks m ON t.id=m.task_id WHERE m.project_id=? AND m.slot=? AND m.generation=?').get(id,slot,generation-1);
           const edited=slot>0 && old && revision>old.revision;
-          if(!old||old.from_agent!==from||old.to_agent!==to||old.title!==title||old.deliverable!==deliverable||
-            (!edited && (old.status!=='expired'||old.description!==description)))throw Error('只能补发已过期或要求有变更的分工。');
+          if(!old||old.from_agent!==from||old.to_agent!==to||old.title!==title||
+            (!edited && (old.status!=='expired'||old.description!==description||old.deliverable!==deliverable)))
+            throw Error('只能补发已过期或要求有变更的分工。');
           if(edited && !['verified','expired','rejected'].includes(old.status)){
             this.db.prepare("UPDATE tasks SET status='superseded',reason=?,updated_at=? WHERE id=?")
               .run('要求已更新，原结果仅供回看。',now(),old.id);

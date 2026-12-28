@@ -6,6 +6,7 @@ const {randomUUID,createHash}=require('node:crypto');
 const {validatePlan}=require('./decisions.cjs');
 const {providers,available}=require('./roster.cjs');
 const {validateFiles}=require('./product.cjs');
+const {affected,currentPlan}=require('./revisions.cjs');
 
 const projectID=/^team-[a-f0-9]{32}$/;
 const running=j=>['planning','working','reviewing','merging','final','exporting'].includes(j.stage);
@@ -23,6 +24,17 @@ function check(j){
   if(j.plan){
     validatePlan(j.plan,available(j));
     if(j.steps.length!==j.plan.units.length)throw Error('storage');
+  }
+  if(j.changes!==undefined){
+    if(!j.plan||!Array.isArray(j.changes)||j.changes.length>50)throw Error('storage');
+    let last=0;
+    for(const c of j.changes){
+      if(!Number.isSafeInteger(c.id)||c.id<=last||!Number.isInteger(c.slot)||c.slot<0||
+          typeof c.author!=='string'||typeof c.text!=='string'||!Array.isArray(c.affects)||
+          JSON.stringify(c.affects)!==JSON.stringify(affected(j.plan.units,c.slot)))throw Error('storage');
+      last=c.id;
+    }
+    if((j.revision||0)!==last)throw Error('storage');
   }
   for(const s of [j.root,...j.steps]){
     if(!s||!Number.isInteger(s.generation)||s.generation<0||s.generation>99||
@@ -172,7 +184,8 @@ function load(profile,dir){
   }catch(e){db.close();throw e;}
 }
 function summary(j){
-  return {id:j.id,brief:j.brief,title:j.plan?.title||j.brief.slice(0,56),goal:j.plan?.goal,stage:j.stage,
+  const plan=currentPlan(j);
+  return {id:j.id,brief:j.brief,title:plan?.title||j.brief.slice(0,56),goal:plan?.goal,stage:j.stage,
     updated:j.updated,created:j.created,message:j.message,leader:j.leader,members:j.members,models:j.models,
     root:j.root.id,review:j.root.review,passes:j.root.passes,question:j.question,round:j.root.round,
     changes:j.changes||[],drafts:j.drafts?.length||0,reviewer:j.reviewer||j.leader,
@@ -180,7 +193,7 @@ function summary(j){
     audit:j.audit?.mode==='parts'?{total:j.audit.count,done:j.audit.done.map(({name,start,end,report})=>({name,start,end,report})),
       cross:j.audit.cross,canShorten:j.root.phase==='reviewing'&&!j.question}:undefined,
     steps:j.steps.map((s,i)=>{
-      const u=j.plan.units[i];
+      const u=plan.units[i];
       return {title:u.title,why:s.change||u.why,owner:s.owner,acceptance:u.acceptance,needs:u.needs,
         id:s.id,previous:s.previous,phase:s.phase,round:s.round,review:s.review,progress:s.progress,passes:s.passes};
     }),timeline:j.events.slice(-60),recent:j.turns.slice(-60),

@@ -15,10 +15,23 @@ function changesFor(job,slot=0) {
   return (job.changes||[]).filter(x=>!slot||x.affects.includes(slot));
 }
 
-function instructions(job,slot) {
-  const changes=changesFor(job,slot);
-  return changes.length ? ['以下变更优先于原来的数据。只改本项，冲突以最后一条为准。\n'+
-    changes.map(c=>c.author+'（记录 '+c.id+'） '+c.text).join('\n')] : [];
+// The planner's first acceptance text can contain a computed answer. Never
+// make an obsolete answer a requirement for the next worker or reviewer.
+// Keep the original plan immutable and the scope of each hand-off unchanged.
+function currentPlan(job) {
+  const plan=job.plan;
+  if(!plan||!job.changes?.length)return plan;
+  return {...plan,goal:'依据最新要求和已通过的各项结果整合。按更新后的交付条件验收。',
+    units:plan.units.map((u,i)=>{
+      const changes=changesFor(job,i+1);
+      if(!changes.length)return u;
+      const update=changes.map(c=>c.author+'（记录 '+c.id+'） '+c.text).join('\n');
+      const reference=update.length<=2100?update:'详见任务说明中的变更，最近一条记录为 '+changes.at(-1).id+'。';
+      return {...u,why:'要求已更新，保留原来的分工和依赖关系。',
+        brief:'当前任务只负责「'+u.title+'」。按下列变更处理本项。相互冲突时，后面的变更取代前面的要求。\n'+update+
+          '\n\n原始分工资料（变更前拟定，仅沿用未被修改的部分）\n'+u.brief,
+        acceptance:'以更新后的要求和本轮已验收的前序成果为准。只交付本项负责的部分，核对受影响的数据和内容。\n'+reference};
+    })};
 }
 
 // Only run between batches, after every active worker has settled. Preserve the
@@ -56,4 +69,4 @@ async function sync({job:j,request,log,guard}) {
   log([...new Set(updates.map(x=>x.author))].join('、')+' 更新了要求。'+j.message);
   return true;
 }
-module.exports={affected,changesFor,instructions,sync};
+module.exports={affected,changesFor,currentPlan,sync};

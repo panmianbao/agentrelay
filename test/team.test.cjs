@@ -507,6 +507,28 @@ test('a blocked output path cannot mark a project done and a retry only writes v
   assert.equal(await fs.readFile(join(s.team.folder(j.id),'工作成果.md'),'utf8'),product.document);
 });
 
+test('revised hand-offs and the activity view retire obsolete criteria without disclosing unrelated work',()=>{
+  const {affected,currentPlan}=require('../desktop/team/revisions.cjs');
+  const {check}=require('../desktop/team/store.cjs');
+  const p=plan('codex','codex',[1]);
+  p.goal='最终按 21 席验收';
+  p.units[1].acceptance='必须 21 席，不加志愿者';
+  p.units.push({...p.units[0],title:'另一项工作',brief:'其他成员的私有资料'});
+  const project={id:'team-'+'a'.repeat(32),version:1,brief:'需要一个通知',plan:p,leader:'codex',members:['codex'],
+    models:{},steps:p.units.map(()=>({generation:1,owner:'codex'})),events:[],replies:[],turns:[],
+    root:{generation:0,owner:'codex'},revision:23,
+    changes:[{author:'甲',text:'改为 22 席',slot:1,id:18,affects:affected(p.units,1)},
+      {author:'乙',text:'再加 2 人，最终改为 24 席',slot:1,id:23,affects:affected(p.units,1)}]};
+  const next=currentPlan(check(project));
+  assert.match(next.units[1].acceptance,/22 席[\s\S]+24 席$/);
+  assert.doesNotMatch(next.goal+JSON.stringify(next.units.slice(0,2)),/21 席|其他成员的私有资料/);
+  assert.equal(next.units[2],p.units[2]);
+  assert.match(p.units[1].acceptance,/21 席/);
+  assert.deepEqual(currentPlan(check(JSON.parse(JSON.stringify(project)))),next);
+  project.changes[1].affects=[1,2,3];
+  assert.throws(()=>check(project),/storage/);
+});
+
 for(const timing of ['child','merge','final','memo','independent','global']){
   test('project requirements are checked across every slot at '+timing,testOptions,async t=>{
     const seen=[], marker='更正：加三位志愿者，请调整为 24 席，之前的数据已作废。';
@@ -523,6 +545,10 @@ for(const timing of ['child','merge','final','memo','independent','global']){
       if(r.role==='worker'){
         const {task}=await r.call('read_task_memory');
         seen.push([task.team.slot,task.id,task.description]);
+        if(task.description.includes(marker)){
+          assert.ok(task.deliverable.includes(marker));
+          assert.doesNotMatch(task.deliverable,/21 席/);
+        }
         if(task.team.slot===1)old??=task.id;
         if(timing==='child'&&task.team.slot===2&&!changed)await inject(old);
         await r.call('update_task',{action:'accept'});
@@ -531,7 +557,23 @@ for(const timing of ['child','merge','final','memo','independent','global']){
         return r.call('deliver_result',{summary:next?'共 24 席':'共 21 席',verification:'核算席位'});
       }
       const v=await r.call('read_project');
-      if(r.role==='plan')return r.call('submit_plan',plan('codex','codex',timing==='independent'?[]:[1]));
+      if(r.role==='plan'){
+        const p=plan('codex','codex',timing==='independent'?[]:[1]);
+        p.goal='只交 21 席的通知。';
+        for(const u of p.units)u.acceptance='核对 21 席，不列志愿者。';
+        return r.call('submit_plan',p);
+      }
+      if(v.changes.length){
+        if(v.scope)assert.ok(v.scope.acceptance.includes(marker));
+        if(v.plan){
+          assert.doesNotMatch(v.plan.goal,/21 席/);
+          for(const [i,u] of v.plan.units.entries()){
+            const affected=timing!=='independent'||i===0;
+            assert.equal(u.acceptance.includes(marker),affected);
+            assert.equal(u.acceptance.includes('21 席'),!affected);
+          }
+        }
+      }
       if(r.role==='review')return r.call('review_delivery',pass);
       root=r.task.id;
       if(!changed && (timing===r.role || (r.role==='final'&&['independent','global','memo'].includes(timing))))
@@ -560,6 +602,11 @@ for(const timing of ['child','merge','final','memo','independent','global']){
       assert.notEqual(old,j.steps[0].id);
       assert.deepEqual(j.changes[0].affects,timing==='independent'?[1]:[1,2]);
       assert.ok(seen.at(-1)[2].includes(marker));
+      const display=require('../desktop/team/store.cjs').summary(j);
+      assert.ok(display.steps[0].acceptance.includes(marker));
+      assert.ok(j.plan.units[0].acceptance.includes('21 席'));
+      assert.equal((await s.api('tasks/'+old+'/memory')).task.deliverable,j.plan.units[0].acceptance);
+      assert.equal((await s.api('tasks/'+j.steps[0].id+'/memory')).task.deliverable,display.steps[0].acceptance);
     }
     const events=(await s.hub.snapshot(0)).events;
     assert.equal(events.filter(e=>e.type==='task.verified'&&e.payload.id===root).length,1);

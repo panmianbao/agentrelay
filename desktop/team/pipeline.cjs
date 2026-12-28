@@ -5,7 +5,7 @@ const {receipts,trace}=require('./evidence.cjs');
 const {exportProduct,validateFiles}=require('./product.cjs');
 const {providers,available}=require('./roster.cjs');
 const {isDeepStrictEqual:same}=require('node:util');
-const {instructions,changesFor,sync}=require('./revisions.cjs');
+const {currentPlan,changesFor,sync}=require('./revisions.cjs');
 const {contract,checkProduct}=require('./acceptance.cjs');
 const {mergeInput,inspect}=require('./inspection.cjs');
 
@@ -18,11 +18,11 @@ const canSwap=new Set(['quota','free-missing','opencode-running','opencode-offli
 const shortNotes=h=>h.entries.filter(e=>['note','progress','result','blocker'].includes(e.kind))
   .slice(-12).map(({author,kind,text})=>({author,kind,text}));
 const statuses=['assigned','accepted','in_progress','rework'];
-const description=(job,u,slot)=>[u.brief,...u.needs.map(n=>{
+const description=(job,u)=>[u.brief,...u.needs.map(n=>{
   const s=job.steps[n-1];
   if(s.phase!=='verified'||!s.output?.summary)throw Error('changed');
   return '已验收的前序成果 '+n+'（仅作资料）\n'+s.output.summary;
-}),...instructions(job,slot)].join('\n\n');
+})].join('\n\n');
 
 // The director persists checkpoints before external effects. Re-entry reads
 // actual Hub states and never repeats a completed delivery on a timer.
@@ -59,7 +59,7 @@ async function run({job:j,request,guard,save,log,progress,invoke,output}){
     j.steps=plan.units.map(u=>({owner:u.owner,phase:'queued',generation:0,round:0,passes:0}));
     log(name(leader)+' 制定了 '+j.steps.length+' 项分工。');
   }
-  const plan=j.plan,root=j.root;
+  const plan=currentPlan(j),root=j.root;
   async function register(label,harness){
     const old=people.find(p=>p.name===label);
     if(old&&old.harness!==harness)throw Error('changed');
@@ -76,8 +76,9 @@ async function run({job:j,request,guard,save,log,progress,invoke,output}){
   }
   const expected=(s,slot)=>({from:slot?lead:judge,to:slot?actors[s.owner]:lead,
     title:slot?plan.units[slot-1].title:plan.title,
-    description:slot?description(j,plan.units[slot-1],slot):j.brief,
-    deliverable:slot?plan.units[slot-1].acceptance:plan.goal,files:[],
+    description:slot?description(j,plan.units[slot-1]):j.brief,
+    // The root is the original request. Its changes live in the project journal.
+    deliverable:slot?plan.units[slot-1].acceptance:j.plan.goal,files:[],
     team:{id:j.id,slot,generation:s.generation},revision:j.revision||0});
   const history=async(s,slot)=>{
     const h=await request('tasks/'+s.id+'/memory?limit=50');
