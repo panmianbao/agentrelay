@@ -7,6 +7,7 @@ const { TrayPanel, launchIntent } = require('./tray.cjs');
 const { Pickup } = require('./dispatch/queue.cjs');
 const { Team } = require('./team/engine.cjs');
 const {WorkFeed}=require('./team/board.cjs');
+const {Mini}=require('./team/mini.cjs');
 const {experience}=require('./team/experience.cjs');
 const archive=require('./team/backup.cjs');
 const { desktopExe } = require('./dispatch/opencode.cjs');
@@ -23,7 +24,7 @@ const page = join(__dirname,'ui','index.html');
 const localURL = pathToFileURL(page).href;
 const icon = join(__dirname, 'assets', 'icon.png');
 
-let win, tray, busy, pendingDir, runningDemo, abortDemo, exiting = false, closing = false;
+let win, tray, mini, busy, pendingDir, runningDemo, abortDemo, exiting = false, closing = false;
 let config = defaults;
 let writingCodex = false, archiving=false;
 const intent=launchIntent(process.argv.slice(1));
@@ -43,18 +44,21 @@ function show() {
 function setupTray() {
   const img = nativeImage.createFromPath(icon).resize({width:32,height:32});
   tray = new Tray(img);
-  tray.setToolTip('AgentRelay · AI 编程协作看板');
-  tray.on('double-click',()=>panel.open());
-  tray.setContextMenu(Menu.buildFromTemplate([
-    { label:'显示 AgentRelay', click:()=>panel.open() },
-    { label:'工作区设置', click:()=>{
-      resume={page:'settings'};
-      if (panel.view && panel.ready) publish('relay:navigate','settings');
+  tray.setToolTip('AgentRelay · AI 协作助手');
+}
+function setupProgress(){
+  if(!tray)return;
+  mini=new Mini({electron:require('electron'),profile,icon,tray,live:()=>({hub,team,pickup}),quit:()=>app.quit(),
+    open:(page,id)=>{
+      if(closing)return;
+      if(page){
+        resume={...resume,page,filter:'',term:'',pageNo:0,...(id?{team:{...resume?.team,newProject:false,selected:id}}:{})};
+        if(panel.view&&panel.ready)publish('relay:navigate',id?{page,id}:page);
+      }
       panel.open();
-    } },
-    { type:'separator' },
-    { label:'退出 AgentRelay', click:()=>app.quit() }
-  ]));
+    }
+  });
+  mini.start();mini.update();
 }
 function createWindow() {
   const windows = process.platform === 'win32';
@@ -74,7 +78,10 @@ function createWindow() {
     if (input.type === 'keyDown' && input.control && input.key.toLowerCase() === 'q') app.quit();
   });
   const view=win;
-  view.on('closed',()=>{if(win===view)win=null;});
+  view.on('closed',()=>{
+    if(win===view)win=null;
+    if(!closing&&!panel.parked&&mini?.views.size)app.quit();
+  });
   view.loadFile(page).catch(()=>{
     if (!view.isDestroyed() && !panel.parked && !closing) {
       dialog.showErrorBox('AgentRelay','无法打开本地看板，请重启应用。');
@@ -193,22 +200,13 @@ function setupIPC() {
   pickup=new Pickup({hub,profile,runtime,executable:desktopExe(shell,app.getPath('desktop'))});
   team=new Team({hub,pickup});
   const refresh=()=>{
-    if(tray&&hub.phase==='ready'&&pickup.context){
-      const jobs=[...pickup.context.jobs.values()];
-      const pending=jobs.filter(j=>['queued','running'].includes(j.state)).length;
-      const paused=jobs.filter(j=>['failed','waiting'].includes(j.state)).length;
-      const delivered=jobs.filter(j=>j.state==='delivered').length;
-      const project=team.active?.job||[...(team.ctx?.jobs.values()||[])].sort((a,b)=>b.updated.localeCompare(a.updated))[0];
-      const tip=project&&({waiting:'项目等你补充资料',failed:'项目需要关注',paused:'已暂停分工',done:'项目已完成'}[project.stage]||'正在自动分工');
-      const tips=[tip,pending&&pending+' 项自动处理中',paused&&paused+' 项需关注',delivered&&delivered+' 项待验收'].filter(Boolean);
-      tray.setToolTip('AgentRelay · '+(tips.join('，')||'已连接 '+hub.config.port));
-    }
+    mini?.update();
     publish('relay:changed');
   };
   pickup.on('changed',refresh);
   team.on('changed',refresh);
   hub.on('status',s=>{
-    if (tray) tray.setToolTip('AgentRelay · '+(s.phase==='ready' ? '已连接 '+s.port : '本机服务未连接'));
+    mini?.update();
     publish('relay:status',s);
   });
   hub.on('changed',()=>publish('relay:changed'));
@@ -354,6 +352,7 @@ async function boot() {
     if (intent==='tray') {app.quit();return;}
   }
   setupIPC();
+  setupProgress();
   let failure;
   try { config=await loadSettings(profile,defaults); } catch (e) { failure=e.message; }
   hub.config = config;
@@ -373,6 +372,7 @@ if (intent==='worker' || intent==='probe' || !app.requestSingleInstanceLock({int
     if (closing) return;
     closing=true;
     panel.closing=true;
+    mini?.dispose();
     tray?.destroy();
     tray=null;
     abortDemo?.abort();

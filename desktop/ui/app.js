@@ -277,7 +277,7 @@ function settingsPage() {
     button('archive','找回旧项目','refresh','link','recover',!ready())+'</div></div></section>'+
     '<div class="stack"><section class="panel padded guidebook"><h2>使用说明</h2><h3>关闭与托盘</h3>'+
     '<p>点窗口右上角的 × 或按 Ctrl + Q 退出。退出只停止桌面端启动的服务。'+
-    (state.canHide?'点「收至托盘」后服务继续运行。双击托盘图标，或右键选择「显示 AgentRelay」恢复。':'')+'</p>'+
+    (state.canHide?'收至托盘后服务继续运行。单击图标看进度，双击打开看板。右键可选择隐私模式、悬浮球和提醒时机。':'')+'</p>'+
     '<h3>工具连接</h3><p>切换端口、数据目录或移动程序后，请重新复制客户端配置，再重启客户端。</p>'+
     '<h3>保留数据</h3><p>项目和交付原稿随任务库一起保存。另存的修改、登录授权和连接密钥需单独保管。恢复会先显示差异，再新建目录，随时可选回原工作区。</p>'+
     '<h3>升级前的项目</h3><p>如果只看到任务，请用「找回旧项目」选择原电脑的 AgentRelay / teams 文件夹。系统会核对项目和任务编号。</p></section>'+
@@ -815,7 +815,11 @@ $('modal').addEventListener('close',()=>{
   }
 });
 relay.onStatus(status);
-relay.onNavigate(go);
+relay.onNavigate(next=>{
+  if(next?.page==='team'&&typeof next.id==='string'){
+    go('team');teams.show(next.id);
+  }else if(typeof next==='string')go(next);
+});
 let debounce;
 relay.onChanged(()=>{
   if (!debounce) debounce=setTimeout(()=>{debounce=null;sync();},70);

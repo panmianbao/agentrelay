@@ -456,3 +456,96 @@ test('a generated configuration starts the MCP adapter and discovers the desktop
     await client.close();
   }
 });
+
+test('progress card discloses only counts by default and alerts are opt-in transitions, never replay',()=>{
+  const {preferences,Changes,status,placement,visible}=require('../desktop/team/mini.cjs');
+  const off=preferences({waiting:1,bubble:'yes',privacy:null});
+  assert.deepEqual(off,{single:true,privacy:true,bubble:false,done:false,waiting:false,failed:false});
+  const j={id:'proj1',stage:'working',brief:'私人标题',leader:'codex',updated:'2026',steps:[{phase:'running',owner:'opencode'}],
+    plan:{title:'私人标题',units:[{title:'清点人数'}]},message:'私人状态'};
+  const raw=[j,{id:'abc',stage:'draft',brief:'草稿'},{stage:'done',archived:true},{state:'closed'}];
+  const all=visible({team:{ctx:{jobs:new Map(raw.map((k,i)=>[i,k]))}},hub:{phase:'ready'},pickup:{}});
+  assert.deepEqual(all,[j]);
+  assert.doesNotMatch(JSON.stringify(status(all,true)),/opencode|codex|私人|清点|proj1/i);
+  assert.match(status(all,false).focus.work[0],/OpenCode · 清点人数/);
+  const c=new Changes(),on=preferences({waiting:true,failed:true,done:true});
+  assert.deepEqual(c.next(1,all,on),[]);
+  j.stage='waiting';j.question={text:'补几位？'};
+  assert.equal(status(all,false).focus.message,'补几位？');
+  assert.deepEqual(c.next(1,all,off),[]);
+  assert.deepEqual(c.next(1,all,on),[]);
+  j.stage='failed';assert.deepEqual(c.next(1,all,on),['failed']);
+  assert.deepEqual(c.next(1,all,on),[]);
+  j.stage='done';assert.deepEqual(c.next(2,all,on),[]);
+  assert.deepEqual(c.next(2,[...all,{id:'new',state:'delivered'}],on),[]);
+  const provider=placement({x:-1600,y:0,width:1600,height:960},{x:-12,y:962,width:28,height:28},350,390);
+  assert.ok(provider.x<=-358&&provider.y<=562);
+});
+test('mini cards do not restore a parked dashboard when work changes or a stale renderer becomes ready',async t=>{
+  const {Mini}=require('../desktop/team/mini.cjs');
+  const {EventEmitter}=require('node:events');
+  const profile=await fs.mkdtemp(join(tmpdir(),'relay-mini-'));
+  t.after(()=>fs.rm(profile,{recursive:true,force:true,maxRetries:4}));
+  const tray=new EventEmitter(),seen=[],opened=[],events=[],notices=[],windows=[];
+  tray.getBounds=()=>({x:1200,y:890,width:24,height:24});
+  tray.setToolTip=s=>seen.push(s);tray.setContextMenu=m=>{tray.menu=m;};
+  let use;
+  class Window extends EventEmitter{
+    constructor(settings){
+      super();this.settings=settings;windows.push(this);
+      this.webContents=Object.assign(new EventEmitter(),{
+        setWindowOpenHandler(){},send:(key,data)=>events.push({key,data}),isDestroyed:()=>!!this.dead,
+        mainFrame:{}
+      });
+    }
+    loadFile(path){this.webContents.mainFrame.url=require('node:url').pathToFileURL(path).href;return Promise.resolve();}
+    isDestroyed(){return this.dead;}
+    destroy(){this.dead=true;this.emit('closed');}
+    show(){opened.push('card');}
+    showInactive(){opened.push('ball');}
+  }
+  class Alert extends EventEmitter{
+    static isSupported(){return true;}
+    constructor(args){super();this.args=args;}
+    show(){notices.push(this.args);}
+    close(){}
+  }
+  const electron={Menu:{buildFromTemplate:m=>m},ipcMain:{handle(k,fn){use=fn;},removeHandler(){use=null;}},
+    BrowserWindow:Window,Notification:Alert,app:{isPackaged:true},screen:{getDisplayMatching:()=>({workArea:{x:0,y:0,width:1280,height:880}})}};
+  const job={id:'one',stage:'working',leader:'codex',brief:'私人项目',message:'私人进度'};
+  const state={team:{ctx:{jobs:new Map([['one',job]])}},pickup:{},hub:{phase:'ready'}};
+  const pane=new Mini({electron,profile,tray,live:()=>state,open:(page,id)=>opened.push([page,id]),quit(){}});
+  pane.start();pane.update();
+  assert.equal(pane.toggle('done',true),true);
+  job.stage='done';job.product={files:[{name:'私人文件.txt'}]};
+  for(let i=0;i<10;i++)pane.update();
+  assert.equal(notices.length,1);assert.ok(notices[0].silent);
+  assert.doesNotMatch(JSON.stringify([seen,notices]),/私人/);
+  assert.equal(windows.length,0);
+  pane.card();const v=windows[0];
+  const e={sender:v.webContents,senderFrame:v.webContents.mainFrame};
+  assert.equal(await use({...e,senderFrame:{}},'main'),null);
+  assert.equal(await use(e,'project','one'),false);
+  assert.ok(v.settings.webPreferences.sandbox&&v.settings.webPreferences.contextIsolation);
+  pane.hide();v.emit('ready-to-show');pane.update();
+  assert.deepEqual(opened,[]);
+  pane.card();const next=windows[1];
+  next.emit('ready-to-show');
+  assert.doesNotMatch(JSON.stringify(events),/私人/);
+  const sender={sender:next.webContents,senderFrame:next.webContents.mainFrame};
+  assert.equal(await use(sender,'privacy'),true);
+  assert.equal((await use(sender,'read')).focus.id,'one');
+  assert.equal(await use(sender,'project','arbitrary'),false);
+  state.hub.phase='offline';pane.update();
+  assert.equal(await use(sender,'project','one'),false);
+  state.hub.phase='ready';pane.update();assert.equal(notices.length,1);
+  assert.deepEqual(opened,['card']);
+  assert.equal(await use(sender,'project','one'),true);
+  assert.deepEqual(opened,['card',['team','one']]);
+  assert.equal(await use(sender,'main'),null);
+  assert.ok(pane.toggle('bubble',true));windows[2].emit('ready-to-show');
+  pane.update();assert.equal(opened.at(-1),'ball');assert.ok(events.at(-1).data.privacy);
+  pane.toggle('bubble',false);assert.ok(windows[2].isDestroyed());
+  tray.emit('click');tray.emit('double-click');assert.equal(windows.length,3);
+  pane.dispose();assert.equal(use,null);assert.equal(pane.views.size,0);
+});

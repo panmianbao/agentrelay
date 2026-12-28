@@ -1,0 +1,42 @@
+*{box-sizing:border-box}
+body{margin:0;color:#152e44;font:13px/1.5 "Segoe UI Variable Text","Microsoft YaHei UI",sans-serif;user-select:none}
+button{font:inherit;color:inherit;border:0;border-radius:8px;background:none;display:flex;gap:5px;align-items:center;justify-content:center;cursor:pointer;padding:6px 9px;white-space:nowrap}
+button:hover{background:#e9f4f2}
+button:focus-visible{outline:2px solid #009d8e;outline-offset:1px}
+header,footer,.numbers,.label,.step{display:flex;gap:7px;align-items:center}
+h2,p{margin:0;overflow-wrap:anywhere}
+.card,.ball{--accent:#087c70;--wash:#edf8f5}
+.attention{--accent:#a3590e;--wash:#fff5e2}
+.offline{--accent:#4b5866;--wash:#e6ebf0}
+.card{width:calc(100vw - 12px);height:calc(100vh - 12px);margin:6px;background:white;border:1px solid #cedee2;border-radius:18px;box-shadow:0 2px 6px #10263c1e;display:flex;flex-direction:column;overflow:hidden}
+header{padding:12px 12px 10px 16px;font-size:15px}
+header button{font-size:12px;padding:6px}
+.privacy{margin-left:auto;color:#4a6278}
+.numbers{margin:0 16px;border-radius:12px;background:#f2f6f9;color:#52687b;padding:8px 4px;font-size:12px}
+.numbers div{flex:1;display:grid;justify-items:center}
+.numbers b{font-size:20px;line-height:1.3;font-variant-numeric:tabular-nums;color:#102d44}
+.numbers div+div{border-left:1px solid #e1e8ee}
+.label{padding:14px 19px 5px;font-size:12px;font-weight:600;color:var(--accent)}
+.label i{border-radius:50%;width:8px;height:8px;background:currentColor}
+.quiet,.focus{flex:1;min-height:0;margin:0 18px 9px;overflow-y:auto;scrollbar-width:thin}
+.quiet{display:grid;align-content:center;justify-items:center;gap:7px;text-align:center}
+.quiet svg{color:#087c70}
+.quiet p{font-size:12px;color:#65768a;max-width:234px}
+h2{font-size:16px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.assign{font-size:12.5px;color:#536579;margin:5px 0 7px}
+.assign p{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.step{margin:6px 0;color:#627b8d;font-size:12px}
+progress{accent-color:#088576;flex:1;height:7px}
+.message{color:var(--accent);background:var(--wash);border-radius:9px;padding:9px 11px;line-height:1.55;user-select:text;overflow-wrap:anywhere}
+.error{padding:4px 16px;color:#a14917;font-size:12px}
+footer{border-top:1px solid #e4ecf0;padding:11px 16px;justify-content:space-between}
+footer button{height:35px;color:#066558}
+footer .primary{margin-left:auto;background:#087c70;color:#fff;padding:7px 18px}
+footer .primary:hover{background:#06685e}
+.ball{width:64px;height:64px;border:2px solid #fff;margin:5px;border-radius:50%;box-shadow:0 2px 5px #0e233731;background:var(--accent);position:relative;color:#fff}
+.grip{width:40px;height:14px;position:absolute;left:10px;top:2px;-webkit-app-region:drag;cursor:move}
+.grip:before{content:'';display:block;width:14px;height:2px;background:#ffffffaa;border-radius:2px;margin:6px auto}
+button[data-key=card]{width:100%;position:absolute;top:14px;font-size:11px;flex-direction:column;gap:1px;padding:2px}
+button[data-key=card]:hover{background:none}
+button[data-key=stop]{position:absolute;right:-6px;top:-5px;width:21px;height:21px;opacity:0;border-radius:50%;padding:0;background:#fff;color:#1b384b;border:1px solid #bccbd7}
+.ball:hover button[data-key=stop],button[data-key=stop]:focus-visible{opacity:1}
