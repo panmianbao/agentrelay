@@ -6,6 +6,7 @@ const {exportProduct,validateFiles}=require('./product.cjs');
 const {providers,available}=require('./roster.cjs');
 const {isDeepStrictEqual:same}=require('node:util');
 const {instructions,changesFor,sync}=require('./revisions.cjs');
+const {contract,checkProduct}=require('./acceptance.cjs');
 
 const name=id=>providers[id].name;
 const last=h=>h.material??h.entries.at(-1)?.id;
@@ -37,13 +38,14 @@ async function pipeline(env){
 }
 
 async function run({job:j,request,guard,save,log,progress,invoke,output}){
-  const leader=j.leader,people=await request('agents');
+  const leader=j.leader,reviewer=j.reviewer||leader,people=await request('agents');
+  j.criteria=contract(j);
   const replies=()=>j.replies.map(({text,answer,slot})=>({question:text,answer,slot}));
-  const base=(slot=0)=>({requirement:j.brief,supplements:replies(),
+  const base=(slot=0)=>({requirement:j.brief,supplements:replies(),criteria:j.criteria,
     changes:changesFor(j,slot).map(({id,slot,author,text,affects})=>({id,slot,author,text,affects}))});
   const decisions=async(role,data,step,slot=0)=>{
     const round=role==='plan'?1:step.round||1;
-    const answer=await invoke({driver:leader,role,slot,round,task:step?.id?{id:step.id}:undefined,
+    const answer=await invoke({driver:role==='final'?reviewer:leader,role,slot,round,task:step?.id?{id:step.id}:undefined,
       tools:valid=>decision(role,data,valid)});
     if(answer.question)missing(answer.question,0);
     return answer;
@@ -66,7 +68,7 @@ async function run({job:j,request,guard,save,log,progress,invoke,output}){
     people.push(a);return a.id;
   }
   const lead=await register(name(leader)+' · 负责人','agentrelay-lead');
-  const judge=await register(name(leader)+' · 总验收','agentrelay-review');
+  const judge=await register(name(reviewer)+' · 总验收','agentrelay-review');
   const actors={};
   for(const id of j.members)if(id===leader||j.steps.some(s=>s.owner===id)){
     actors[id]=await register(name(id)+' · 分工执行','agentrelay-worker');
@@ -150,13 +152,16 @@ async function run({job:j,request,guard,save,log,progress,invoke,output}){
   async function review(s,slot,h){
     const final=!slot,unit=plan.units[slot-1];
     s.phase='reviewing';
-    progress(final?'final':'reviewing',final?name(leader)+' 正在重新核对全部文件和原始要求。':
+    if(final){j.checks=checkProduct(j);save();}
+    progress(final?'final':'reviewing',final?name(reviewer)+' 正在重新核对全部文件和原始要求。':
       name(leader)+' 正在核对第 '+slot+' 项「'+unit.title+'」。');
     if(!h.task.result?.summary||!h.task.result.verification)throw Error('changed');
     const view=final?{...base(),plan,approved,product:j.product,notes:shortNotes(h),previous:s.review,history:trace(h.entries)}:
       {...base(slot),scope:{...unit,owner:s.owner,brief:h.task.description},slot,
         delivery:h.task.result,records:shortNotes(h),history:trace(h.entries),previous:s.review,round:s.round};
-    const r=await decisions(final?'final':'review',view,s,slot);
+    const failed=final&&!j.checks.ok;
+    const r=failed?{verdict:'rework',report:'程序检查未通过。未交给 AI 放行。',
+      changes:j.checks.errors.join('。').slice(0,1450)}:await decisions(final?'final':'review',view,s,slot);
     guard();
     const now=await history(s,slot);
     if(last(now)!==last(h)||now.task.status!=='delivered')throw Error('changed');
@@ -244,7 +249,9 @@ async function run({job:j,request,guard,save,log,progress,invoke,output}){
     }
     if(master.task.status==='rework'){
       if(root.pending)rememberReview(root,0,master);
-      if(root.passes-initial>=2)pause('整合成果已连续退回两次。请检查总验收意见后再继续。');
+      if(root.passes-initial>=2)pause(j.checks?.errors?.length?
+        '两次整合都没满足交付要求。'+j.checks.errors.slice(0,3).join('。')+'。请核对具体要求后继续。':
+        '整合成果已连续退回两次。请检查总验收意见后再继续。');
       master=await move(root,0,master,'in_progress',lead);
     }
     if(master.task.status==='in_progress'){
@@ -253,6 +260,7 @@ async function run({job:j,request,guard,save,log,progress,invoke,output}){
       const product=await decisions('merge',{...base(),plan,approved,notes:shortNotes(master),
         previous:j.product,revision:root.review},root);
       validateFiles(product.files);j.product=product;
+      delete j.saved;delete j.checks;
       root.delivery={summary:product.summary,verification:product.verification,changed_files:product.files.map(f=>f.name)};
       save();
       master=await move(root,0,master,'delivered',lead,{result:root.delivery});
@@ -261,8 +269,11 @@ async function run({job:j,request,guard,save,log,progress,invoke,output}){
     validateFiles(j.product.files);
     await review(root,0,master);
   }
-  progress('exporting','正在保存已通过验收的文件。');
+  j.checks=checkProduct(j);
+  if(!j.checks.ok)pause('本地复查发现交付条件未满足，已停止保存。'+j.checks.errors.join('。'));
+  progress('exporting','内容已通过。正在保存文件并逐个读回核对。');
   try{exportProduct(output,j);}catch{throw Error('export');}
+  j.saved={at:new Date().toISOString(),count:j.product.files.length};
   log('已保存并校验 '+j.product.files.length+' 个文件。');
 }
 module.exports={pipeline};

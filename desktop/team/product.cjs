@@ -53,11 +53,28 @@ function checkFolder(folder){
 function outputName(job){
   if(!/^team-[0-9a-f]{32}$/.test(job.id))fail('项目编号无效。');
   const prefix=String(job.plan.title).replace(/[^a-zA-Z0-9_\-\u3400-\u9fff]/gu,'').slice(0,24)||'作品';
-  return prefix+'-'+job.id.slice(5,15);
+  if(job.copyId&&!/^[a-f0-9]{12}$/.test(job.copyId))fail('成果版本无效。');
+  return prefix+'-'+job.id.slice(5,15)+(job.copyId?'-副本-'+job.copyId:'');
 }
 function folderFor(out,job){
   const dest=path.resolve(out,outputName(job));
   if(path.dirname(dest)!==path.resolve(out))fail('成果路径无效。');
+  return dest;
+}
+function verifyExport(out,job){
+  const files=validateFiles(job.product.files),dest=folderFor(out,job);
+  if(!files.length)fail('没有可交付的文件。');
+  checkFolder(out);checkFolder(dest);
+  const base=fs.realpathSync(dest)+path.sep;
+  for(const f of files){
+    const parts=f.name.split('/');
+    const target=path.join(dest,...parts);
+    let parent=dest;
+    for(const dir of parts.slice(0,-1)){parent=path.join(parent,dir);checkFolder(parent);}
+    const stat=fs.lstatSync(target);
+    if(!stat.isFile()||stat.size!==Buffer.byteLength(f.text)||!fs.realpathSync(target).startsWith(base)||
+      hash(fs.readFileSync(target))!==f.sha256)fail('已存在其他内容，未覆盖。');
+  }
   return dest;
 }
 function exportProduct(out,job) {
@@ -66,15 +83,7 @@ function exportProduct(out,job) {
   fs.mkdirSync(out,{recursive:true,mode:0o700});
   checkFolder(out);
   const dest=folderFor(out,job);
-  if(fs.existsSync(dest)){
-    checkFolder(dest);
-    for(const f of files){
-      const existing=path.join(dest,...f.name.split('/'));
-      if(!fs.realpathSync(existing).startsWith(fs.realpathSync(dest)+path.sep)||
-          !fs.lstatSync(existing).isFile()||hash(fs.readFileSync(existing))!==f.sha256)fail('已存在其他内容，未覆盖。');
-    }
-    return dest;
-  }
+  if(fs.existsSync(dest))return verifyExport(out,job);
   const staging=path.join(out,'draft-'+randomUUID());
   fs.mkdirSync(staging,{mode:0o700});
   for(const f of files){
@@ -85,6 +94,6 @@ function exportProduct(out,job) {
     if(hash(fs.readFileSync(target))!==f.sha256)fail('文件写入校验未通过。');
   }
   fs.renameSync(staging,dest);
-  return dest;
+  return verifyExport(out,job);
 }
-module.exports={nameOf,addFile,checkFile,validateFiles,folderFor,checkFolder,exportProduct};
+module.exports={nameOf,addFile,checkFile,validateFiles,folderFor,checkFolder,exportProduct,verifyExport};

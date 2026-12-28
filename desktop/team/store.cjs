@@ -21,7 +21,7 @@ function directory(profile,dir){
 }
 function check(j){
   if(j?.version!==1||!projectID.test(j.id)||!Array.isArray(j.members)||
-    !j.members.includes(j.leader)||!j.members.every(x=>Object.hasOwn(providers,x))||
+    !j.members.includes(j.leader)||(j.reviewer&&!j.members.includes(j.reviewer))||!j.members.every(x=>Object.hasOwn(providers,x))||
     !Array.isArray(j.steps)||!Array.isArray(j.events)||!Array.isArray(j.replies)||!Array.isArray(j.turns)||
     !j.brief||typeof j.brief!=='string'||j.brief.length>10000)throw Error('storage');
   if(j.plan){
@@ -83,7 +83,8 @@ function summary(j){
   return {id:j.id,brief:j.brief,title:j.plan?.title||j.brief.slice(0,56),goal:j.plan?.goal,stage:j.stage,
     updated:j.updated,created:j.created,message:j.message,leader:j.leader,members:j.members,models:j.models,
     root:j.root.id,review:j.root.review,passes:j.root.passes,question:j.question,round:j.root.round,
-    changes:j.changes||[],drafts:j.drafts?.length||0,
+    changes:j.changes||[],drafts:j.drafts?.length||0,reviewer:j.reviewer||j.leader,
+    requirements:j.requirements,criteria:j.criteria,checks:j.checks,saved:j.saved,contentPassed:j.root.phase==='verified',
     steps:j.steps.map((s,i)=>{
       const u=j.plan.units[i];
       return {title:u.title,why:s.change||u.why,owner:s.owner,acceptance:u.acceptance,needs:u.needs,

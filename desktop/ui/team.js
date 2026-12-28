@@ -17,17 +17,21 @@ function createTeamBoard({current,events,visible,sync,toast,problem}){
     (count>i?icon('check',13):i+1)+'</i>'+it+'</span>').join('');
   let selected='',newProject=false,brief='',answer='',loading=false,busy=false,options,catalog,epoch=0,last='';
   let channelKey='';
+  let requirements={};
   const links=()=>JSON.stringify(source().channels||{});
   const owner=()=>options?.leader;
   function remember(){
-    if($('team-brief'))brief=$('team-brief').value;
+    if($('team-brief')){
+      brief=$('team-brief').value;
+      for(const key of ['names','columns','numbers'])requirements[key]=$('team-'+key)?.value||'';
+    }
     if($('team-reply'))answer=$('team-reply').value;
-    return {selected,newProject,brief,answer,options};
+    return {selected,newProject,brief,answer,options,requirements};
   }
   function reset(saved){
     ++epoch;
     last='';selected=saved?.selected||'';newProject=!!saved?.newProject;brief=saved?.brief||'';
-    answer=saved?.answer||'';options=saved?.options;catalog=null;loading=false;busy=false;
+    answer=saved?.answer||'';options=saved?.options;requirements=saved?.requirements||{};catalog=null;loading=false;busy=false;
   }
   async function scan(force=false){
     if(loading)return;
@@ -66,6 +70,7 @@ function createTeamBoard({current,events,visible,sync,toast,problem}){
     }
     const member=id=>options?.members?.includes(id);
     const ready=catalog.filter(c=>c.ready);
+    if(!member(options.reviewer))options.reviewer=owner();
     const opts=catalog.map(c=>'<option value="'+esc(c.id)+'"'+(owner()===c.id?' selected':'')+
       (c.ready?'':' disabled')+'>'+esc(c.name)+(c.ready?'':' · 未就绪')+'</option>').join('');
     box.innerHTML='<div class="crew-lead"><label>谁来负责<select id="team-leader" aria-label="谁来负责">'+
@@ -81,6 +86,8 @@ function createTeamBoard({current,events,visible,sync,toast,problem}){
           (c.local&&chosen?'<select data-team-model="'+esc(c.id)+'" aria-label="'+esc(c.name)+' 的模型">'+
             c.models.map(m=>'<option'+(m===options.models[c.id]?' selected':'')+'>'+esc(m)+'</option>').join('')+'</select>':'')+'</div>';
       }).join('')+'</div>'+
+      (options.members.length>1?'<label>最后由谁复核<select id="team-reviewer">'+ready.filter(c=>member(c.id)).map(c=>
+        '<option value="'+esc(c.id)+'"'+(options.reviewer===c.id?' selected':'')+'>'+esc(c.name)+(owner()===c.id?'（负责人另开一轮检查）':'')+'</option>').join('')+'</select></label>':'')+
       (!ready.length?'<div class="caution">未检测到能带队的 AI。请按上方提示准备任意一项，再重新检测。</div>':'')+
       '<div class="crew-policy">'+icon('shield',17)+'<div>'+
       (options.members.some(id=>!['ollama','lmstudio'].includes(id))?'所选在线服务会收到任务资料，请勿粘贴密码或密钥。':'只选本地模型时，请确认本机模型服务的设置。')+
@@ -98,7 +105,26 @@ function createTeamBoard({current,events,visible,sync,toast,problem}){
     return '<section class="panel team-create"><div class="between"><h2>想让 AI 做什么？</h2>'+
       button('team-example','填入示例','note','link')+'</div>'+
       '<textarea rows="4" maxlength="10000" id="team-brief" aria-label="项目需求" placeholder="写下目标、资料和想拿到的成果。你不用自己拆分任务。">'+esc(brief)+'</textarea>'+
+      '<details class="crew-extra"'+(Object.values(requirements).some(Boolean)?' open':'')+'><summary>指定交付要求（可选）</summary>'+
+      '<p>用得到哪项就填哪项。程序会先核对，再由 AI 检查内容。感受、文风和资料真实性还需要你判断。</p>'+
+      '<label>必须交付的文件<input id="team-names" maxlength="1400" value="'+esc(requirements.names||'')+'" placeholder="例如 notice.html，seats.csv"></label>'+
+      '<label>同一份表格或数据文件的必备列<input id="team-columns" maxlength="500" value="'+esc(requirements.columns||'')+'" placeholder="例如 组别，人数，座位数"></label>'+
+      '<label>核对数字（每行一项）<textarea rows="2" id="team-numbers" maxlength="700" placeholder="例如 总座位=8+6+5+2">'+esc(requirements.numbers||'')+'</textarea></label></details>'+
       '<div id="team-options"></div></section>';
+  }
+  function checks(j){
+    if(!j.criteria&&!j.checks)return '';
+    const c=j.criteria||{},report=j.checks,fail=report&&!report.ok;
+    const rules=[...(c.names||[]),...(c.types||[]).filter(t=>!c.names?.some(n=>n.endsWith('.'+t))).map(t=>t.toUpperCase()),
+      ...(c.columns?.length?['必备列 '+c.columns.join('、')]:[]),...(c.numbers||[]).map(n=>n.label+' = '+n.value)];
+    return '<div class="delivery-checks"><div class="buttons">'+
+      pill(report?(fail?'程序检查有问题':'程序检查通过'):'等待程序检查',report?(fail?'gold':'green'):'gray')+
+      pill(j.contentPassed?'内容已通过':label(j.reviewer||j.leader)+' 复核',j.contentPassed?'green':'gray')+
+      pill(j.saved?'已保存并读回 '+j.saved.count+' 个文件':'还没保存',j.saved?'green':'gray')+'</div>'+
+      (rules.length?'<p>要核对的内容　'+esc(rules.join(' · '))+'</p>':'')+
+      (report?'<details data-open="checks"'+(fail?' open':'')+'><summary>程序检查了什么</summary>'+
+        report.items.map(x=>'<p>'+esc(x.ok?'已核对　'+x.label:'待修改　'+x.detail)+'</p>').join('')+'</details>':'')+
+      '<small>请你确认文风和资料真实性。程序只核对列出的条件，不运行生成的代码。</small></div>';
   }
   const manifest=j=>'<details data-open="request" class="crew-extra"><summary>我的原始需求</summary><p class="team-pre">'+esc(j.brief)+'</p></details>';
   function revisions(id,index){
@@ -144,19 +170,21 @@ function createTeamBoard({current,events,visible,sync,toast,problem}){
       '<div class="crew-track">'+chips(count,['安排分工','执行与检查','整合成果','最后检查','交付'])+'</div>'+
       '<div class="crew-notice'+(held?' held':'')+'"><div role="status">'+icon(held?'alert':done?'done':'activity',18)+esc(j.message)+'</div>'+
       (j.question?'<textarea id="team-reply" rows="2" maxlength="2000" placeholder="在这里补充资料…" aria-label="补充资料">'+esc(answer)+'</textarea>':'')+
-      (done?'':held?button('team-resume',j.question?'补充并继续':'继续处理','play','primary slim',j.id,busy||!!inactive):
+      (done?'':held&&j.contentPassed?button('team-saveCopy','重新保存一份','files','primary slim',j.id,busy||!!inactive):
+      held?button('team-resume',j.question?'补充并继续':'继续处理','play','primary slim',j.id,busy||!!inactive):
         button('team-pause','暂停','pause','slim',j.id,busy))+'</div>'+
       (held?j.members.filter(id=>ChannelView.handles(id)&&!source().channels?.[id]?.ready&&
         (id===j.leader||!j.steps.length||j.steps.some(s=>s.owner===id&&s.phase!=='verified')))
         .map(id=>button('channelSetup','重新连接 '+label(id),'connect','link',id)).join(''):'')+
       (held&&j.review?.changes?'<p>总验收意见　'+esc(j.review.changes)+'</p>':'')+
-      (j.passes?revisions(j.root,'root'):'')+manifest(j)+
+      (j.passes?revisions(j.root,'root'):'')+checks(j)+manifest(j)+
       (j.changes?.length?'<details class="crew-extra" data-open="changes" open><summary>要求已更新 '+j.changes.length+' 次</summary>'+
         j.changes.map(x=>'<p><b>'+esc(x.author)+' · 影响第 '+esc(x.affects.join('、'))+' 项</b><br>'+esc(x.text)+'</p>').join('')+'</details>':'')+
       (done?button('team-edition','按原要求新建一版','plus','link',j.id,busy||!!source().busy):
         j.root&&j.stage!=='exporting'?button('change','调整整个项目的要求','note','link',j.root):'')+'</section>'+
       (done?'<section class="panel team-result"><div class="between"><h2>'+icon('done',20)+' 最终成果</h2>'+
-        '<div class="buttons">'+button('team-copy','复制正文','copy','slim',j.id)+button('team-folder','打开成果文件夹','files','primary',j.id)+'</div></div>'+
+        '<div class="buttons">'+button('team-copy','复制正文','copy','slim',j.id)+button('team-saveCopy','重新保存一份','files','slim',j.id,busy)+
+        button('team-folder','打开成果文件夹','files','primary',j.id)+'</div></div>'+
         '<p class="team-pre">'+esc(j.result.summary)+'</p><div class="crew-files">'+j.result.files.map(f=>'<span>'+icon('files',15)+esc(f)+'</span>').join('')+'</div>'+
         '<details class="crew-extra" data-open="report"><summary>查看正文和最后检查的结果</summary><p class="team-pre">'+esc(j.result.document)+'</p>'+
         '<b>核对依据</b><p>'+esc(j.review?.report||j.result.verification)+'</p></details></section>':'')+
@@ -207,8 +235,11 @@ function createTeamBoard({current,events,visible,sync,toast,problem}){
     if(el.id==='team-leader'){
       const local=catalog.find(c=>c.id===el.value)?.local;
       if(local&&!catalog.find(c=>c.id===owner())?.local)options.members=[];
+      if(options.reviewer===options.leader)options.reviewer=el.value;
       options.leader=el.value;
       options.members=[...new Set([...options.members,el.value].filter(Boolean))];
+    }else if(el.id==='team-reviewer'){
+      options.reviewer=el.value;
     }else if(id){
       options.members=options.members.filter(a=>a!==id);
       if(el.checked)options.members.push(id);
@@ -229,7 +260,7 @@ function createTeamBoard({current,events,visible,sync,toast,problem}){
       if(brief.trim())throw Error('新建项目里还有草稿，先保留或清空草稿后再试。');
       const next=[j.brief,...(j.changes||[]).map(x=>'后续更正　'+x.text)].join('\n');
       if(next.length>9900)throw Error('变更较多，请整理最终要求后新建。');
-      brief=next+'\n';show('');$('team-brief').focus();return;
+      brief=next+'\n';requirements={...(j.requirements||{})};show('');$('team-brief').focus();return;
     }
     if(key==='team-example'){
       const el=$('team-brief');
@@ -252,11 +283,12 @@ function createTeamBoard({current,events,visible,sync,toast,problem}){
       if(key==='team-save'){
         await window.relay.team('preferences',options);toast('下次建项目会沿用这组选择。');return;
       }
-      const result=key==='team-start'?await window.relay.team('start',{...options,brief}):
+      const result=key==='team-start'?await window.relay.team('start',{...options,brief,requirements}):
         await window.relay.team(key.slice(5),{id,answer});
       if(mark!==epoch)return;
       selected=result.id;newProject=false;answer='';
-      if(key==='team-start')brief='';
+      if(key==='team-start'){brief='';requirements={};}
+      if(key==='team-saveCopy')toast('已保存并核对新副本，原文件保留。');
       await sync();
       if(visible()&&mark===epoch)$('body').scrollTop=0;
     }finally{

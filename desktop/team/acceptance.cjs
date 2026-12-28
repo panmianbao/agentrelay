@@ -1,0 +1,195 @@
+'use strict';
+// The original user requirements are authoritative. Neither an optimistic plan
+// nor a reviewer's verdict may erase a concrete acceptance condition.
+const {nameOf,validateFiles}=require('./product.cjs');
+const unique=items=>[...new Set(items)];
+const split=text=>unique(text.split(/[,，、;；\r\n]/).map(x=>x.trim()).filter(Boolean));
+function equation(input){
+  const source=input.normalize('NFKC').replace(/[×x]/g,'*').replace(/÷/g,'/').replace(/\s+/g,'');
+  if(source.length>128||!/^-?\d+(?:\.\d+)?(?:[+*/-]\d+(?:\.\d+)?)*$/.test(source))
+    throw Error('验收数字请填写数值或简单四则算式，例如 8+6+5+2。');
+  const parts=source.match(/(?:^[-]?|[+*/-])\d+(?:\.\d+)?/g);
+  let total=0,term=Number(parts.shift());
+  for(const entry of parts){
+    const n=Number(entry.slice(1)),op=entry[0];
+    if(op==='*')term*=n;
+    else if(op==='/')term/=n;
+    else {total+=term;term=op==='-'?-n:n;}
+  }
+  const answer=total+term;
+  if(!Number.isFinite(answer)||Math.abs(answer)>1e12)throw Error('请检查验收算式中的数值和除数。');
+  return Math.round(answer*1e8)/1e8;
+}
+function rule(line){
+  const parts=line.split(/[=＝]/);
+  if(parts.length!==2||!parts[0].trim()||parts[0].trim().length>36)
+    throw Error('验收数字每行一项，例如 总座位=8+6+5+2。');
+  const label=parts[0].trim();
+  return {label,expression:parts[1].trim(),value:equation(parts[1]),seats:/^(?:总)?(?:座位|席位)(?:总数|数量|数)?$/.test(label)};
+}
+function explicit(fields={}){
+  const field=(key,max)=>{
+    const s=fields?.[key]??'';
+    if(typeof s!=='string'||s.length>max||s.includes('\0'))throw Error('请检查交付要求的长度和格式。');
+    return s.trim();
+  };
+  const names=split(field('names',1400)).map(nameOf),columns=split(field('columns',500));
+  const numbers=field('numbers',700).split(/\r?\n/).map(x=>x.trim()).filter(Boolean).map(rule);
+  if(names.length>12||columns.length>40||numbers.length>12||unique(numbers.map(x=>x.label)).length!==numbers.length)
+    throw Error('最多核对 12 个文件、40 列和 12 个不同的数字。');
+  return {names,columns,numbers};
+}
+const formats={html:'网页',csv:'CSV 表格',tsv:'TSV 表格',json:'JSON 文件',md:'Markdown 文档'};
+function natural(text){
+  const names=[],types=[];
+  const pattern=/(?:^|[^a-zA-Z\d_.:/\\-])([a-zA-Z\d_][a-zA-Z\d_./-]{0,99}\.(?:md|txt|tsv|csv|json|html|css|js|cjs|mjs|jsx|ts|tsx|py|java|go|rs|sql|xml|vue|yaml|yml|toml|c|cpp|h|cs))(?=$|[^a-zA-Z0-9_])/gi;
+  for(const m of text.matchAll(pattern)){
+    const prefix=text.slice(0,m.index+1).split(/[。！？\n；，,]/).at(-1);
+    if(/(?:输入|参考|读取|例子|例如|比如|忽略|不要|不需要|无需|改掉|原文件|根据|基于|分析|导入|使用)[^，。]{0,24}$/.test(prefix)&&
+      !/(?:输出|导出|写为|写|另存为|生成|交付|文件名)[^，。]{0,12}$/.test(prefix))continue;
+    try{names.push(nameOf(m[1]));}catch{}
+  }
+  for(const m of text.matchAll(/(?:名称|命名|文件名|输出|交付|生成|创建|保存|导出|网页|文件)(?:为|叫|是|成|到)?[\s:：\x60“「《"]*([\u3400-\u9fff][\u3400-\u9fffa-zA-Z\d_./-]{0,90}\.(?:md|txt|csv|tsv|json|html))(?=$|[^a-zA-Z0-9_])/gi)){
+    if(/(?:网页|文件|交付|生成|命名|输出|导出|名称|离线|保存为)/.test(m[1]))continue;
+    try{names.push(nameOf(m[1]));}catch{}
+  }
+  const output=text.split(/[。；\n，,]/).filter(x=>!/(?:无需|不要|不需要|不交付|参考|示例|例如|演示如何)/.test(x)).join('\n');
+  if(/(?:离线|单页|静态|可打印的?|制作|交付|生成|做一[个张份])(?:的)?网页(?!文案|设计建议|方案|说明)|(?:输出|生成|交付|导出|制作|保存为|单页|离线|一份)\s*(?:一个|一个可离线打开的|可离线打开的)?\s*html\b/i.test(output))types.push('html');
+  for(const ext of ['csv','tsv','json']){
+    const re=new RegExp('(?:输出|生成|交付|导出|另存为|制作|保存为|给出|写一份|一份|需要)\\s*(?:一份|一个|为)?\\s*'+ext+'\\b','i');
+    if(re.test(output))types.push(ext);
+  }
+  const columns=/(?:必备列|必须包含的列|表头|列名|字段)(?:包含|分别为|为|包括|需要有|是)?\s*[:：]\s*([^。；;\n]{1,380})/.exec(text);
+  const numbers=[];
+  for(const match of text.matchAll(/(?:验收数字|核对数字|核对算式)\s*[:：]\s*([^，。；;\n]{1,160})/g))
+    numbers.push(rule(match[1]));
+  const listed=/(?:交付文件|指定文件|必交文件)\s*[:：]\s*([^。；;\n]{1,1000})/.exec(text);
+  if(listed)for(const value of split(listed[1]))try{names.push(nameOf(value.replace(/^[\x60“"]|[\x60”"]$/g,'')));}catch{}
+  return {names:unique(names),types:unique(types),columns:columns?split(columns[1]):[],numbers,
+    offline:/离线|无需联网|断网可用|单文件网页/.test(text)};
+}
+function seats(text){
+  const chars=text.normalize('NFKC');
+  const match=[...chars.matchAll(/(?:改为|改成|调整为|更正为|最终(?:共|按|需要)?|总座位(?:数)?(?:应为|为|是|共计)?|共需|合计|总共|共计|准备)\s*[:：]?\s*(\d{1,6})\s*(?:个)?(?:席位|座位|席)/g)].at(-1);
+  if(match)return rule('总座位='+match[1]);
+  const groups=/((?:\d{1,5}\s*(?:人\s*)?[、,+]\s*){0,9}\d{1,5})\s*人(?:参加|出席|到场|报名)?\s*[,。;]?\s*(?:再|另|加|需|另外|额外)?(?:预留|留出|留|另加|加上|增加|补|加)\s*(\d{1,5})\s*(?:个)?(?:预留)?(?:座位|席位|席|位)/.exec(chars);
+  if(groups)return rule('总座位='+groups[1].match(/\d+/g).concat(groups[2]).join('+'));
+}
+
+function contract(job){
+  const explicitRules=explicit(job.requirements);
+  const auto=natural(job.brief);
+  let names=explicitRules.names.length?explicitRules.names:auto.names;
+  let columns=explicitRules.columns.length?explicitRules.columns:auto.columns;
+  let types=auto.types;
+  const indexed=new Map();
+  const add=x=>{if(x)indexed.set(x.seats?'#seats':x.label,x);};
+  add(seats(job.brief));
+  for(const r of [...auto.numbers,...explicitRules.numbers])add(r);
+  for(const change of job.changes||[]){
+    const next=natural(change.text);
+    const replace=/改为|替换为|改成|改交|改名|只交|指定文件|更名/.test(change.text);
+    if(next.names.length)names=replace?next.names:unique([...names,...next.names]);
+    if(next.types.length||replace&&next.names.length)types=replace?next.types:unique([...types,...next.types]);
+    if(next.columns.length)columns=replace?next.columns:unique([...columns,...next.columns]);
+    add(seats(change.text));
+    for(const r of next.numbers)add(r);
+  }
+  return {names,types,columns,numbers:[...indexed.values()],offline:auto.offline};
+}
+
+// RFC-style quoted fields, escaped quotes and CRLF, including line breaks inside cells.
+function table(text,sep){
+  const rows=[];let row=[],value='',quoted=false,closed=false;
+  text=text.replace(/^\ufeff/,'').replace(/\r\n?/g,'\n');
+  for(let i=0;i<=text.length;i++){
+    const c=text[i]??'\n';
+    if(quoted){
+      if(c==='"'){
+        if(text[i+1]==='"'){value+='"';i++;}else{quoted=false;closed=true;}
+      }else value+=c;
+    }else if(c===sep||c==='\n'){
+      row.push(value.trim());value='';closed=false;
+      if(c==='\n'){if(row.length>1||row[0])rows.push(row);row=[];}
+    }else if(closed&&c.trim())throw Error('引号后有多余字符');
+    else if(c==='"'&&!value)quoted=true;
+    else value+=c;
+  }
+  if(quoted||!rows.length||rows[0].some(x=>!x)||unique(rows[0]).length!==rows[0].length||
+    rows.some(r=>r.length!==rows[0].length))throw Error('表头重复、列数不齐或引号未闭合');
+  return rows;
+}
+
+const visible=text=>(text.match(/<body\b[^>]*>([\s\S]*?)<\/body\s*>/i)?.[1]||'')
+  .replace(/<!--[\s\S]*?-->|<(script|style|template)\b[^>]*>[\s\S]*?<\/\1\s*>/gi,' ')
+  .replace(/<[^>]+>/g,' ').replace(/&nbsp;|&#160;/g,' ').replace(/\s+/g,' ').trim();
+
+function values(text,r) {
+  const normalized=text.normalize('NFKC');
+  const escaped=r.label.replace(/[.*+?^$()|[\]\\]/g,'\\$&');
+  const exact=new RegExp(escaped+'\\s*(?:数|总数)?\\s*(?:为|是|共计|共|[:=])?\\s*(-?\\d+(?:\\.\\d+)?)','g');
+  const out=[...normalized.matchAll(exact)].map(m=>Number(m[1]));
+  if(!r.seats)return out;
+  for(const m of normalized.matchAll(/(\d{1,7})\s*(?:个)?(?:座位|席位|席)/g)){
+    const before=normalized.slice(Math.max(0,m.index-12),m.index);
+    if(/(?:预留|另留|留出|另加|加上|备用|追加|新增|增加|小计|每组|多留|再留|留|加|补|组|区域|排|桌|\+)\s*(?:了|共|有|为|各|需|需要|安排)?\s*$/.test(before))continue;
+    if(/(?:原来|原有|旧版|之前|原计|从)\s*(?:是|为|共)?\s*$/.test(before))continue;
+    out.push(Number(m[1]));
+  }
+  return out;
+}
+
+function checkProduct(job,product=job.product){
+  const files=validateFiles(product.files),spec=contract(job),items=[],sources=[],tables=[];
+  const check=(label,ok,detail='')=>items.push({label,ok:!!ok,detail});
+  check('文件内容与本轮交付一致',files.length>0,'没有可交付的文件');
+  for(const name of spec.names)check('文件 '+name,files.some(f=>f.name===name),'缺少指定文件 '+name+'，请按原文件名交付');
+  for(const type of spec.types)check(formats[type],files.some(f=>f.name.toLowerCase().endsWith('.'+type)),'缺少'+formats[type]+'（.'+type+'）');
+  for(const {name,text} of files){
+    const ext=name.split('.').at(-1).toLowerCase();
+    let body=text;
+    if(ext==='html'){
+      body=visible(text);
+      check(name+' 的页面正文',body.length>0||/<(?:canvas|svg|img|video)\b/i.test(text),name+' 缺少可见正文或完整 body');
+      if(spec.offline)check(name+' 未引用网上资源',
+        !/<(?:script|img|iframe|link|video|audio|source|embed|object)\b[^>]*\b(?:src|href|srcset|poster|data)\s*=\s*["']?\s*(?:https?:)?\/\/|(?:url\s*\(|@import\s+|fetch\s*\()\s*["']?\s*(?:https?:)?\/\//i.test(text),
+        name+' 含外部资源地址，离线时可能无法加载');
+    }
+    if(ext==='csv'||ext==='tsv'){
+      try{
+        const rows=table(text,ext==='csv'?',':'\t');
+        check(name+' 的表头和行列',rows.length>1||!spec.columns.length,name+' 缺少内容行');
+        tables.push({name,headers:rows[0],rows:rows.slice(1)});
+      }catch{check(name+' 的表格格式',false,name+' 的表头重复、列数不齐或引号未闭合');}
+    }
+    if(ext==='json'&&spec.columns.length){
+      const entry=JSON.parse(text),rows=Array.isArray(entry)?entry:[entry];
+      const headers=rows.length?Object.keys(rows[0]||{}).filter(k=>rows.every(r=>r&&Object.hasOwn(r,k))):[];
+      tables.push({name,headers,rows:rows.map(r=>headers.map(k=>String(r[k])))});
+    }
+    if(['txt','md','csv','tsv','json','html'].includes(ext))sources.push({name,body});
+  }
+  if(spec.columns.length){
+    const ok=tables.some(t=>spec.columns.every(c=>t.headers.includes(c)));
+    const missing=tables.map(t=>({name:t.name,missing:spec.columns.filter(c=>!t.headers.includes(c))})).sort((a,b)=>a.missing.length-b.missing.length)[0];
+    check('必备列 '+spec.columns.join('、'),ok,missing?missing.name+' 缺列 '+missing.missing.join('、'):'缺少带指定字段的 CSV、TSV 或 JSON 文件');
+  }
+  for(const n of spec.numbers){
+    const hits=[];
+    for(const f of sources){
+      for(const v of values(f.body,n))hits.push({name:f.name,v});
+    }
+    for(const {headers,rows,name} of tables){
+      const i=headers.findIndex(c=>c===n.label||n.seats&&/^(?:总座位数?|总席位数?|座位总数)$/.test(c));
+      if(i>=0)for(const row of rows)if(row[i]&&!isNaN(Number(row[i])))hits.push({name,v:Number(row[i])});
+    }
+    const summary=[...values(product.summary||'',n),...values(product.document||'',n)].map(v=>({name:'正文或摘要',v}));
+    const bad=[...hits,...summary].find(x=>x.v!==n.value);
+    const title=n.label+' = '+n.value;
+    check(title,hits.length&&!bad,bad?bad.name+' 写了 '+bad.v+'，应为 '+title:'请在交付文件中明确写出 '+title);
+  }
+  const errors=items.filter(x=>!x.ok).map(x=>x.detail);
+  return {items:items.map(x=>x.ok?{label:x.label,ok:true}:x),errors,ok:!errors.length,
+    files:files.map(({name,sha256,text})=>({name,sha256,characters:text.length}))};
+}
+module.exports={contract,checkProduct,table,equation,explicit};

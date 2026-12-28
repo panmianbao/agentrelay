@@ -313,6 +313,86 @@ test('diagnostic errors and interrupted conversations do not leak provider outpu
   assert.equal(s.runs.length,1);
 });
 
+test('a falsely approving reviewer cannot substitute Markdown for a requested web page',testOptions,async t=>{
+  let bad=true;
+  const s=await setup(t,async r=>{
+    if(r.role!=='merge')return regular(r);
+    const v=await r.call('read_project');
+    assert.deepEqual(v.criteria.names,['notice.html']);
+    assert.equal(v.criteria.numbers[0].value,21);
+    if(!bad)await r.call('write_product',{name:'notice.html',text:'<html><body>答复，共 21 席。</body></html>'});
+    return r.call('submit_product',{...product,document:bad?'周日只有 19 个座位。':'总座位 21 席。'});
+  });
+  const j=await s.run({brief:'读书会有 8、6、5 人，另留 2 个座位。核算总数并交付离线网页 notice.html，列出周日入场时间、地点和总座位数。'});
+  assert.equal(j.stage,'paused',j.message);
+  assert.equal(j.root.passes,2);
+  assert.equal(j.checks.ok,false);
+  assert.match(j.message,/notice.html/);assert.match(j.message,/21/);
+  assert.equal(s.runs.filter(x=>x.role==='final').length,0);
+  assert.throws(()=>s.team.folder(j.id));
+  assert.equal((await s.api('tasks/'+j.root.id+'/memory')).task.status,'rework');
+  bad=false;
+  await s.run({id:j.id},'resume');
+  assert.equal(j.stage,'done',j.message);
+  assert.equal(j.saved.count,1);
+  assert.equal(s.runs.filter(x=>x.role==='final').length,1);
+});
+test('contract catches wrong names, wrong numbers hidden by other fields and missing columns',()=>{
+  const {contract,checkProduct,equation,table}=require('../desktop/team/acceptance.cjs');
+  const job={brief:'19 人，预留 2 个座位。交付离线网页 notice.html 和 seats.csv。字段：姓名、人数。'};
+  assert.deepEqual(contract(job).names,['notice.html','seats.csv']);
+  assert.deepEqual(contract({brief:'基于 input.csv 写 report.html'}).names,['report.html']);
+  assert.deepEqual(contract({brief:'交付文件：通知.html、表单.csv'}).names,['通知.html','表单.csv']);
+  assert.equal(equation('9*5-20/2+3'),38);
+  assert.throws(()=>equation('2+Date.now()'));
+  assert.throws(()=>equation('1/0'));
+  assert.deepEqual(table('人员,名单\r\n"甲,乙","张""三"\n',','),[['人员','名单'],['甲,乙','张"三']]);
+  const inspect=(body,csv='姓名,人数\n甲,19',file='notice.html')=>{
+    const files=[];addFile(files,file,'<html><body>'+body+'</body></html>');addFile(files,'seats.csv',csv);
+    return checkProduct(job,{files,document:'入场通知',summary:'请阅读网页'});
+  };
+  assert.equal(inspect('周日 19 人，预留 2 席，共 21 席。').ok,true);
+  assert.match(inspect('共 21 席','姓名,班级\n甲,19').errors.join(' '),/缺列 人数/);
+  assert.match(inspect('19 个座位<!-- 共 21 席 --><script>21</script>').errors.join(' '),/应为 总座位 = 21/);
+  assert.match(inspect('共 21 席',undefined,'wrong.html').errors.join(' '),/notice.html/);
+  assert.match(inspect('共 21 席<img src="https://example.invalid/a">').errors.join(' '),/离线/);
+  assert.equal(inspect('共 19 席。共 21 席').ok,false);
+  job.changes=[{text:'更正：加三位志愿者，请调整为 24 席，之前的数据已作废。'}];
+  assert.equal(inspect('总共 21 席。').ok,false);
+  assert.equal(inspect('总共 24 席。').ok,true);
+});
+test('an alternate authorized member can review and a changed file can be saved as a new verified copy without any AI',testOptions,async t=>{
+  const s=await setup(t);
+  await assert.rejects(s.run({leader:'codex',members:['codex'],reviewer:'opencode'}),/总验收人/);
+  const j=await s.run({leader:'codex',members:['codex','opencode'],reviewer:'opencode'});
+  assert.equal(j.stage,'done',j.message);
+  assert.equal(s.runs.at(-1).driver,'opencode');
+  const original=s.team.folder(j.id),count=s.runs.length;
+  const f=join(original,'工作成果.md');
+  await fs.writeFile(f,'用户亲自修改的文件');
+  assert.throws(()=>s.team.folder(j.id),/重新保存/);
+  await s.team.act('saveCopy',{id:j.id});
+  const next=s.team.folder(j.id);
+  assert.notEqual(original,next);
+  assert.equal(await fs.readFile(f,'utf8'),'用户亲自修改的文件');
+  assert.equal(await fs.readFile(join(next,'工作成果.md'),'utf8'),product.document);
+  assert.equal(s.runs.length,count);
+});
+test('a blocked output path cannot mark a project done and a retry only writes verified files',testOptions,async t=>{
+  const s=await setup(t);
+  const blocker=join(s.profile,'regular-file');
+  await fs.writeFile(blocker,'keep');
+  s.team.output=blocker;
+  const j=await s.run();
+  assert.equal(j.stage,'failed');assert.equal(j.root.phase,'verified');assert.equal(j.saved,undefined);
+  const calls=s.runs.length;
+  s.team.output=join(s.profile,'fixed');
+  await s.team.act('saveCopy',{id:j.id});
+  assert.equal(j.stage,'done');assert.equal(s.runs.length,calls);
+  assert.equal(await fs.readFile(blocker,'utf8'),'keep');
+  assert.equal(await fs.readFile(join(s.team.folder(j.id),'工作成果.md'),'utf8'),product.document);
+});
+
 for(const timing of ['child','merge','final','memo','independent','global']){
   test('project requirements are checked across every slot at '+timing,testOptions,async t=>{
     const seen=[], marker='更正：加三位志愿者，请调整为 24 席，之前的数据已作废。';

@@ -61,7 +61,9 @@ function settings(catalog,input={},strict=false){
     }
     models[id]=list.includes(selected)?selected:list[0];
   }
-  return {leader,members,models};
+  if(strict && input.reviewer && !members.includes(input.reviewer))throw Error('总验收人必须是已选中且就绪的成员。');
+  const reviewer=members.includes(input.reviewer)?input.reviewer:leader;
+  return {leader,members,models,reviewer};
 }
 function available(job){
   return Object.fromEntries(job.members.map(id=>[id,{name:providers[id].name,

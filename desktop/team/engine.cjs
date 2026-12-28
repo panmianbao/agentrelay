@@ -6,7 +6,9 @@ const {errors}=require('../dispatch/queue.cjs');
 const {discover,catalogue,settings}=require('./roster.cjs');
 const {runLocal}=require('./local.cjs');
 const {load,summary,now,newID,running}=require('./store.cjs');
-const {folderFor,checkFolder}=require('./product.cjs');
+const {verifyExport,exportProduct}=require('./product.cjs');
+const {contract,checkProduct}=require('./acceptance.cjs');
+const {randomUUID}=require('node:crypto');
 const {pipeline}=require('./pipeline.cjs');
 const {automatic}=require('../dispatch/channels.cjs');
 
@@ -15,7 +17,7 @@ const messages={...errors,
   'local-length':'这轮资料超出了本地模型的处理上限。请缩短需求或减少一次生成的内容。',
   'local-output':'本地模型没有给出完整内容。请检查它是否支持结构化回答，或选其他负责人新建项目。',
   'no-decision':'负责人本轮没有提交完整决定。已保留现有结果，可以继续。',
-  'export':'文件保存未完成。请检查成果目录权限、重名文件和剩余空间后继续。',
+  'export':'内容已通过，文件还没保存好。检查可用空间或目录权限，再点「重新保存一份」。原文件会保留，无需再调用 AI。',
   'changed':'刚收到新记录，或任务状态已变化。为避免误验收，请核对记录后继续。',
   'exhausted':'已达到本轮处理上限。请查看修改意见后再继续。',
   'declined':'该分工已被拒绝。请核对任务要求后新建项目。',
@@ -77,9 +79,21 @@ class Team extends EventEmitter{
   folder(id){
     const j=this.require().jobs.get(id);
     if(j?.stage!=='done')throw Error('验收通过后才能打开成果目录。');
-    const folder=folderFor(this.output,j);
-    try{checkFolder(this.output);checkFolder(folder);}catch{throw Error('找不到原来的成果目录，请检查文件是否已移动。');}
-    return folder;
+    try{return verifyExport(this.output,j);}
+    catch{throw Error('原文件已移动或内容有变化。可以重新保存一份，原文件会保留。');}
+  }
+  async saveCopy(ctx,job){
+    if(!job?.product||!job.root.id||!['done','failed','paused'].includes(job.stage))throw Error('请先完成总验收。');
+    const root=(await ctx.request('tasks/'+job.root.id+'/memory?limit=1')).task;
+    if(root.status!=='verified'||root.team?.id!==job.id||root.team.slot!==0||root.created_at!==job.root.created||
+      root.result?.summary!==job.product.summary||ctx!==this.ctx)throw Error('请先核对项目总记录。');
+    if(job.criteria && !checkProduct(job).ok)throw Error('内容已发生变化，请先核对项目记录。');
+    const copyId=randomUUID().replaceAll('-','').slice(0,12);
+    try{exportProduct(this.output,{...job,copyId});}catch{throw Error(messages.export);}
+    job.copyId=copyId;job.stage='done';job.saved={at:now(),count:job.product.files.length};
+    job.message='已另存并核对 '+job.saved.count+' 个文件，原文件保留。';
+    job.events.push({ts:now(),text:job.message,slot:0});
+    this.save(ctx,job);return {id:job.id};
   }
   save(ctx,j){
     if(ctx!==this.ctx||ctx.broken)throw Error('interrupted');
@@ -100,6 +114,7 @@ class Team extends EventEmitter{
     const ctx=this.require();
     if(action==='catalog')return this.refresh();
     const existing=ctx.jobs.get(fields.id);
+    if(action==='saveCopy')return this.saveCopy(ctx,existing);
     if(action==='pause'){
       if(!existing||existing!==this.active?.job)throw Error('这个项目已经停下来了。');
       this.pause(this.active,'已暂停，保留完成的部分。点击继续就能接着做。');return {id:existing.id};
@@ -123,15 +138,18 @@ class Team extends EventEmitter{
       const stamps={};
       for(const driver of (options||existing).members){
         if(!automatic(driver))continue;
-        const needed=action==='start'||driver===existing.leader||
+        const needed=action==='start'||driver===existing.leader||driver===existing.reviewer||
           !existing.plan||existing.steps.some(s=>s.owner===driver&&s.phase!=='verified');
         if(needed)stamps[driver]=this.pickup.permit(driver,{project:true});
       }
       let job;
       if(action==='start'){
         if(!validText(fields.brief,10000))throw Error('请用 1 到 10000 个字描述想要的成果。');
+        const requirements=Object.fromEntries(['names','columns','numbers'].map(k=>[k,fields.requirements?.[k]??'']));
+        const brief=fields.brief.trim();
+        const criteria=contract({brief,requirements});
         ctx.preferences(options);
-        job={version:1,id:newID(),brief:fields.brief.trim(),...options,created:now(),stage:'planning',
+        job={version:1,id:newID(),brief,criteria,requirements,...options,created:now(),stage:'planning',
           steps:[],events:[],turns:[],replies:[],root:{generation:0,owner:options.leader,round:0,passes:0}};
         ctx.jobs.set(job.id,job);
       }else{

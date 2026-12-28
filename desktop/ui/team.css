@@ -49,6 +49,11 @@
 .crew-notice.held .btn{margin-left:auto}
 .crew-extra{padding-top:12px;border-top:1px solid var(--line)}
 .crew-extra p+b{display:block;margin-top:12px}
+.crew-extra label{display:grid;gap:6px;margin-top:12px}
+.delivery-checks{display:grid;gap:9px;font-size:13px;padding:12px;border:1px solid var(--line);border-radius:12px;background:#fafcfe;overflow-wrap:anywhere}
+.delivery-checks p{margin:4px 0;line-height:1.6}
+.delivery-checks .buttons,.team-result .buttons,.crew-links,.team-result>.between{flex-wrap:wrap}
+.delivery-checks small{line-height:1.6}
 .team-pre{white-space:pre-wrap}
 .team-result h2 svg{color:var(--accent);margin-right:6px}
 .crew-files{display:flex;flex-wrap:wrap;gap:8px}
