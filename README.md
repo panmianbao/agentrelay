@@ -161,7 +161,7 @@ Codex 通过本机 app-server 的 MCP 客户端派发了一项收件箱规则验
 - **DSH 0.2.2-rc.5 桌面端**（DeepSeek 账号登录）：`cordis.patch.yml` 追加 `integrations/dsh-agentrelay.patch.yml` 中的 `mcp-manager` 条目，重启桌面端开新会话即可领单干活
 - 实测闭环：OpenCode 派单 → DSH 真实重构代码并自测 → `deliver_result` 交付 → OpenCode 复核后 `verify` + `log_decision`
 - DSH 桌面端实测登录状态未共享给 headless 模式。使用 [DSH 示例](integrations/dsh-agentrelay.patch.yml) 前先把 `D:/projects/agentrelay` 替换为本机仓库目录，已有配置只合并 `servers.agentrelay`。在仓库根目录运行 PowerShell 命令 `(Resolve-Path .\mcp\server.js).Path.Replace('\','/')` 可取得完整路径。
-- 文件占用按路径字符串精确匹配。演示时请统一使用同一项目内的相对路径、大小写与正斜杠。并发任务请传 `task_id`，交付时释放本任务和未绑定任务的占用，保留明确绑定其他任务的占用。
+- 两个工具在同一工程工作时，申请和释放占用都填同一个完整项目目录 `project_root`。例如，`src/example.js` 和 `./src/example.js` 会被识别为同一文件。不同项目各填自己的目录，同名文件就能分开处理。并发任务请传 `task_id`，交付时释放本任务和未绑定任务的占用，保留明确绑定其他任务的占用。
 
 ## MCP 工具一览（标准连接共 12 个）
 
