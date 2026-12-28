@@ -37,6 +37,7 @@ class Channels{
     Object.assign(this,{hub,notify,closed,fetcher,harness});
     this.folder=join(profile,'isolated');
     this.current=new Map();
+    this.reasons=new Map();
     this.enabling=new Set();
     this.dsh='checking';
     detect().then(()=>{this.dsh='installed';},e=>{this.dsh=e.message==='dsh-version'?'incompatible':'missing';})
@@ -49,11 +50,11 @@ class Channels{
       const s=entry?.shift;
       const ready=s?s.ready&&s.calls<40:!!entry&&entry.remaining>0;
       return [driver,{ready,mode:entry?.mode||'off',remaining:s?Math.max(0,40-s.calls):entry?.remaining,
-        installed:driver==='dsh'?this.dsh:undefined,until:s?.expires,
+        installed:driver==='dsh'?this.dsh:undefined,until:s?.expires,reason:!entry?this.reasons.get(driver):undefined,
         busy:this.enabling.has(driver),using:s?.project?'project':s?.tasks.size?'direct':undefined,
         hint:s?(ready?s.tasks.size?'接班聊天用于单独派单，请另开聊天处理项目。':'聊天接班中，可参与一个项目。':'等待聊天接班，邀请两分钟有效。'):
           ready?(driver==='dsh'?'使用已登录的 Harness · Flash':entry.checked?'可用模式已核对，首次任务核验应用权限':'已配置，模式权限未核验')+'，还可发 '+entry.remaining+' 轮。':
-          entry?'授权轮次用完，请重新连接。':'尚未启用自动分工。'}];
+          entry?'授权轮次用完，请重新连接。':channelErrors[this.reasons.get(driver)]||'尚未启用自动分工。'}];
     }));
   }
   require(driver,stamp){
@@ -64,14 +65,16 @@ class Channels{
     if(!entry.shift&&!entry.remaining)throw Error('channel-limit');
     return entry;
   }
-  disconnect(driver){
+  disconnect(driver,reason){
     const entry=this.get(driver);
     if(!entry)return;
     this.current.delete(driver);
+    if(Object.hasOwn(channelErrors,reason))this.reasons.set(driver,reason);
+    else this.reasons.delete(driver);
     entry.controller.abort();entry.shift?.close();
     this.closed(driver);this.notify();
   }
-  clear(){for(const key of [...this.current.keys()])this.disconnect(key);}
+  clear(){this.reasons.clear();for(const key of [...this.current.keys()])this.disconnect(key);}
   finish(project){
     for(const [driver,entry] of this.current)if(entry.shift?.project===project)this.disconnect(driver);
   }
@@ -98,7 +101,7 @@ class Channels{
       if(mode==='chat'){
         const changed=()=>{
           if(this.get(driver)!==entry)return;
-          if(entry.shift.ended)this.disconnect(driver);
+          if(entry.shift.ended)this.disconnect(driver,entry.shift.calls>=40?'channel-limit':'shift-offline');
           else this.notify();
         };
         const chat=entry.shift=new Shift({token:this.hub.token,driver,changed});
@@ -123,9 +126,11 @@ class Channels{
       }
       if(this.hub.phase!=='ready'||this.hub.serial!==serial)throw Error('changed');
       this.current.set(driver,entry);
+      this.reasons.delete(driver);
       return {driver,mode,invitation};
     }catch(e){
       entry.shift?.close();controller.abort();
+      if(this.hub.serial===serial&&Object.hasOwn(channelErrors,e.message))this.reasons.set(driver,e.message);
       throw Error(Object.hasOwn(channelErrors,e?.message)||e?.message==='changed'?e.message:
         mode==='chat'?'shift-offline':driver==='dsh'?'dsh-turn':'qwen-config');
     }finally{this.enabling.delete(driver);this.notify();}
@@ -147,7 +152,7 @@ class Channels{
     try{raw=await entry.send({prompt,role,opened,signal,task,project,sent:opts.sent});}
     catch(e){
       if(entry.controller.signal.aborted)throw Error('channel-offline');
-      if(!opts.signal.aborted&&['dsh-login','qwen-auth'].includes(e.message))this.disconnect(driver);
+      if(!opts.signal.aborted&&['dsh-login','qwen-auth'].includes(e.message))this.disconnect(driver,e.message);
       throw Error(Object.hasOwn(channelErrors,e.message)||e.message==='quota'?e.message:
         driver==='dsh'?'dsh-turn':'qwen-turn');
     }
@@ -158,7 +163,7 @@ class Channels{
       if(/变化|刚收到|本轮已结束/.test(e.message))throw Error('changed');
       throw Error('answer-invalid');
     }finally{
-      if(entry.shift?.calls>=40&&this.get(driver)===entry)this.disconnect(driver);
+      if(entry.shift?.calls>=40&&this.get(driver)===entry)this.disconnect(driver,'channel-limit');
     }
   }
 }

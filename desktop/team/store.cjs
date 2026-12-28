@@ -191,10 +191,14 @@ function load(profile,dir){
 }
 function summary(j){
   const plan=currentPlan(j);
+  const tools=j.members.map(driver=>{
+    const turns=j.turns.filter(t=>t.driver===driver&&(t.sentAt||t.state==='completed'||t.state==='running'));
+    return {driver,roles:[...new Set(turns.map(t=>t.role))],models:[...new Set(turns.map(t=>t.model).filter(Boolean))]};
+  }).filter(t=>t.roles.length);
   return {id:j.id,brief:j.brief,title:plan?.title||j.brief.slice(0,56),goal:plan?.goal,stage:j.stage,
     updated:j.updated,created:j.created,message:j.message,leader:j.leader,members:j.members,models:j.models,
     root:j.root.id,review:j.root.review,passes:j.root.passes,question:j.question,questions:groups(j),round:j.root.round,
-    changes:j.changes||[],drafts:j.drafts?.length||0,reviewer:j.reviewer||j.leader,
+    changes:j.changes||[],drafts:j.drafts?.length||0,reviewer:j.reviewer||j.leader,tools,
     requirements:j.requirements,criteria:j.criteria,checks:j.checks,saved:j.saved,contentPassed:j.root.phase==='verified',
     audit:j.audit?.mode==='parts'?{total:j.audit.count,done:j.audit.done.map(({name,start,end,report})=>({name,start,end,report})),
       cross:j.audit.cross,canShorten:j.root.phase==='reviewing'&&!j.question}:undefined,

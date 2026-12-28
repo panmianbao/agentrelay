@@ -20,22 +20,69 @@ const providers={
 };
 const keys=Object.keys(providers);
 async function discover(pickup){
-  const [codex,opencode,ollama,lmstudio]=await Promise.all([
+  const [codex,opened,ollama,lmstudio]=await Promise.all([
     resolveCodex().then(()=>true,()=>false),
-    connected(pickup.home).then(v=>v||!!(pickup.executable&&fs.existsSync(pickup.executable))),
+    connected(pickup.home),
     models('ollama'),models('lmstudio')
   ]);
   const channels=pickup.channels?.status()||{};
-  return {codex,opencode,ollama,lmstudio,channels,
+  const opencode=opened||!!(pickup.executable&&fs.existsSync(pickup.executable));
+  return {codex,opencode,opened,ollama,lmstudio,channels,
     qwenwork:!!channels.qwenwork?.ready&&!channels.qwenwork.using,dsh:!!channels.dsh?.ready&&!channels.dsh.using};
 }
-function catalogue(detected){
+const costs={
+  codex:'使用 ChatGPT 账号额度',opencode:'只用指定免费模型，可能限额',
+  qwenwork:'按千问办公账号计量，可能收费',dsh:'使用 DeepSeek 账号，可能收费',
+  ollama:'本机服务，请核实模型来源',lmstudio:'本机服务，请核实模型来源'
+};
+const remedies={
+  'qwen-auth':'授权过期或权限不足，请核对应用权限后重新连接。',
+  'dsh-login':'请登录 DeepSeek Harness 后重新连接。',
+  'channel-limit':'授权轮次已用完，请重新连接并选择轮数。',
+  'shift-offline':'聊天已离线或邀请过期，请用新聊天重新接班。',
+  'codex-login':'上次未登录，请在 Codex 中使用 ChatGPT 账号登录。',
+  'opencode-offline':'上次未连通，请先启动并连接 OpenCode。',
+  'free-missing':'上次未找到指定免费模型，请稍后重试或改选工具。',
+  'quota':'上次额度不足或服务限流，请核对账号额度后再试。'
+};
+function history(projects){
+  const table=new Map();
+  for(const job of projects)for(const turn of job.turns){
+    if(!turn.end)continue;
+    const row=table.get(turn.driver)||{};
+    if(turn.state==='completed'&&(!row.lastSuccess||row.lastSuccess<turn.end))row.lastSuccess=turn.end;
+    if(turn.state==='failed'&&turn.code&&(!row.failed||row.failed<turn.end)){
+      row.failed=turn.end;row.code=turn.code;
+    }
+    table.set(turn.driver,row);
+  }
+  return table;
+}
+function catalogue(detected,{agents=[],jobs=[]}={}){
+  const recent=history(jobs);
   return keys.map(id=>{
     const {name,local,hint,missing}=providers[id];
     const list=local&&Array.isArray(detected[id])?detected[id]:[];
-    const ready=local?list.length>0:detected[id]===true;
-    const channel=detected.channels?.[id];
-    return {id,name,ready,local:!!local,models:list,hint:ready||channel?.using?(channel?.hint||hint):missing};
+    const channel=detected.channels?.[id],chat=channel?.mode==='chat';
+    const ready=local?list.length>0:channel?!!channel.ready&&!channel.using:detected[id]===true;
+    const {lastSuccess,failed,code}=recent.get(id)||{};
+    const registered=agents.some(a=>a.harness?.toLowerCase()===id);
+    // Detection of a CLI alone proves neither account access nor quota.
+    const connected=local?ready:id==='opencode'?!!detected.opened:!!channel?.ready;
+    const found=ready||connected||channel?.installed==='installed'||channel?.mode==='native'||!!(chat&&channel.ready);
+    const lastIssue=failed&&(!lastSuccess||failed>lastSuccess)?code:undefined;
+    let next;
+    if(channel?.using)next='这条聊天正在处理其他工作，请完成后重新接班。';
+    else if(channel?.remaining===0)next=remedies['channel-limit'];
+    else if(chat&&!ready)next='邀请已发出，请在新聊天里粘贴邀请。过期后重新接班。';
+    else if(!ready)next=remedies[channel?.reason]||channel?.reason&&channel.hint||
+      (registered?'仅登记过，尚未连通。':'')+missing;
+    else if(remedies[lastIssue]&&(!channel||lastIssue==='quota'))next=remedies[lastIssue];
+    else if(id==='codex')next='开始时核验 ChatGPT 登录，登录失败会停下。';
+    else if(id==='opencode'&&!connected)next='开始时将尝试启动桌面版并连接指定免费模型。';
+    else next=channel?.hint||hint;
+    return {id,name,ready,local:!!local,models:list,hint:ready||channel?.using?(channel?.hint||hint):missing,
+      detected:found,registered,connected,lastSuccess,lastIssue,next,cost:costs[id],mayCharge:['qwenwork','dsh'].includes(id)};
   });
 }
 function settings(catalog,input={},strict=false){
@@ -62,8 +109,12 @@ function settings(catalog,input={},strict=false){
     models[id]=list.includes(selected)?selected:list[0];
   }
   if(strict && input.reviewer && !members.includes(input.reviewer))throw Error('总验收人必须是已选中且就绪的成员。');
-  const reviewer=members.includes(input.reviewer)?input.reviewer:leader;
-  return {leader,members,models,reviewer};
+  const independent=input.pendingReviewer||(input.reviewer&&input.reviewer!==input.leader?input.reviewer:'');
+  if(independent&&!members.includes(independent)){
+    if(strict)throw Error('上次指定的复核工具不可用。请重新连接，或明确选择其他复核方式。');
+    return {leader,members,models,reviewer:'',pendingReviewer:independent};
+  }
+  return {leader,members,models,reviewer:independent||leader};
 }
 function available(job){
   return Object.fromEntries(job.members.map(id=>[id,{name:providers[id].name,

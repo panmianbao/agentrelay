@@ -71,11 +71,12 @@ class Team extends EventEmitter{
   }
   async refresh(){
     const ctx=this.require();
-    if(!this.refreshing)this.refreshing=this.detect(this.pickup).then(value=>{
-      this.catalog=catalogue(value);return this.catalog;
-    }).finally(()=>{this.refreshing=null;});
-    const catalog=await this.refreshing;
+    if(!ctx.refreshing)ctx.refreshing=Promise.all([this.detect(this.pickup),ctx.request('agents')])
+      .then(([value,agents])=>catalogue(value,{agents,jobs:ctx.jobs.values()}))
+      .finally(()=>{ctx.refreshing=null;});
+    const catalog=await ctx.refreshing;
     if(ctx!==this.ctx)throw Error(messages.changed);
+    this.catalog=catalog;
     return {catalog,prefs:settings(catalog,ctx.prefs)};
   }
   decorate(data){
@@ -171,6 +172,10 @@ class Team extends EventEmitter{
       const choice=action==='resume'?existing:fields.leader?fields:prefs;
       if(!choice)throw Error('找不到这个项目。');
       const options=action==='resume'?null:settings(catalog,choice,true);
+      if(action==='resume'&&existing.reviewer&&existing.reviewer!==existing.leader&&
+        existing.root.phase!=='verified'&&!catalog.some(c=>c.id===existing.reviewer&&c.ready&&
+          (!c.local||c.models.includes(existing.models?.[c.id]))))
+        throw Error('指定的复核工具当前不可用。请先重新连接它，原来的分工与成果仍然保留。');
       if(action==='preferences'){
         ctx.preferences(options);return options;
       }

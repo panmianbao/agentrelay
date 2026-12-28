@@ -745,3 +745,57 @@ test('a verified project with a blocked output can recover elsewhere and refuses
   assert.equal(await fs.readFile(blocker,'utf8'),'保留');
   assert.equal(s.runs.length,calls);
 });
+
+test('a required independent reviewer cannot silently become the leader on reconnect or resume',testOptions,async t=>{
+  const detected={codex:true,opencode:true};
+  const s=await setup(t,async r=>{
+    if(r.role==='final')throw Error('quota');
+    return regular(r);
+  },async()=>({...detected}));
+  const j=await s.run({leader:'codex',members:['codex','opencode'],reviewer:'opencode'});
+  assert.equal(j.stage,'failed');
+  assert.equal(j.reviewer,'opencode');
+  const turns=s.runs.length;
+  const status=(await s.team.refresh()).catalog.find(c=>c.id==='opencode');
+  assert.equal(status.lastIssue,'quota');
+  assert.ok(status.lastSuccess);
+  detected.opencode=false;
+  const {prefs}=await s.team.refresh();
+  assert.equal(prefs.pendingReviewer,'opencode');
+  assert.equal(prefs.reviewer,'');
+  await assert.rejects(s.team.act('start',{brief:'继续做一份报告'}),/复核/);
+  await assert.rejects(s.team.act('resume',{id:j.id}),/复核/);
+  assert.equal(s.runs.length,turns);
+  assert.equal(j.reviewer,'opencode');
+  const explicit=await s.team.act('preferences',{leader:'codex',members:['codex'],reviewer:'codex'});
+  assert.equal(explicit.reviewer,'codex');
+});
+test('availability separates installation, registration and an active connection including expiry and exhausted grants',()=>{
+  const known={codex:true,opencode:false,lmstudio:[],ollama:['local'],
+    channels:{qwenwork:{mode:'off',reason:'qwen-auth'},dsh:{mode:'native',remaining:0,ready:false,installed:'installed'}}};
+  const rows=Object.fromEntries(catalogue(known,{agents:[{harness:'OpenCode'},{harness:'agentrelay-worker'}]}).map(c=>[c.id,c]));
+  assert.equal(rows.codex.detected,true);
+  assert.equal(rows.codex.connected,false);
+  assert.equal(rows.codex.ready,true);
+  assert.equal(rows.opencode.registered,true);
+  assert.equal(rows.opencode.connected,false);
+  assert.equal(rows.opencode.ready,false);
+  assert.match(rows.opencode.next,/登记/);
+  assert.equal(rows.dsh.ready,false);
+  assert.match(rows.dsh.next,/用完/);
+  assert.match(rows.qwenwork.next,/过期/);
+  assert.equal(rows.ollama.connected,true);
+  assert.equal(rows.ollama.mayCharge,false);
+  assert.equal(rows.lmstudio.detected,false);
+  assert.equal(rows.qwenwork.mayCharge,true);
+  assert.match(catalogue({channels:{dsh:{mode:'off',reason:'shift-offline'}}}).find(c=>c.id==='dsh').next,/接班/);
+});
+test('summary counts a project, real tools and assignments independently of the number of roles',testOptions,async t=>{
+  const s=await setup(t);
+  await s.run();
+  const {projects}=s.team.decorate({teamVersion:2}).team;
+  assert.equal(projects.length,1);
+  assert.equal(projects[0].steps.length,2);
+  assert.deepEqual(projects[0].tools.map(x=>x.driver).sort(),['codex','opencode']);
+  assert.deepEqual(projects[0].tools.find(x=>x.driver==='codex').roles.sort(),['final','merge','plan','review','worker']);
+});
