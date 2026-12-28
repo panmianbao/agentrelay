@@ -6,6 +6,8 @@
 
 安装后打开 **AgentRelay → 协作演示 → 一键演示**。免安装版请先完整解压，再运行文件夹里的 `AgentRelay.exe`。两种版本都自带运行环境，内置演示无需 AI 账号。真实协作使用各客户端自己的账号和权限。安装包未签名，请核对校验值。
 
+**v0.7.1 让变更跟着任务走。** 中途调整要求，系统会重做受影响的分工和依赖项。可指定文件、表头、核对算式和复核人，分段检查长文，保存后读回文件。新版也改进了文件占用提醒，支持[备份整个工作区和恢复项目](docs/desktop.md#备份和恢复)。[用读书会示例试试](docs/team-projects.md#中途改要求)。
+
 **v0.7.0 新增千问办公和 DeepSeek Harness 自动分工。** 在「自动分工」里写下想要的成果，选择负责人和允许参与的成员。负责人拆分需求、安排任务、检查交付，退回不合格的部分，再整合出正文和文件。负责人可选 Codex、OpenCode、千问办公、DeepSeek Harness、Ollama 或 LM Studio。千问办公和 Harness 需要先[授权连接或用聊天接班](docs/qwenwork-dsh.md)。详见[自动分工指南](docs/team-projects.md)。公开下载版本以 Releases 为准。
 
 若只想单独指派一项工作，在「派发任务」中选择支持自动接单的成员，填好任务文字后点「派发并自动开始」。详见[自动接单指南](docs/automatic-pickup.md)和[共享记录指南](docs/shared-memory.md)。
@@ -36,6 +38,7 @@ AgentRelay 由一个本机 Hub、12 个通用 MCP 工具和一块看板组成。
 
 - **任务级协作协议**：`assigned → accepted → in_progress → delivered → verified`，支持打回重做（rework）、拒绝（rejected）、超时重派（expired）；不是「发一段文字等回复」
 - **advisory 文件占用**：改文件前先声明，冲突时返回明确警告与占用方（警告而非强制锁，避免 Windows 跨进程死锁）
+- **同一文件识别**　在同一个工程里，`src/example.js` 与 `./src/example.js` 指向相同文件时会提示冲突。多个工程共用工作区时，请在 `claim_files` 与 `release_files` 都提供对应的绝对目录 `project_root`。占用只提供协作提醒，其他程序仍可写文件。
 - **共享记录**　不同客户端可以按任务查阅、追加说明、进度、困难和补充结果。长期约定仍可写入全局决策日志。不会自动读取聊天记录。
 - **事件溯源**：全部协作事件 append-only 落 SQLite，看板可完整回放
 - **实时看板**：Agent 状态墙 / 任务看板 / 文件占用表 / 协作时间线，WebSocket 推送
