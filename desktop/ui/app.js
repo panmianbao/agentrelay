@@ -2,8 +2,8 @@
 (() => {
 const relay=window.relay;
 const nav={
-  home:['首页','home'], team:['自动分工','branch'], tasks:['任务看板','tasks'], events:['过程回放','clock'],
-  files:['文件与约定','files'], demo:['协作演示','demo'], connect:['接入工具','connect'], settings:['工作区设置','settings']
+  home:['首页','home'], team:['我的项目','branch'], tasks:['任务看板','tasks'], demo:['协作演示','demo'],
+  connect:['接入工具','connect'], events:['过程回放','clock'], files:['文件与约定','files'], settings:['工作区设置','settings']
 };
 const empty=()=>({tasks:[],agents:[],events:[],claims:[],decisions:[]});
 let live=empty(), names=new Map(), me, state={phase:'starting'}, page='home';
@@ -12,7 +12,8 @@ let loading=true, inFlight=false, pending=false, editing=false, detailId, toastT
 let example, replay, player, demoBusy=false, demoError='', configuration=0;
 const limit=40;
 const ready=()=>state.phase==='ready';
-const teams=createTeamBoard({current:()=>live.team,events:()=>live.events,visible:()=>page==='team'&&ready()&&!loading,sync,toast,problem});
+const teams=createTeamBoard({current:()=>live.team,events:()=>live.events,visible:()=>['team','home','connect'].includes(page)&&ready()&&!loading,
+  currentPage:()=>page,openProject:()=>go('team'),sync,toast,problem});
 const projectMember=a=>['agentrelay-lead','agentrelay-worker','agentrelay-review'].includes(a?.harness);
 const who=id=>id==='system'?'系统':names.get(id) || id || '—';
 const sortedTasks=()=>live.tasks.slice().reverse().sort((a,b)=>TaskStory.date(b).localeCompare(TaskStory.date(a)));
@@ -42,7 +43,7 @@ function shell() {
   const active=page==='history'?'events':page;
   const todo=mine().length;
   $('nav').innerHTML=Object.entries(nav).map(([key,[label,ico]])=>
-    (key==='home'||key==='demo'?'<small>'+(key==='home'?'工作区':'工具')+'</small>':'')+
+    (key==='home'||key==='events'?'<small>'+(key==='home'?'常用':'更多工具')+'</small>':'')+
     '<button type="button" data-act="go" data-value="'+key+'"'+(active===key?' aria-current="page"':'')+'>'+
     icon(ico,18)+label+(key==='tasks'&&todo?'<b>'+todo+'</b>':'')+'</button>').join('');
   $('crumb').innerHTML=icon('server',16)+'本机工作区 '+icon('right',13)+'<b>'+nav[active][0]+'</b>';
@@ -59,47 +60,24 @@ function launch() {
     '<div class="buttons">'+button('run','一键演示','play','bright')+jump('connect','接入工具','connect','glass')+'</div></div>'+
     '<div class="visual">'+diagram()+'<span>交接示意　·　演示使用临时数据</span></div></section>';
 }
-function onboarding() {
-  return launch()+'<h2 class="before">开始使用自己的项目</h2><div class="guides">'+
-    [['connect','connect','连接 AI 工具','为千问办公、Codex、OpenCode 等工具设置各自的身份。','接入工具'],
-     ['settings','files','打开已有记录','选择原来存放 relay.db 和 token.txt 的 data 文件夹。','选择工作区'],
-     ['join','users','作为成员参与','加入后，其他工具可以把需要人工处理的任务派给你。','加入工作区']]
-    .map(([key,ico,label,detail,action],i)=>'<article class="panel guide">'+square(ico,['green','blue','violet'][i],22)+
-      '<h3>'+label+'</h3><p>'+detail+'</p>'+(key==='join'?button('join',action,'plus','link'):jump(key,action))+'</article>').join('')+
-    '</div><div class="footnote">'+icon('shield',16)+'当前工作区仅在本机提供服务。演示无需注册账号或配置模型。</div>';
-}
 function newTask() {
   return button('new','派发任务','plus','primary');
 }
-function overview() {
-  if (!live.agents.length && !live.events.length) return title('工作区总览','本机服务已就绪，可以开始协作。',jump('team','自动分工','branch','primary'))+teams.home()+onboarding();
-  const tasks=sortedTasks(),todo=mine();
-  const priority=tasks.find(t=>['failed','waiting'].includes(t.pickup?.state)||t.memory?.report?.kind==='blocker') ||
-    tasks.find(t=>possibleActions(t).length) || tasks[0];
-  const recent=live.events.filter(e=>e.type!=='agent.registered');
-  const cards=[
-    ['协作成员',live.agents.length,'users','violet','agents',''],
-    ['进行中',tasks.filter(t=>t.status==='in_progress').length,'activity','blue','tasks','in_progress'],
-    ['待验收',tasks.filter(t=>t.status==='delivered').length,'archive','gold','tasks','delivered'],
-    ['已验收',tasks.filter(t=>t.status==='verified').length,'done','green','tasks','verified']
-  ];
-  return title('协作进展',todo.length?'有 '+todo.length+' 项任务等你处理。':'点开任务，查看谁在做、做到了哪一步，以及最后的结果。',
-    button('new','派发任务','plus')+jump('team','自动分工','branch','primary'))+
-    teams.home()+(priority&&(!live.team?.projects.length||!priority.team)?spotlight(priority):'')+
-    '<div class="metrics">'+cards.map(([label,n,ico,tone,act,key])=>
-      '<button class="panel metric" data-act="'+act+'" data-value="'+key+'">'+square(ico,tone,22)+
-      '<span><small>'+label+'</small><b>'+n+'</b></span>'+icon('right',15)+'</button>').join('')+'</div>'+
-    '<div class="dashboard"><div class="stack">'+
-    '<section class="panel">'+cap('近期任务',jump('tasks','全部任务'),tasks.length)+
-      (tasks.length?tasks.slice(0,5).map(taskRow).join(''):blank('tasks','还没有任务','向已接入的工具派发第一项任务。',newTask()))+'</section>'+
-    '<section class="panel">'+cap('协作成员',button('agents','查看成员','right','link'),live.agents.length)+
-    '<div class="agents">'+recentMembers().slice(0,4).map(a=>agentRow(a)).join('')+'</div></section>'+
-    '</div><div class="stack">'+
-    (todo.length?'<button class="todo panel" data-act="tasks" data-value="mine">'+square('tasks','green')+'<span>我的待办 <b>'+todo.length+'</b></span>'+icon('right')+'</button>':'')+
-    '<section class="panel">'+cap('最近做了什么',jump('events','回放'))+
-      '<div class="feed">'+(recent.length?recent.slice(-6).reverse().map(feedRow).join(''):'<p class="no-records">派发任务后，这里会显示进展。</p>')+'</div></section>'+
-    '<button class="panel quick between" data-act="go" data-value="files">'+icon('files',18)+'<b>'+live.claims.length+' 个文件占用</b>'+
-      '<span>决策 '+live.decisions.length+'</span>'+icon('right',16)+'</button></div></div>';
+function overview(){
+  return '<div class="home-base">'+teams.home()+'<div id="home-manual"></div></div>';
+}
+function updateHome(){
+  teams.showOptions();
+  teams.updateProgress();
+  const box=$('home-manual');
+  if(!box)return;
+  const tasks=sortedTasks().filter(t=>!t.team);
+  const priority=tasks.find(t=>['failed','waiting'].includes(t.pickup?.state)||t.memory?.report?.kind==='blocker')||
+    tasks.find(t=>possibleActions(t).length)||(!live.team?.projects?.length?tasks[0]:null);
+  const block=(priority?spotlight(priority):'')+
+    '<div class="manual-access">'+jump('tasks','查看单独任务','tasks')+button('new','派发任务','plus','link')+
+    button('agents','查看成员','users','link')+(!me?button('join','加入工作区','connect','link'):'')+'</div>';
+  if(box.innerHTML!==block)box.innerHTML=block;
 }
 function spotlight(t) {
   const s=TaskStory.summary(t,who);
@@ -199,7 +177,7 @@ function connectPage() {
     '<div class="client-tabs" aria-label="客户端">'+Object.entries(clients).map(([key,c])=>
       '<button data-act="client" data-value="'+key+'" class="panel client" aria-pressed="'+(key===selected)+'">'+
       icon(c[4],20)+'<span><strong>'+esc(c[0])+'</strong><small id="registered-'+key+'"></small></span></button>').join('')+'</div>'+
-    '<div id="channel-action"></div><div class="columns connection"><section class="panel padded">'+
+    '<div id="auto-readiness"></div><div id="channel-action"></div><div class="columns connection"><section class="panel padded">'+
     '<div class="pair"><label>客户端<select id="format">'+Object.entries(clients).map(([key,c])=>
       '<option value="'+key+'"'+(key===selected?' selected':'')+'>'+esc(c[0])+'</option>').join('')+'</select></label>'+
     '<label>成员名称<input id="agentName" value="'+esc(alias(selected))+'" maxlength="60" required></label></div>'+
@@ -225,6 +203,7 @@ function selectClient(key) {
 function connectionState() {
   if (!$('memberStatus')) return;
   $('channel-action').innerHTML=ChannelView.card(selected,live.auto);
+  teams.readiness(selected);
   for (const [key,c] of Object.entries(clients)) {
     const el=$('registered-'+key);
     const known=live.agents.some(a=>a.harness.toLowerCase()===c[3] && a.name===alias(key).trim());
@@ -436,11 +415,12 @@ function draw() {
   }
   if (page==='tasks' || page==='events') {
     body.innerHTML=listPage(page==='tasks'); results();
-  } else body.innerHTML=page==='files'?filesPage():overview();
+  } else if(page==='files')body.innerHTML=filesPage();
+  else{body.innerHTML=overview();updateHome();}
 }
 function go(next,mode='',search='') {
   if (!Object.hasOwn(nav,next) && next!=='history') return;
-  if(page==='team')teams.remember();
+  if(page==='team'||page==='home')teams.remember();
   player?.stop();
   player=null;
   if ($('modal').open) $('modal').close();
@@ -493,12 +473,13 @@ async function sync() {
         }
         names=nameMap(live.agents);
         me=live.agents.find(a=>a.name===state.self && a.harness==='agentrelay-desktop');
-        if (page==='home' || page==='files' || (wasLoading && !['demo','settings'].includes(page))) draw();
+        if (page==='files' || (wasLoading && !['demo','settings'].includes(page))) draw();
         else {
           shell();
           if (page==='tasks' || page==='events') results();
           if (page==='connect') connectionState();
           if (page==='team') teams.update();
+          if (page==='home') updateHome();
         }
         if ($('modal').open && current && (data.events.some(e=>e.payload.id===current.id || e.payload.task_id===current.id) ||
             JSON.stringify(current.pickup)!==JSON.stringify(data.tasks.find(t=>t.id===current.id)?.pickup))) {
@@ -515,7 +496,7 @@ async function sync() {
 }
 function status(next) {
   if(state.dir&&state.dir!==next.dir)teams.reset();
-  else if(page==='team')teams.remember();
+  else if(page==='team'||page==='home')teams.remember();
   state={...state,...next};
   if (!state.defaults) return;
   generation++;
@@ -667,6 +648,7 @@ async function click(key,value) {
       exampleIndex:example?.index,dir:page==='settings'?directory:null,port:$('port')?.value
     });
     case 'retry': return relay.retry();
+    case 'try-project': return go('demo');
     case 'run': return runDemo();
     case 'copy': return preview(true);
     case 'client': return selectClient(value);
@@ -775,7 +757,7 @@ document.addEventListener('input',e=>{
   if (e.target.id==='agentName') { aliases[selected]=e.target.value; preview().catch(problem); }
 });
 document.addEventListener('change',e=>{
-  if(page==='team')teams.change(e.target);
+  if(page==='team'||page==='home')teams.change(e.target);
   if(e.target.form?.dataset.action==='assign'&&['mode','to'].includes(e.target.name)){
     assignmentMode(e.target.form,e.target.name==='to');
   }
