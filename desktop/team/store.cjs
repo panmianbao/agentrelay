@@ -185,7 +185,13 @@ function load(profile,dir){
         }catch{}
       }
     };
-    return {jobs,prefs,save,problem,completed,supplements:supplementReader(db),workspace:identity.id,local:!!identity.output_local,
+    // Fetch only the selected project's revision evidence on demand.
+    const changes=db.prepare(`SELECT e.* FROM team_tasks m JOIN events e ON
+      (CASE WHEN e.type='memory.added' THEN json_extract(e.payload,'$.task_id')
+          WHEN e.type GLOB 'task.*' THEN json_extract(e.payload,'$.id') END)=m.task_id
+      WHERE m.project_id=? AND e.type IN ('task.rework','task.verified','task.delivered','memory.added') ORDER BY e.id`);
+    const evidence=id=>changes.all(id).map(r=>({...r,payload:JSON.parse(r.payload)}));
+    return {jobs,prefs,save,problem,completed,evidence,supplements:supplementReader(db),workspace:identity.id,local:!!identity.output_local,
       close(){if(db.isOpen)db.close();},
       find(folder){return collect(db,candidates(folder));},
       recover(records){

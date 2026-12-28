@@ -6,6 +6,7 @@ const { planCodex, saveCodex } = require('./clients.cjs');
 const { TrayPanel, launchIntent } = require('./tray.cjs');
 const { Pickup } = require('./dispatch/queue.cjs');
 const { Team } = require('./team/engine.cjs');
+const {WorkFeed}=require('./team/board.cjs');
 const {experience}=require('./team/experience.cjs');
 const archive=require('./team/backup.cjs');
 const { desktopExe } = require('./dispatch/opencode.cjs');
@@ -212,6 +213,8 @@ function setupIPC() {
   });
   hub.on('changed',()=>publish('relay:changed'));
   handle('info',()=>({ ...hub.info(), defaults, version:app.getVersion(), canHide:!!tray, resume, lastDemo }));
+  const board=new WorkFeed(hub,pickup,team);
+  handle('feed',opts=>board.read(opts));
   handle('snapshot',async cursor=>team.decorate(await pickup.decorate(await hub.snapshot(cursor))));
   handle('archive',manageArchive);
   handle('team',async(action,fields)=>{

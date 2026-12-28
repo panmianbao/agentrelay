@@ -252,12 +252,12 @@ export class Store {
   }
 
   listTasks(filter = {}) {
-    let rows = this.db.prepare('SELECT id FROM tasks ORDER BY created_at').all();
+    const rows = filter.status?this.db.prepare('SELECT id FROM tasks WHERE status=? ORDER BY created_at').all(filter.status)
+      :this.db.prepare('SELECT id FROM tasks ORDER BY created_at').all();
     let tasks = rows.map((r) => this.getTask(r.id));
     if (filter.agent) {
       tasks = tasks.filter((t) => t.from_agent === filter.agent || t.to_agent === filter.agent);
     }
-    if (filter.status) tasks = tasks.filter((t) => t.status === filter.status);
     if (filter.memory) return tasks.map(t=>({...t, memory:this.journal.summary(t)}));
     return tasks;
   }
@@ -412,6 +412,48 @@ export class Store {
       (t) => Date.parse(t.created_at) < cutoff
     );
     return stale.map((t) => this.transitionTask(t.id, 'expired', 'system', { reason: 'accept timeout' }));
+  }
+
+  // A workspace key prevents a cursor from another database from hiding history.
+  // A fixed high-water mark keeps a burst of messages from starving the reader.
+  feed({after=0,key='',full=false,until}={}){
+    if(!Number.isSafeInteger(after)||after<0||until!=null&&(!Number.isSafeInteger(until)||until<after))
+      throw Error('无效的同步位置。');
+    const identity=this.db.prepare('SELECT id FROM relay_workspace WHERE singleton=1').get().id;
+    const version=identity+(full?'-all':'-recent');
+    const high=this.db.prepare('SELECT coalesce(MAX(id),0) AS n FROM events').get().n;
+    const reset=key!==version||after>high;
+    if(reset)after=0;
+    if(!reset&&after===high)return {key:version,cursor:high,unchanged:true};
+    const stop=reset?high:Math.min(high,until??high);
+    const recent=reset&&!full;
+    const events=recent?[]:this.eventsSince(after,320).filter(e=>e.id<=stop);
+    const cursor=recent?high:events.at(-1)?.id??stop;
+    const ids=new Set();
+    // Include changes to old records even when the assignment itself is old.
+    const remember=e=>{
+      const id=e.type==='memory.added'?e.payload.task_id:e.type.startsWith('task.')?e.payload.id:null;
+      if(id)ids.add(id);
+    };
+    if(recent){
+      const rows=this.db.prepare("SELECT type,payload FROM events WHERE type='memory.added' OR type GLOB 'task.*' ORDER BY id DESC LIMIT 320").all();
+      for(const r of rows){remember({type:r.type,payload:JSON.parse(r.payload)});if(ids.size===40)break;}
+      if(ids.size<40)for(const r of this.db.prepare('SELECT id FROM tasks ORDER BY updated_at DESC,rowid DESC LIMIT 40').all()){
+        ids.add(r.id);if(ids.size===40)break;
+      }
+    }else for(const event of events)remember(event);
+    const tasks=[...ids].map(id=>this.getTask(id)).filter(Boolean).map(t=>({...t,memory:this.journal.summary(t)}));
+    const data={key:version,cursor,until:stop,more:cursor<stop,reset,teamVersion:2,tasks,events,
+      total:this.db.prepare('SELECT count(*) AS n FROM tasks').get().n};
+    if(recent)data.tasks.reverse();
+    if(reset||events.some(e=>e.type.startsWith('agent.')||e.type.startsWith('task.')||e.type==='memory.added')){
+      data.agents=this.listAgents();
+      const me=data.agents.find(a=>a.name==='桌面用户'&&a.harness==='agentrelay-desktop');
+      data.todo=me?this.db.prepare("SELECT count(*) AS n FROM tasks WHERE (to_agent=? AND status IN ('assigned','accepted','in_progress','rework')) OR (from_agent=? AND status='delivered')").get(me.id,me.id).n:0;
+    }
+    if(full&&(reset||events.some(e=>e.type.startsWith('claim.'))))data.claims=this.listClaims();
+    if(full&&(reset||events.some(e=>e.type.startsWith('decision.'))))data.decisions=this.listDecisions();
+    return data;
   }
 
   snapshot() {

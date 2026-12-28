@@ -174,6 +174,13 @@ class Pickup extends EventEmitter{
     }
     catch(e){throw Error(errors[e.message]||errors.unknown);}
   }
+  describe(j,t={}){
+    const {driver,round,session,model,updated}=j;
+    const state=final(t)?'closed':t.status==='delivered'?'delivered':
+      t.status==='rework'&&j.state==='delivered'?(j.resume?'queued':'stopped'):j.state;
+    const problem=state==='failed'?(errors[j.error]||errors.unknown):'';
+    return {state,driver,round,session,model,updated,problem,resume:j.resume};
+  }
   async decorate(data){
     const ctx=this.context;
     const available=!!ctx&&!ctx.problem;
@@ -184,11 +191,7 @@ class Pickup extends EventEmitter{
     const tasks=data.tasks.map(t=>{
       const j=ctx.jobs.get(t.id);
       if(!j||!matches(j,t))return t;
-      const {driver,round,session,model,updated}=j;
-      const state=final(t)?'closed':t.status==='delivered'?'delivered':
-        t.status==='rework'&&j.state==='delivered'?(j.resume?'queued':'stopped'):j.state;
-      const problem=state==='failed'?(errors[j.error]||errors.unknown):'';
-      return {...t,pickup:{state,driver,round,session,model,updated,problem,resume:j.resume}};
+      return {...t,pickup:this.describe(j,t)};
     });
     return {...data,auto,tasks};
   }
@@ -312,6 +315,9 @@ class Pickup extends EventEmitter{
   }
   async scan(ctx){
     if(this.context!==ctx||ctx.scanning||ctx.problem)return;
+    if(!ctx.arms.size&&![...ctx.jobs.values()].some(j=>!['closed','stopped','failed'].includes(j.state))){
+      ctx.dirty=false;return;
+    }
     ctx.scanning=true;ctx.dirty=false;
     try{
       const data=await this.hub.snapshot(ctx.cursor);

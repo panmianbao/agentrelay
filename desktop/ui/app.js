@@ -8,6 +8,7 @@ const nav={
 const empty=()=>({tasks:[],agents:[],events:[],claims:[],decisions:[]});
 let live=empty(), names=new Map(), me, state={phase:'starting'}, page='home';
 let filter='', term='', pageNo=0, directory, generation=0, syncError='';
+let readFull=false;
 let loading=true, inFlight=false, pending=false, editing=false, detailId, toastTimer, syncDone;
 let example, replay, player, demoBusy=false, demoError='', configuration=0;
 const limit=40;
@@ -41,7 +42,7 @@ function problem(err) {
 }
 function shell() {
   const active=page==='history'?'events':page;
-  const todo=mine().length;
+  const todo=live.todo??mine().length;
   $('nav').innerHTML=Object.entries(nav).map(([key,[label,ico]])=>
     (key==='home'||key==='events'?'<small>'+(key==='home'?'常用':'更多工具')+'</small>':'')+
     '<button type="button" data-act="go" data-value="'+key+'"'+(active===key?' aria-current="page"':'')+'>'+
@@ -425,10 +426,15 @@ function go(next,mode='',search='') {
   player=null;
   if ($('modal').open) $('modal').close();
   page=next;
+  readFull=WorkspaceUpdates.fullPage(page);
   filter=mode;
   term=search;
   pageNo=0;
   $('body').scrollTop=0;
+  if(relay.feed&&ready()&&live.feed?.full!==readFull){
+    if(readFull)loading=true;
+    sync();
+  }
   draw();
 }
 async function runDemo() {
@@ -458,14 +464,18 @@ async function sync() {
       pending=false;
       const epoch=generation;
       try {
-        const data=await relay.snapshot(live.events.at(-1)?.id || 0);
+        const req=WorkspaceUpdates.state(live,readFull||WorkspaceUpdates.fullPage(page),page==='team'?teams.currentId():'');
+        const data=relay.feed?await relay.feed(req):await relay.snapshot(live.events.at(-1)?.id || 0);
         if (epoch!==generation) continue;
+        if(data.unchanged&&!loading&&!syncError)continue;
         const wasLoading=loading;
         loading=false;
         syncError='';
         const current=detailId && live.tasks.find(t=>t.id===detailId);
-        live={...data,events:live.events.concat(data.events)};
-        for (const e of data.events) {
+        if(data.reset)memorySearch.clear();
+        live=relay.feed?WorkspaceUpdates.apply(live,data,req):{...data,events:live.events.concat(data.events)};
+        const changed=data.events||[];
+        for (const e of live.feed&&!live.feed.full?[]:changed) {
           if (e.type!=='memory.added' && e.type!=='task.delivered') continue;
           const p=e.payload, id=p.task_id || p.id;
           const text=[p.author,p.text,p.next_step,p.result?.summary,p.result?.verification].join(' ');
@@ -481,8 +491,8 @@ async function sync() {
           if (page==='team') teams.update();
           if (page==='home') updateHome();
         }
-        if ($('modal').open && current && (data.events.some(e=>e.payload.id===current.id || e.payload.task_id===current.id) ||
-            JSON.stringify(current.pickup)!==JSON.stringify(data.tasks.find(t=>t.id===current.id)?.pickup))) {
+        if ($('modal').open && current && (changed.some(e=>e.payload.id===current.id || e.payload.task_id===current.id) ||
+            JSON.stringify(current.pickup)!==JSON.stringify(live.tasks.find(t=>t.id===current.id)?.pickup))) {
           detail(current.id,true);
         }
       } catch (err) {
@@ -502,6 +512,7 @@ function status(next) {
   generation++;
   loading=true;
   syncError='';
+  readFull=WorkspaceUpdates.fullPage(page);
   live=empty(); names.clear(); memorySearch.clear(); me=null; replay=null;
   if ($('modal').open) $('modal').close();
   if (page==='history') {player?.stop();player=null;page='events';}
@@ -560,6 +571,12 @@ async function act(action,data) {
   } finally {if (btn) btn.disabled=false; editing=false;}
 }
 async function click(key,value) {
+  if(relay.feed&&['detail','memory','change','claim'].includes(key)&&!live.feed?.full){
+    const epoch=generation;
+    readFull=true;
+    await sync();
+    if(epoch!==generation||!live.feed?.full)return;
+  }
   if(key==='try-project'||key==='sample-back'){
     example=null;demoError='';SampleView.choose(0);go('demo');
     if(key==='sample-back')return;

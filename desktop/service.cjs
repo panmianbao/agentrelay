@@ -122,6 +122,7 @@ async function api(port, token, path, body) {
     body: body === undefined ? undefined : JSON.stringify(body),
     signal: AbortSignal.timeout(5500),
   });
+  if(res.status===404&&path.startsWith('feed?'))throw Error('legacy-feed');
   if (res.status === 401) throw new Error('工作区令牌已变更，请重新连接。');
   if (!res.ok && path.endsWith('/memory')) {
     if (res.status===404) throw new Error('当前服务版本较早，请升级服务后再补充记录。');
@@ -312,6 +313,33 @@ class Workspace extends EventEmitter {
         ? '无法验证本机看板，检查数据目录后重试。'
         : '端口 ' + port + ' 已被占用。请选用已有 Hub 的数据目录，或在设置中更换端口。');
     }
+  }
+  async feed({key='',after=0,full=false}={}){
+    const read=this.connection();
+    const query=(cursor,version,until)=>read('feed?after='+cursor+'&key='+encodeURIComponent(version)+
+      (full?'&full=1':'')+(until==null?'':'&until='+until));
+    let page;
+    try{page=await query(after,key);}
+    catch(err){
+      if(err.message!=='legacy-feed')throw err;
+      // Existing external Hubs do not understand the new endpoint.
+      return {...await this.snapshot(0),reset:true,cursor:0,key:'legacy',legacy:true};
+    }
+    if(page.unchanged)return page;
+    const events=[],tasks=new Map(),result={reset:page.reset,key:page.key,teamVersion:page.teamVersion};
+    const stop=page.until;
+    for(;;){
+      if(page.key!==result.key||!Number.isSafeInteger(page.cursor)||page.cursor>stop||page.more&&!page.events?.length)
+        throw Error('同步位置无效，请重新连接。');
+      for(const field of ['total','todo','claims','decisions','agents'])if(page[field]!==undefined)result[field]=page[field];
+      for(const t of page.tasks)tasks.set(t.id,t);
+      events.push(...page.events);
+      if(!page.more)break;
+      const prev=page.cursor;
+      page=await query(prev,page.key,stop);
+      if(page.reset||!(page.cursor>prev))throw Error('工作区已变化，请重新连接。');
+    }
+    return {...result,cursor:page.cursor,events,tasks:[...tasks.values()]};
   }
   async snapshot(cursor) {
     if (!this.token) throw new Error('请先连接本机服务。');

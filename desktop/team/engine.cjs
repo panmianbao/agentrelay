@@ -82,12 +82,12 @@ class Team extends EventEmitter{
     this.catalog=catalog;
     return {catalog,prefs:settings(catalog,ctx.prefs)};
   }
-  decorate(data){
+  decorate(data,{project,overview}={}){
     const ctx=this.ctx;
     if(ctx&&Array.isArray(data.tasks))ctx.completed(data.tasks);
     const channels=data.auto?.channels||this.pickup.channels?.status();
-    const projects=ctx?[...ctx.jobs.values()].sort((a,b)=>b.updated.localeCompare(a.updated)).map(job=>({
-      ...summary(job),usage:usage(job,channels),adjusted:!!job.initialPlan,supplements:ctx.supplements(job),
+    const projects=ctx?[...ctx.jobs.values()].sort((a,b)=>b.updated.localeCompare(a.updated)).map(job=>overview&&job.id!==project?overview(job):({
+      ...(overview&&[job.root,...job.steps].some(s=>s.passes>0)?{proof:ctx.evidence(job.id)}:{}),...summary(job),usage:usage(job,channels),adjusted:!!job.initialPlan,supplements:ctx.supplements(job),
       location:job.stage==='done'||job.root.phase==='verified'?ctx.dest.folder(job,this.output):undefined
     })):[];
     return {...data,team:{projects,busy:this.active?.job.id,channels:data.auto?.channels,problem:!ctx||ctx.broken?messages.storage:
@@ -191,7 +191,7 @@ class Team extends EventEmitter{
       if(action==='preferences'){
         ctx.preferences(options);return options;
       }
-      const state=await this.hub.snapshot(Number.MAX_SAFE_INTEGER);
+      const state=await (this.hub.feed?this.hub.feed():this.hub.snapshot(Number.MAX_SAFE_INTEGER));
       if(ctx!==this.ctx)throw Error(messages.changed);
       if(state.teamVersion!==2)throw Error('请先升级本机服务。');
       // Bind this run to the current consent. A reconnect cannot silently

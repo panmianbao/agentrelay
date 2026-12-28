@@ -1015,3 +1015,42 @@ test('selected sources prevent a restricted handoff and never silently replace a
   const blocked=await z.run({strictTeam:true,leader:'codex',members:['codex','opencode']});
   assert.notEqual(blocked.stage,'done');assert.equal(blocked.steps[0].owner,'opencode');
 });
+
+test('workspace feed only sends the opened document and joins cursor updates without duplicate history',testOptions,async t=>{
+  const {WorkFeed}=require('../desktop/team/board.cjs');
+  const ui=require('../desktop/ui/updates.js');
+  const s=await setup(t);
+  const feed=new WorkFeed(s.hub,s.pickup,s.team);
+  const j=await s.run({leader:'codex',members:['codex'],mode:'direct'});
+  let view={};
+  async function sync(full=false,project=''){
+    const req=ui.state(view,full,project);
+    const data=await feed.read(req);
+    view=ui.apply(view,data,req);
+    return data;
+  }
+  const first=await sync();
+  assert.ok(view.team.projects[0].compact);
+  assert.doesNotMatch(JSON.stringify(view.team),/五人去图书馆/);
+  assert.equal(view.events.length,0);assert.ok(first.reset);
+  assert.deepEqual(await sync(),{unchanged:true});
+  await sync(false,j.id);
+  assert.equal(view.team.projects[0].result.document,product.document);
+  assert.equal(view.team.projects[0].mode,'direct');
+  await sync(true);
+  const count=view.events.length;
+  const actor=view.agents[0].id;
+  await s.api('tasks/'+j.root.id+'/memory',{agent:actor,kind:'note',text:'后来加了一条备注'});
+  const up=await sync(true);
+  assert.equal(up.tasks.length,1);assert.equal(view.events.length,count+1);
+  assert.equal(view.tasks[0].memory.latest.text,'后来加了一条备注');
+  assert.deepEqual(await sync(true),{unchanged:true});
+  assert.equal(new Set(view.events.map(e=>e.id)).size,count+1);
+  await sync(false);
+  assert.equal(view.events.length,0);
+  await s.hub.open(s.config);
+  view={};await sync(true);
+  const all=await s.hub.snapshot(0);
+  assert.deepEqual(view.events,all.events);assert.equal(view.tasks.length,all.tasks.length);
+  assert.equal(view.team.projects[0].stage,'done');
+});

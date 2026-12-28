@@ -291,3 +291,34 @@ test('REST rejects missing token and client expiry while serving the local board
   assert.equal(notes.filter(n=>n.author==='Worker').length,10);
   assert.equal(view.task.status,'accepted');
 });
+
+test('workspace feed is small at rest, pages by event id, resets across workspaces and includes changed notes', t=>{
+  const {store,from,assign}=setup(t);
+  const ids=Array.from({length:530},(_,n)=>assign('组别 '+n));
+  const first=store.feed({});
+  assert.ok(first.reset);assert.equal(first.total,530);
+  assert.equal(first.tasks.length,40);assert.equal(first.events.length,0);
+  const q={after:first.cursor,key:first.key};
+  const idle=store.feed(q);
+  assert.equal(idle.unchanged,true);assert.ok(JSON.stringify(idle).length<150);
+  store.appendMemory(ids[0],{agent:from,kind:'note',text:'这是新备注'});
+  const diff=store.feed(q);
+  assert.equal(diff.events.length,1);
+  assert.deepEqual(diff.tasks.map(t=>t.id),[ids[0]]);
+  assert.equal(diff.tasks[0].memory.latest.text,'这是新备注');
+  const again=store.feed({after:diff.cursor,key:'unrelated'});
+  assert.ok(again.reset);assert.ok(again.tasks.some(t=>t.id===ids[0]));
+  let packet=store.feed({full:true}),events=packet.events;
+  assert.ok(packet.more);const until=packet.until;
+  assign('多出来的');
+  while(packet.more){
+    packet=store.feed({full:true,key:packet.key,after:packet.cursor,until});
+    events.push(...packet.events);
+  }
+  assert.equal(events.length,until);
+  assert.deepEqual(events.map((v,i)=>v.id===i+1),events.map(()=>true));
+  const next=store.feed({full:true,key:packet.key,after:packet.cursor});
+  assert.equal(next.events.length,1);assert.equal(next.tasks[0].title,'多出来的');
+  assert.ok(store.feed({key:q.key,after:999999}).reset);
+  assert.throws(()=>store.feed({key:q.key,after:NaN}));
+});

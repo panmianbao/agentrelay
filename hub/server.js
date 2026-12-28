@@ -68,6 +68,11 @@ async function serveStatic(res, url) {
 
 // --- API routes -------------------------------------------------------------
 const routes = [
+  ['GET', /^\/api\/feed$/, async (req,res,url)=>{
+    const q=url.searchParams;
+    send(res,200,store.feed({key:q.get('key'),after:Number(q.get('after')||0),full:q.get('full')==='1',
+      until:q.has('until')?Number(q.get('until')):undefined}));
+  }],
   ['POST', /^\/api\/agents\/register$/, async (req, res) => {
     const b = await readBody(req);
     if (!b.name) return send(res, 400, { error: 'name is required' });

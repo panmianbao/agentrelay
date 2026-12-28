@@ -134,7 +134,7 @@ function createTeamBoard({current,events,visible,sync,toast,problem,currentPage,
   const manifest=j=>'<details data-open="request" class="crew-extra"><summary>我的原始需求</summary><p class="team-pre">'+esc(j.brief)+'</p></details>';
   function revisions(id,index){
     if(!id)return '';
-    const records=events().filter(e=>e.type==='memory.added'?e.payload.task_id===id:e.payload.id===id&&e.type.startsWith('task.'));
+    const records=(pick()?.proof||events()).filter(e=>e.type==='memory.added'?e.payload.task_id===id:e.payload.id===id&&e.type.startsWith('task.'));
     const changes=records.filter(e=>e.type==='task.rework');
     if(!changes.length)return '';
     const labels={'task.delivered':'交回','task.rework':'退回','task.verified':'通过'};
@@ -229,6 +229,10 @@ function createTeamBoard({current,events,visible,sync,toast,problem,currentPage,
     if(!newProject&&!pick())selected=data.busy||data.projects[0]?.id||'';
     const j=pick();
     last=JSON.stringify(data);
+    if(j?.compact){
+      $('body').innerHTML='<div class="begin" role="status">正在读取这个项目…</div>';
+      sync();return;
+    }
     $('body').innerHTML=title(j?'项目进度':'自动分工',j?'查看正在做的事、需要补充的资料和最终成果。':'提出一个需求，负责人会分配工作、检查并整合。',
       j?button('team-new','新建项目','plus','primary','',!!data.busy):'')+
       (data.problem?'<div class="caution">'+esc(data.problem)+'</div>':'')+
@@ -394,5 +398,5 @@ function createTeamBoard({current,events,visible,sync,toast,problem,currentPage,
     const data=source();
     return (data.problem?'<div class="caution">'+esc(data.problem)+'</div>':'')+setup(true)+'<div id="home-projects"></div>';
   }
-  return {mount,update,act,change,remember,reset,home,show,showOptions,readiness,updateProgress};
+  return {currentId:()=>selected,mount,update,act,change,remember,reset,home,show,showOptions,readiness,updateProgress};
 }
