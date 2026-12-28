@@ -61,21 +61,35 @@ function folderFor(out,job){
   if(path.dirname(dest)!==path.resolve(out))fail('成果路径无效。');
   return dest;
 }
-function verifyExport(out,job){
-  const files=validateFiles(job.product.files),dest=folderFor(out,job);
+function inspectExport(out,job){
+  const files=validateFiles(job.product.files),folder=folderFor(out,job);
   if(!files.length)fail('没有可交付的文件。');
-  checkFolder(out);checkFolder(dest);
-  const base=fs.realpathSync(dest)+path.sep;
-  for(const f of files){
-    const parts=f.name.split('/');
-    const target=path.join(dest,...parts);
-    let parent=dest;
-    for(const dir of parts.slice(0,-1)){parent=path.join(parent,dir);checkFolder(parent);}
-    const stat=fs.lstatSync(target);
-    if(!stat.isFile()||stat.size!==Buffer.byteLength(f.text)||!fs.realpathSync(target).startsWith(base)||
-      hash(fs.readFileSync(target))!==f.sha256)fail('已存在其他内容，未覆盖。');
+  const problem=e=>e.code==='ENOENT'?'missing':'unsafe';
+  let base,error;
+  try{
+    checkFolder(out);checkFolder(folder);
+    base=fs.realpathSync(folder)+path.sep;
+  }catch(e){error=problem(e);}
+  function inspect(f){
+    if(error)return error;
+    try{
+      const parts=f.name.split('/');
+      const target=path.join(folder,...parts);
+      let parent=folder;
+      for(const dir of parts.slice(0,-1)){parent=path.join(parent,dir);checkFolder(parent);}
+      const stat=fs.lstatSync(target);
+      if(!stat.isFile()||stat.isSymbolicLink()||!fs.realpathSync(target).startsWith(base))return 'unsafe';
+      if(stat.size!==Buffer.byteLength(f.text)||hash(fs.readFileSync(target))!==f.sha256)return 'changed';
+      return 'intact';
+    }catch(e){return problem(e);}
   }
-  return dest;
+  const results=files.map(f=>({name:f.name,status:inspect(f)}));
+  return {folder,files:results,ok:results.every(r=>r.status==='intact')};
+}
+function verifyExport(out,job){
+  const result=inspectExport(out,job);
+  if(!result.ok)fail('已存在其他内容，未覆盖。');
+  return result.folder;
 }
 function exportProduct(out,job) {
   const files=validateFiles(job.product.files);
@@ -96,4 +110,4 @@ function exportProduct(out,job) {
   fs.renameSync(staging,dest);
   return verifyExport(out,job);
 }
-module.exports={nameOf,addFile,checkFile,validateFiles,folderFor,checkFolder,exportProduct,verifyExport};
+module.exports={nameOf,addFile,checkFile,validateFiles,folderFor,checkFolder,exportProduct,inspectExport,verifyExport};

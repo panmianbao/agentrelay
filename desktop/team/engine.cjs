@@ -6,7 +6,8 @@ const {errors}=require('../dispatch/queue.cjs');
 const {discover,catalogue,settings}=require('./roster.cjs');
 const {runLocal}=require('./local.cjs');
 const {load,summary,now,newID,running}=require('./store.cjs');
-const {verifyExport,exportProduct}=require('./product.cjs');
+const {verifyExport,inspectExport,exportProduct}=require('./product.cjs');
+const {destinations,localParent}=require('./destinations.cjs');
 const {contract,checkProduct}=require('./acceptance.cjs');
 const {randomUUID}=require('node:crypto');
 const {pipeline}=require('./pipeline.cjs');
@@ -48,7 +49,7 @@ class Team extends EventEmitter{
     this.detach();
     try{
       const request=this.hub.connection(),dir=this.hub.config.dir;
-      this.ctx={...load(this.profile,dir),request,serial:this.hub.serial};
+      this.ctx={...load(this.profile,dir),request,serial:this.hub.serial,dest:destinations(this.profile,dir)};
       this.output=this.ctx.local?join(dir,'成果'):this.defaultOutput;
     }
     catch{this.ctx=null;}
@@ -82,7 +83,8 @@ class Team extends EventEmitter{
     if(ctx&&Array.isArray(data.tasks))ctx.completed(data.tasks);
     const channels=data.auto?.channels||this.pickup.channels?.status();
     const projects=ctx?[...ctx.jobs.values()].sort((a,b)=>b.updated.localeCompare(a.updated)).map(job=>({
-      ...summary(job),usage:usage(job,channels),adjusted:!!job.initialPlan
+      ...summary(job),usage:usage(job,channels),adjusted:!!job.initialPlan,
+      location:job.stage==='done'||job.root.phase==='verified'?ctx.dest.folder(job,this.output):undefined
     })):[];
     return {...data,team:{projects,busy:this.active?.job.id,channels:data.auto?.channels,problem:!ctx||ctx.broken?messages.storage:
       data.teamVersion!==2?'当前服务版本较早，请升级本机服务后再使用自动分工。':ctx.problem}};
@@ -90,17 +92,41 @@ class Team extends EventEmitter{
   folder(id){
     const j=this.require().jobs.get(id);
     if(j?.stage!=='done')throw Error('验收通过后才能打开成果目录。');
-    try{return verifyExport(this.output,j);}
+    try{return verifyExport(this.ctx.dest.resolve(j,this.output),j);}
     catch{throw Error('原文件已移动或内容有变化。可以重新保存一份，原文件会保留。');}
   }
-  async saveCopy(ctx,job){
+  inspect(job){
+    if(!job?.product||!job.root.id||!(job.stage==='done'||job.root.phase==='verified'))throw Error('请先完成总验收。');
+    const {dest}=this.require();
+    try{return inspectExport(dest.resolve(job,this.output),job);}
+    catch(e){
+      return {folder:dest.folder(job,this.output),ok:false,files:job.product.files.map(f=>({
+        name:f.name,status:e.code==='ENOENT'?'missing':'unsafe'
+      }))};
+    }
+  }
+  async saveAs(id,parent){
+    const ctx=this.require();
+    try{parent=localParent(parent);}catch{throw Error('请选择存在且可以访问的本机文件夹，请避开快捷方式或链接。');}
+    return this.saveCopy(ctx,ctx.jobs.get(id),parent);
+  }
+  async saveCopy(ctx,job,parent){
     if(!job?.product||!job.root.id||!['done','failed','paused'].includes(job.stage))throw Error('请先完成总验收。');
+    if(this.saving||this.active?.job===job||this.starting)throw Error('项目正在处理中，请稍后再试。');
+    this.saving=true;
+    try{return await this.recoverFiles(ctx,job,parent);}finally{this.saving=false;}
+  }
+  async recoverFiles(ctx,job,parent){
     const root=(await ctx.request('tasks/'+job.root.id+'/memory?limit=1')).task;
     if(root.status!=='verified'||root.team?.id!==job.id||root.team.slot!==0||root.created_at!==job.root.created||
       root.result?.summary!==job.product.summary||ctx!==this.ctx)throw Error('请先核对项目总记录。');
     if(job.criteria && !checkProduct(job).ok)throw Error('内容已发生变化，请先核对项目记录。');
     const copyId=randomUUID().replaceAll('-','').slice(0,12);
-    try{exportProduct(this.output,{...job,copyId});}catch{throw Error(messages.export);}
+    try{
+      const copy={...job,copyId};
+      exportProduct(parent?localParent(parent):this.output,copy);
+      if(parent)ctx.dest.remember(copy,parent);
+    }catch{throw Error(messages.export);}
     job.copyId=copyId;job.stage='done';job.saved={at:now(),count:job.product.files.length};
     job.message='已另存并核对 '+job.saved.count+' 个文件，原文件保留。';
     job.events.push({ts:now(),text:job.message,slot:0});
@@ -125,13 +151,14 @@ class Team extends EventEmitter{
     const ctx=this.require();
     if(action==='catalog')return this.refresh();
     const existing=ctx.jobs.get(fields.id);
+    if(action==='checkFiles')return this.inspect(existing);
     if(action==='saveCopy')return this.saveCopy(ctx,existing);
     if(action==='pause'){
       if(!existing||existing!==this.active?.job)throw Error('这个项目已经停下来了。');
       this.pause(this.active,'已暂停，保留完成的部分。点击继续就能接着做。');return {id:existing.id};
     }
     if(!['start','resume','preferences','adjust'].includes(action))throw Error('未知项目操作。');
-    if(this.starting||(this.active&&action!=='preferences'))throw Error('还有一个项目正在运行或停止中，请稍后再试。');
+    if(this.starting||this.saving||(this.active&&action!=='preferences'))throw Error('还有一个项目正在运行或保存中，请稍后再试。');
     this.starting=true;
     try{
       const {catalog,prefs}=await this.refresh();

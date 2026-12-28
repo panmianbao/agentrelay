@@ -684,3 +684,64 @@ test('waiting tasks do not prevent the next independent assignment from being re
   assert.equal((await s.run({id:j.id,answer:'五人'},'resume')).stage,'done');
   assert.equal(j.steps[1].round,1);
 });
+
+test('inspect each file and save to a chosen folder after restart, without trusting IPC paths or leaking them into backups',testOptions,async t=>{
+  const s=await setup(t);
+  const j=await s.run(),calls=s.runs.length,original=s.team.folder(j.id);
+  const custom=join(s.profile,'私人目录-不应进入备份-80');
+  await fs.mkdir(custom);
+  const before=await s.team.act('checkFiles',{id:j.id});
+  assert.equal(before.folder,original);
+  assert.deepEqual(before.files,[{name:'工作成果.md',status:'intact'}]);
+  assert.equal(before.ok,true);
+  const file=join(original,'工作成果.md');
+  await fs.rename(file,file+'.moved');
+  const moved=await s.team.act('checkFiles',{id:j.id});
+  assert.equal(moved.ok,false);
+  assert.equal(moved.files[0].status,'missing');
+  await fs.writeFile(file,'保留自己的批注');
+  assert.equal((await s.team.act('checkFiles',{id:j.id})).files[0].status,'changed');
+  await assert.rejects(s.team.act('saveAs',{id:j.id,parent:custom}),/未知/);
+  assert.deepEqual(await fs.readdir(custom),[]);
+  await s.team.saveAs(j.id,custom);
+  const next=s.team.folder(j.id);
+  assert.equal(require('node:path').dirname(next),custom);
+  assert.equal(await fs.readFile(file,'utf8'),'保留自己的批注');
+  assert.equal(await fs.readFile(join(next,'工作成果.md'),'utf8'),product.document);
+  s.team.attach();
+  assert.equal(s.team.folder(j.id),next);
+  assert.equal(s.team.decorate({teamVersion:2}).team.projects[0].location,next);
+  assert.equal((await s.team.act('checkFiles',{id:j.id})).ok,true);
+  assert.equal(s.runs.length,calls);
+  const {createBackup,preview,restore}=require('../desktop/team/backup.cjs');
+  const archive=await createBackup(s.config.dir,s.profile);
+  assert.equal((await fs.readFile(join(archive.dir,'relay.db'))).includes(Buffer.from('私人目录-不应进入备份-80')),false);
+  const copy=await restore(archive.dir,s.profile,await preview(archive.dir));
+  const {verifyExport}=require('../desktop/team/product.cjs');
+  assert.notEqual(verifyExport(join(copy.dir,'成果'),j),next);
+});
+test('a verified project with a blocked output can recover elsewhere and refuses a redirected folder',testOptions,async t=>{
+  const s=await setup(t);
+  const blocker=join(s.profile,'此处无法写入');
+  await fs.writeFile(blocker,'保留');
+  s.team.output=blocker;
+  const j=await s.run(),calls=s.runs.length;
+  assert.equal(j.stage,'failed');
+  assert.equal((await s.team.act('checkFiles',{id:j.id})).ok,false);
+  const destination=join(s.profile,'新目录');
+  await fs.mkdir(destination);
+  await s.team.saveAs(j.id,destination);
+  assert.equal(j.stage,'done');
+  const current=s.team.folder(j.id);
+  await fs.rename(current,current+'-moved');
+  try{await fs.symlink(current+'-moved',current,process.platform==='win32'?'junction':'dir');}
+  catch(e){
+    if(e.code!=='EPERM')throw e;
+    t.diagnostic('This sandbox blocks junctions. Test the other unsafe case, a regular file replacing the folder.');
+    await fs.writeFile(current,'不是成果目录',{flag:'wx'});
+  }
+  assert.equal((await s.team.act('checkFiles',{id:j.id})).files[0].status,'unsafe');
+  assert.throws(()=>s.team.folder(j.id),/重新保存/);
+  assert.equal(await fs.readFile(blocker,'utf8'),'保留');
+  assert.equal(s.runs.length,calls);
+});

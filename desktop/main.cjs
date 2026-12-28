@@ -134,7 +134,7 @@ async function manageArchive(action){
   const serial=hub.serial;
   const check=()=>{
     if(serial!==hub.serial||closing||busy||!win||win.isDestroyed())throw Error('连接有变化，请重新选择。');
-    if(team.active||team.starting||pickup.active.size||[...(pickup.context?.jobs.values()||[])].some(j=>j.state==='queued'))
+    if(team.active||team.starting||team.saving||pickup.active.size||[...(pickup.context?.jobs.values()||[])].some(j=>j.state==='queued'))
       throw Error('请先暂停正在处理的项目，或等自动接单结束后再操作。');
   };
   const choose=async(title,defaultPath,create=false)=>{
@@ -213,7 +213,18 @@ function setupIPC() {
   handle('snapshot',async cursor=>team.decorate(await pickup.decorate(await hub.snapshot(cursor))));
   handle('archive',manageArchive);
   handle('team',async(action,fields)=>{
-    if(archiving&&['start','resume','preferences','saveCopy','adjust'].includes(action))throw Error('请等工作区操作完成。');
+    if(archiving&&['start','resume','preferences','saveCopy','saveAs','adjust'].includes(action))throw Error('请等工作区操作完成。');
+    if(action==='saveAs'){
+      const ctx=team.require(),id=fields?.id,job=ctx.jobs.get(id);
+      if(!job?.product||closing||busy||!win||win.isDestroyed())throw Error('请等内容验收完成。');
+      const previous=job.updated;
+      const result=await dialog.showOpenDialog(win,{title:'选择一处位置保存副本，原来的文件会保留',
+        defaultPath:app.getPath('documents'),properties:['openDirectory','createDirectory']});
+      if(result.canceled)return null;
+      if(archiving||closing||busy||!win||win.isDestroyed()||ctx!==team.require()||ctx.jobs.get(id)!==job||job.updated!==previous)
+        throw Error('项目有变化，请重新选择。');
+      return team.saveAs(id,checkDir(result.filePaths[0]));
+    }
     if(action==='folder'){
       if(await shell.openPath(team.folder(fields?.id)))throw Error('无法打开成果目录，请检查文件是否存在。');
       return true;
