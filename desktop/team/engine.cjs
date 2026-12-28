@@ -11,6 +11,7 @@ const {contract,checkProduct}=require('./acceptance.cjs');
 const {randomUUID}=require('node:crypto');
 const {pipeline}=require('./pipeline.cjs');
 const {automatic}=require('../dispatch/channels.cjs');
+const questions=require('./questions.cjs');
 
 const messages={...errors,
   'local-unavailable':'选中的本地模型未启动，请检查本地服务和模型名称后再继续。',
@@ -148,7 +149,7 @@ class Team extends EventEmitter{
           !existing.plan||existing.steps.some(s=>s.owner===driver&&s.phase!=='verified');
         if(needed)stamps[driver]=this.pickup.permit(driver,{project:true});
       }
-      let job;
+      let job,applyAnswers;
       if(action==='start'){
         if(!validText(fields.brief,10000))throw Error('请用 1 到 10000 个字描述想要的成果。');
         const requirements=Object.fromEntries(['names','columns','numbers'].map(k=>[k,fields.requirements?.[k]??'']));
@@ -157,24 +158,23 @@ class Team extends EventEmitter{
         ctx.preferences(options);
         job={version:1,id:newID(),brief,criteria,requirements,...options,created:now(),stage:'planning',
           steps:[],events:[],turns:[],replies:[],root:{generation:0,owner:options.leader,round:0,passes:0}};
-        ctx.jobs.set(job.id,job);
       }else{
         job=existing;
         if(!['paused','waiting','failed'].includes(job.stage))throw Error('该项目无需继续。');
         if(fields.shorten===true){
           if(job.audit?.mode!=='parts'||job.root.phase!=='reviewing'||job.question)throw Error('当前无需重新整合。');
-          job.shorten=true;
         }
-        if(job.question){
-          if(!validText(fields.answer,2000))throw Error('请先补充缺少的信息，最多 2000 字。');
-          job.replies.push({...job.question,answer:fields.answer.trim(),id:newID()});
-          delete job.question;
-        }
-        job.stage=job.plan?'working':'planning';
+        applyAnswers=questions.answers(job,fields);
       }
-      job.message=job.plan?'正在核对上次的进度…':'负责人正在阅读你的需求…';
       try{
         this.pickup.channels?.reserveProject(job.id,stamps);
+        if(action==='start')ctx.jobs.set(job.id,job);
+        else{
+          applyAnswers();
+          if(fields.shorten===true)job.shorten=true;
+          job.stage=job.plan?'working':'planning';
+        }
+        job.message=job.plan?'正在核对上次的进度…':'负责人正在阅读你的需求…';
         this.save(ctx,job);
       }catch(e){
         this.pickup.channels?.finish(job.id);
@@ -214,7 +214,7 @@ class Team extends EventEmitter{
     }catch(e){
       if(ctx!==this.ctx||controller.signal.aborted||ctx.broken)return;
       controller.abort();
-      if(e.question){job.stage='waiting';job.question=e.question;job.message=e.question.text;}
+      if(e.waiting){job.stage='waiting';job.message=e.waiting;}
       else{job.stage=e.pause?'paused':'failed';job.message=e.pause||textFor(e);}
       try{this.save(ctx,job);}catch{}
     }

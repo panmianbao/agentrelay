@@ -614,3 +614,73 @@ for(const timing of ['child','merge','final','memo','independent','global']){
     await assert.rejects(s.hub.act('memory',{id:root,kind:'change',text:'改为 30 席'}),/已经结束|已结束/);
   });
 }
+
+for(const mode of ['at once','partial','same question','several facts per worker']){
+  test('concurrent missing inputs are grouped and resumed only when ready: '+mode,testOptions,async t=>{
+    const prompts=['请问到场人数是多少？',mode==='same question'?'到场人数是多少?':'在哪里开会？'];
+    const s=await setup(t,async r=>{
+      if(r.role==='worker'){
+        const {task,entries}=await r.call('read_task_memory');
+        if(r.round===1){
+          await r.call('update_task',{action:'accept'});
+          await r.call('update_task',{action:'start'});
+          if(mode==='several facts per worker'&&task.team.slot===1)
+            await r.call('append_task_memory',{kind:'blocker',text:'开会日期？'});
+          return r.call('append_task_memory',{kind:'blocker',text:prompts[task.team.slot-1]});
+        }
+        const answers=entries.filter(e=>e.kind==='note').map(e=>e.text);
+        assert.deepEqual(answers.sort(),(task.team.slot===1?(mode==='several facts per worker'?['周日','五人']:['五人']):
+          mode==='same question'?['五人']:['阅览室']).sort());
+      }
+      return regular(r);
+    });
+    let j=await s.run();
+    assert.equal(j.stage,'waiting');
+    const read=()=>s.team.decorate({tasks:[],teamVersion:2}).team.projects[0].questions;
+    const queries=read();
+    assert.equal(queries.length,mode==='same question'?1:mode==='several facts per worker'?3:2);
+    if(mode==='same question')assert.deepEqual(queries[0].slots,[1,2]);
+    const counts=()=>['opencode','codex'].map(d=>s.runs.filter(x=>x.role==='worker'&&x.driver===d).length);
+    assert.deepEqual(counts(),[1,1]);
+    const all=Object.fromEntries(queries.map(q=>[q.id,q.text.includes('人数')?'五人':q.text.includes('日期')?'周日':'阅览室']));
+    await assert.rejects(s.run({id:j.id,answers:{'not-a-question':'一次错误提交'}},'resume'),/问题|补充/);
+    if(mode==='partial'||mode==='several facts per worker'){
+      const key=queries.find(q=>q.text.includes('人数')).id;
+      j=await s.run({id:j.id,answers:{[key]:all[key]}},'resume');
+      assert.equal(j.stage,'waiting');
+      assert.deepEqual(counts(),[mode==='partial'?2:1,1]);
+      delete all[key];
+      assert.equal(read().some(q=>q.id===key),false);
+      s.team.attach();
+      assert.equal(read().length,Object.keys(all).length);
+    }
+    j=await s.run({id:j.id,answers:all},'resume');
+    assert.equal(j.stage,'done',j.message);
+    assert.deepEqual(counts(),[2,2]);
+    assert.equal(read().length,0);
+    assert.equal(j.turns.length,9);
+  });
+}
+test('waiting tasks do not prevent the next independent assignment from being reviewed',testOptions,async t=>{
+  const s=await setup(t,async r=>{
+    if(r.role==='plan'){
+      await r.call('read_project');
+      const p=plan('codex','codex');
+      p.units.push({...p.units[1],title:'依赖第一步',needs:[1]});
+      return r.call('submit_plan',p);
+    }
+    if(r.role==='worker'){
+      const {task}=await r.call('read_task_memory');
+      if(task.team.slot===1&&r.round===1){
+        await r.call('update_task',{action:'accept'}); await r.call('update_task',{action:'start'});
+        return r.call('append_task_memory',{kind:'blocker',text:'人数？'});
+      }
+    }
+    return regular(r);
+  },async()=>({codex:true}));
+  const j=await s.run();
+  assert.equal(j.stage,'waiting');
+  assert.deepEqual(j.steps.map(step=>step.phase),['waiting','verified','queued']);
+  assert.equal((await s.run({id:j.id,answer:'五人'},'resume')).stage,'done');
+  assert.equal(j.steps[1].round,1);
+});

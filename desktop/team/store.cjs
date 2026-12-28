@@ -7,6 +7,7 @@ const {validatePlan}=require('./decisions.cjs');
 const {providers,available}=require('./roster.cjs');
 const {validateFiles}=require('./product.cjs');
 const {affected,currentPlan}=require('./revisions.cjs');
+const {groups}=require('./questions.cjs');
 
 const projectID=/^team-[a-f0-9]{32}$/;
 const running=j=>['planning','working','reviewing','merging','final','exporting'].includes(j.stage);
@@ -24,6 +25,11 @@ function check(j){
   if(j.plan){
     validatePlan(j.plan,available(j));
     if(j.steps.length!==j.plan.units.length)throw Error('storage');
+  }
+  if(j.questions!==undefined){
+    if(!Array.isArray(j.questions)||j.questions.length>150||new Set(j.questions.map(q=>q.id)).size!==j.questions.length||
+      j.questions.some(q=>!Number.isInteger(q.slot)||q.slot<0||q.slot>j.steps.length||typeof q.text!=='string'||
+        !q.text.trim()||q.text.length>2000||typeof q.id!=='string'||!/^([a-f0-9-]{36}|legacy)$/.test(q.id)))throw Error('storage');
   }
   if(j.changes!==undefined){
     if(!j.plan||!Array.isArray(j.changes)||j.changes.length>50)throw Error('storage');
@@ -187,7 +193,7 @@ function summary(j){
   const plan=currentPlan(j);
   return {id:j.id,brief:j.brief,title:plan?.title||j.brief.slice(0,56),goal:plan?.goal,stage:j.stage,
     updated:j.updated,created:j.created,message:j.message,leader:j.leader,members:j.members,models:j.models,
-    root:j.root.id,review:j.root.review,passes:j.root.passes,question:j.question,round:j.root.round,
+    root:j.root.id,review:j.root.review,passes:j.root.passes,question:j.question,questions:groups(j),round:j.root.round,
     changes:j.changes||[],drafts:j.drafts?.length||0,reviewer:j.reviewer||j.leader,
     requirements:j.requirements,criteria:j.criteria,checks:j.checks,saved:j.saved,contentPassed:j.root.phase==='verified',
     audit:j.audit?.mode==='parts'?{total:j.audit.count,done:j.audit.done.map(({name,start,end,report})=>({name,start,end,report})),

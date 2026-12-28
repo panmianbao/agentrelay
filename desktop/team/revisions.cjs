@@ -1,5 +1,6 @@
 'use strict';
 const {isDeepStrictEqual:same}=require('node:util');
+const questions=require('./questions.cjs');
 
 function affected(units,slot) {
   const selected=new Set();
@@ -59,6 +60,7 @@ async function sync({job:j,request,log,guard}) {
   if(j.product)(j.drafts??=[]).push({before:changes,product:j.product,review:j.root.review});
   j.changes=[...previous,...updates];
   j.revision=changes;
+  questions.revise(j,slots);
   for(const {slot,step} of replacements)j.steps[slot-1]=step;
   for(const key of ['product','audit','checks','saved','shorten'])delete j[key];
   for(const key of ['delivery','review','pending','output'])delete j.root[key];

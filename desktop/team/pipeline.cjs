@@ -8,10 +8,10 @@ const {isDeepStrictEqual:same}=require('node:util');
 const {currentPlan,changesFor,sync}=require('./revisions.cjs');
 const {contract,checkProduct}=require('./acceptance.cjs');
 const {mergeInput,inspect}=require('./inspection.cjs');
+const questions=require('./questions.cjs');
 
 const name=id=>providers[id].name;
 const last=h=>h.material??h.entries.at(-1)?.id;
-const missing=(text,slot=0)=>{throw Object.assign(Error('waiting'),{question:{text,slot}});};
 const pause=message=>{throw Object.assign(Error('paused'),{pause:message});};
 const canSwap=new Set(['quota','free-missing','opencode-running','opencode-offline','opencode-missing',
   'codex-login','codex-missing','local-unavailable','local-output']);
@@ -40,6 +40,7 @@ async function pipeline(env){
 
 async function run({job:j,request,guard,save,log,progress,invoke,output}){
   const leader=j.leader,reviewer=j.reviewer||leader,people=await request('agents');
+  if(questions.waiting(j,0))questions.checkpoint(j);
   j.criteria=contract(j);
   const replies=()=>j.replies.map(({text,answer,slot})=>({question:text,answer,slot}));
   const base=(slot=0)=>({requirement:j.brief,supplements:replies(),criteria:j.criteria,
@@ -48,7 +49,10 @@ async function run({job:j,request,guard,save,log,progress,invoke,output}){
     const round=role==='plan'?1:step.round||1;
     const answer=await invoke({driver:role==='final'?reviewer:leader,role,slot,round,task:step?.id?{id:step.id}:undefined,
       tools:valid=>decision(role,data,valid)});
-    if(answer.question)missing(answer.question,0);
+    if(answer.question){
+      questions.ask(j,{text:answer.question,slot:0});
+      questions.checkpoint(j);
+    }
     return answer;
   };
   if(!j.plan){
@@ -207,8 +211,11 @@ async function run({job:j,request,guard,save,log,progress,invoke,output}){
     if(fresh.task.status==='delivered'){
       s.phase='delivered';log(name(runAs)+' 交回了第 '+slot+' 项，等待负责人核对。',slot);return;
     }
-    const blocker=fresh.entries.findLast(e=>e.id>last(h)&&e.agent_id===h.task.to_agent&&e.kind==='blocker');
-    if(blocker){s.phase='waiting';missing(blocker.text,slot);}
+    const blockers=fresh.entries.filter(e=>e.id>last(h)&&e.agent_id===h.task.to_agent&&e.kind==='blocker');
+    if(blockers.length){
+      for(const b of blockers)questions.ask(j,{text:b.text,slot});
+      s.phase='waiting';save();return;
+    }
     if(failure&&canSwap.has(failure.message)&&runAs!==leader&&['assigned','rework'].includes(fresh.task.status)){
       const reason=name(runAs)+(failure.message==='quota'?' 当前额度不足':' 当前无法接单')+
         '，改由 '+name(leader)+' 单独处理。';
@@ -229,7 +236,7 @@ async function run({job:j,request,guard,save,log,progress,invoke,output}){
       const s=j.steps[i],slot=i+1,u=plan.units[i];
       if(s.phase==='verified')continue;
       pending=true;
-      if(u.needs.some(n=>j.steps[n-1].phase!=='verified')||seen.has(s.owner))continue;
+      if(questions.waiting(j,slot)||u.needs.some(n=>j.steps[n-1].phase!=='verified')||seen.has(s.owner))continue;
       const h=await bind(s,slot);
       if(h.task.status==='verified'||(h.task.status==='rework'&&s.pending)){
         rememberReview(s,slot,h);reviewed=true;break;
@@ -243,7 +250,7 @@ async function run({job:j,request,guard,save,log,progress,invoke,output}){
     }
     if(!pending)break;
     if(reviewed)continue;
-    if(!batch.length)throw Error('changed');
+    if(!batch.length){questions.checkpoint(j);throw Error('changed');}
     progress('working',batch.map(({s,slot})=>name(s.owner)+' 在做第 '+slot+' 项').join('，')+'。');
     const result=await Promise.allSettled(batch.map(({s,slot,h})=>worker(s,slot,h)));
     guard();
