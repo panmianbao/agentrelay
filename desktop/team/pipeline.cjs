@@ -38,11 +38,11 @@ async function pipeline(env){
   }
 }
 
-async function run({job:j,request,guard,save,log,progress,invoke,budget=()=>{},output}){
+async function run({job:j,request,guard,save,log,progress,invoke,budget=()=>{},supplements,output}){
   const leader=j.leader,reviewer=j.reviewer||leader,people=await request('agents');
   if(questions.waiting(j,0))questions.checkpoint(j);
   j.criteria=contract(j);
-  const replies=()=>j.replies.map(({text,answer,slot})=>({question:text,answer,slot}));
+  const replies=()=>supplements?supplements(j):j.replies.map(({text,answer,slot})=>({question:text,answer,slot}));
   const base=(slot=0)=>({requirement:j.brief,supplements:replies(),criteria:j.criteria,
     changes:changesFor(j,slot).map(({id,slot,author,text,affects})=>({id,slot,author,text,affects}))});
   const decisions=async(role,data,step,slot=0)=>{

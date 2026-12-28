@@ -76,6 +76,9 @@
 .adjust-plan,.crew-evidence{display:grid;gap:10px}
 .crew-evidence{padding:16px var(--pad)}
 .crew-evidence .btn{justify-self:start}
+.answer-log article{padding:10px 12px;border-radius:8px;background:var(--wash);font-size:13px}
+.answer-log article+article{margin-top:8px}
+.answer-log p{margin:4px 0}
 .adjust-plan{background:var(--wash);padding:12px 16px;border-radius:12px}
 .adjust-plan label{grid-template-columns:minmax(0,1fr) minmax(160px,33%);align-items:center}
 .adjust-plan p,.adjust-plan select{font-size:13px;line-height:1.45}

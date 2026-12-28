@@ -84,7 +84,7 @@ class Team extends EventEmitter{
     if(ctx&&Array.isArray(data.tasks))ctx.completed(data.tasks);
     const channels=data.auto?.channels||this.pickup.channels?.status();
     const projects=ctx?[...ctx.jobs.values()].sort((a,b)=>b.updated.localeCompare(a.updated)).map(job=>({
-      ...summary(job),usage:usage(job,channels),adjusted:!!job.initialPlan,
+      ...summary(job),usage:usage(job,channels),adjusted:!!job.initialPlan,supplements:ctx.supplements(job),
       location:job.stage==='done'||job.root.phase==='verified'?ctx.dest.folder(job,this.output):undefined
     })):[];
     return {...data,team:{projects,busy:this.active?.job.id,channels:data.auto?.channels,problem:!ctx||ctx.broken?messages.storage:
@@ -252,7 +252,7 @@ class Team extends EventEmitter{
     const invoke=opts=>this.invoke(run,opts,guard,save);
     try{
       const budget=()=>{guard();checkBudget(job,this.pickup.channels?.status());};
-      await pipeline({job,request,guard,save,log,progress,invoke,budget,output:this.output});
+      await pipeline({job,request,guard,save,log,progress,invoke,budget,supplements:ctx.supplements,output:this.output});
       guard();job.stage='done';job.message='全部通过，成果已保存。';
       this.save(ctx,job);
     }catch(e){

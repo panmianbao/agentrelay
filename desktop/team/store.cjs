@@ -8,6 +8,7 @@ const {providers,available}=require('./roster.cjs');
 const {validateFiles}=require('./product.cjs');
 const {affected,currentPlan}=require('./revisions.cjs');
 const {groups}=require('./questions.cjs');
+const {supplementReader}=require('./evidence.cjs');
 
 const projectID=/^team-[a-f0-9]{32}$/;
 const running=j=>['planning','working','reviewing','merging','final','exporting'].includes(j.stage);
@@ -177,7 +178,7 @@ function load(profile,dir){
         }catch{}
       }
     };
-    return {jobs,prefs,save,problem,completed,workspace:identity.id,local:!!identity.output_local,
+    return {jobs,prefs,save,problem,completed,supplements:supplementReader(db),workspace:identity.id,local:!!identity.output_local,
       close(){if(db.isOpen)db.close();},
       find(folder){return collect(db,candidates(folder));},
       recover(records){

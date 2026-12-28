@@ -51,7 +51,8 @@ const TeamGuide=(()=>{
       '<div class="participants"><b>'+esc(picked.length?(one?'1 个工具':picked.map(c=>c.name).join('、')):'还没有选择 AI')+'</b>'+
       '<small>'+esc(note)+'</small></div>'+
       button('team-config',expanded?'收起设置':'调整成员与复核','users','slim')+'</div>'+
-      (missing?'<div class="review-alert" role="alert">'+esc(name(missing))+' 暂不可复核。请先连接它，或在下方明确改选，不会自动改为负责人自查。</div>':'')+
+      (missing?'<div class="review-alert" role="alert">'+(missing===lead?'原复核人已改为负责人。请在下方明确选择由它自查或交给另一位复核。':
+        esc(name(missing))+' 暂不可复核。请先连接它，或在下方明确改选，不会自动改为负责人自查。')+'</div>':'')+
       (risks.length?'<div class="review-alert">'+risks.map(c=>esc(c.name+' · '+c.next)).join('<br>')+'</div>':'')+
       (!ready.length?'<div class="review-alert">未检测到能带队的 AI。可以先免费体验自动分工，也可以连接自己的工具。</div>':'')+
       '<div class="crew-actions">'+expected(options,source.channels,!disabled)+
@@ -167,5 +168,16 @@ const TeamGuide=(()=>{
       (done?'<details class="crew-extra" data-open="report"><summary>查看正文和最后检查的结果</summary><p class="team-pre">'+esc(j.result.document)+'</p>'+
         '<b>核对依据</b><p>'+esc(j.review?.report||j.result.verification)+'</p></details>':'')+'</section>';
   }
-  return {name,roster,form,progress,usage,people,result};
+  function answers(j){
+    if(!j.supplements?.length)return '';
+    return '<details data-open="replies" class="answer-log"><summary>补充过的资料和原提问</summary>'+
+      j.supplements.map(r=>{
+        const from=r.source;
+        return '<article><b>'+(r.slot?'第 '+r.slot+' 项':'整个项目')+' · '+esc(r.question)+'</b>'+
+          '<p class="team-pre">'+esc(r.answer)+'</p>'+
+          (from?'<small>'+esc(from.by)+'　事件 '+from.event+' 提问 · 事件 '+from.replyEvent+' 补充</small> '+
+            button('detail','查看原提问','right','link',from.taskId):'')+'</article>';
+      }).join('')+'</details>';
+  }
+  return {name,roster,form,progress,usage,people,result,answers};
 })();

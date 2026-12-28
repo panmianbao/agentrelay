@@ -827,3 +827,44 @@ test('offline automatic teamwork runs in a separate temporary Hub, proves the re
   for(const f of data.files)assert.equal(require('node:crypto').createHash('sha256').update(await fs.readFile(join(two,f.name))).digest('hex'),f.sha256);
   await assert.rejects(experience(runtime,AbortSignal.abort()),/abort/i);
 });
+
+test('review keeps the original question and answer events after a change, without forwarding private notes or session IDs',testOptions,async t=>{
+  let asked=false,revised=false,original,received;
+  const s=await setup(t,async r=>{
+    if(r.role==='worker'&&!asked){
+      const {task}=await r.call('read_task_memory');
+      if(task.team.slot===1){
+        original=task.id;asked=true;
+        await r.call('update_task',{action:'accept'});
+        await r.call('update_task',{action:'start'});
+        return r.call('append_task_memory',{kind:'blocker',text:'预留几份？'});
+      }
+    }
+    if(r.role==='plan'){await r.call('read_project');return r.call('submit_plan',plan('codex','codex'));}
+    if(r.role==='final'){
+      const v=await r.call('read_project');
+      if(!revised){
+        await s.hub.act('memory',{id:original,kind:'change',text:'再补充一名读者。',request_id:'change-origin'});
+        revised=true;
+      }else received=v;
+      return r.call('review_delivery',pass);
+    }
+    return regular(r);
+  },async()=>({codex:true}));
+  const j=await s.run();
+  assert.equal(j.stage,'waiting');
+  await s.hub.act('memory',{id:original,kind:'memo',text:'不外发的个人批注',request_id:'private-origin'});
+  await s.run({id:j.id,answer:'预留三份。'},'resume');
+  assert.equal(j.stage,'done',j.message);
+  const entries=(await s.api('tasks/'+original+'/memory')).entries;
+  const b=entries.find(e=>e.kind==='blocker'),a=entries.find(e=>e.text==='预留三份。');
+  assert.notEqual(original,j.steps[0].id);
+  assert.deepEqual(received.supplements[0].source,{taskId:original,generation:0,assignment:entries[0].id,assignedAt:entries[0].ts,
+    event:b.id,at:b.ts,by:b.author,replyEvent:a.id,repliedAt:a.ts});
+  assert.doesNotMatch(JSON.stringify(received),/不外发的个人批注|session-/);
+  assert.equal(received.approved[0].workerRuns.tool,'codex');
+  assert.equal(received.approved[1].workerRuns.tool,'codex');
+  assert.notEqual(received.approved[0].workerRuns.sessions[0],received.approved[1].workerRuns.sessions[0]);
+  s.team.attach();
+  assert.deepEqual(s.team.decorate({teamVersion:2}).team.projects[0].supplements,received.supplements);
+});

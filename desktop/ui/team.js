@@ -206,7 +206,7 @@ function createTeamBoard({current,events,visible,sync,toast,problem,currentPage,
         j.changes.map(x=>'<p><b>'+esc(x.author)+' · 影响第 '+esc(x.affects.join('、'))+' 项</b><br>'+esc(x.text)+'</p>').join('')+'</details>':'')+
       (!done&&j.root&&j.stage!=='exporting'&&!j.contentPassed?button('change','调整整个项目的要求','note','link',j.root):'')+'</section>'+
       TeamGuide.result(j,checksById.get(j.id),busy)+
-      '<section class="panel crew-evidence">'+checks(j)+manifest(j)+TeamGuide.people(j)+
+      '<section class="panel crew-evidence">'+checks(j)+manifest(j)+TeamGuide.answers(j)+TeamGuide.people(j)+
       (done?button('team-edition','按原要求新建一版','plus','link',j.id,busy||!!source().busy):'')+'</section>'+
       (j.steps.length?'<section class="panel">'+cap('大家在做什么','<b class="crew-count">'+n+' / '+j.steps.length+' 项已通过'+(total?'　退回修改 '+total+' 次':'')+'</b>')+
         j.steps.map((s,i)=>line(s,i,j)).join('')+'</section>':'')+
