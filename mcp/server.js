@@ -52,7 +52,7 @@ const wrap = (fn) => async (args) => {
   try { return ok(await fn(args)); } catch (err) { return fail(err); }
 };
 
-const server = new McpServer({ name: 'agentrelay', version: '0.8.0' });
+const server = new McpServer({ name: 'agentrelay', version: '0.9.0' });
 // A dedicated connector may be restricted to one existing handoff. This
 // reduces exposed context; local processes still share the workspace trust.
 const scope=process.env.RELAY_TASK_ID;
