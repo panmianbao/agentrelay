@@ -20,13 +20,15 @@ function directory(profile,dir){
   return join(profile,'teams',key);
 }
 function check(j){
+  const blank=['draft','cancelled'].includes(j?.stage)&&j?.leader===''&&j.reviewer===''&&j.members?.length===0&&
+    !j.plan&&!j.root?.id&&!j.turns?.length&&!j.steps?.length&&!j.sources?.length&&!j.product&&j.root?.owner==='';
   if(j?.version!==1||!projectID.test(j.id)||!Array.isArray(j.members)||
-    !j.members.includes(j.leader)||(j.reviewer&&!j.members.includes(j.reviewer))||!j.members.every(x=>Object.hasOwn(providers,x))||
+    (!blank&&!j.members.includes(j.leader))||(j.reviewer&&!j.members.includes(j.reviewer))||!j.members.every(x=>Object.hasOwn(providers,x))||
     !Array.isArray(j.steps)||!Array.isArray(j.events)||!Array.isArray(j.replies)||!Array.isArray(j.turns)||
     !j.brief||typeof j.brief!=='string'||j.brief.length>10000)throw Error('storage');
   validateSaved(j);
   if(j.limit!==undefined&&(!Number.isInteger(j.limit)||j.limit<1||j.limit>120))throw Error('storage');
-  if(j.mode==='direct'&&(j.members.length!==1||j.leader!==j.reviewer||j.steps.length))throw Error('storage');
+  if(!blank&&j.mode==='direct'&&(j.members.length!==1||j.leader!==j.reviewer||j.steps.length))throw Error('storage');
   if(j.plan){
     if(j.mode==='direct'){
       if(!Array.isArray(j.plan.units)||j.plan.units.length||typeof j.plan.title!=='string'||typeof j.plan.goal!=='string')throw Error('storage');
@@ -51,7 +53,7 @@ function check(j){
   }
   for(const s of [j.root,...j.steps]){
     if(!s||!Number.isInteger(s.generation)||s.generation<0||s.generation>99||
-       (s.id&&!/^task-[a-z0-9-]{1,60}$/.test(s.id))||!j.members.includes(s.owner))throw Error('storage');
+       (s.id&&!/^task-[a-z0-9-]{1,60}$/.test(s.id))||(!blank&&!j.members.includes(s.owner)))throw Error('storage');
   }
   if(j.product)validateFiles(j.product.files);
   if(j.stage==='done'&&(!j.product?.files?.length||!j.plan||!j.root?.id))throw Error('storage');
@@ -210,7 +212,7 @@ function summary(j){
     return {driver,roles:[...new Set(turns.map(t=>t.role))],models:[...new Set(turns.map(t=>t.model).filter(Boolean))]};
   }).filter(t=>t.roles.length);
   return {...describe(j),id:j.id,mode:j.mode||'team',limit:j.limit,archived:!!j.archived,brief:j.brief,title:plan?.title||j.brief.slice(0,56),goal:plan?.goal,stage:j.stage,
-    updated:j.updated,created:j.created,message:j.message,leader:j.leader,members:j.members,models:j.models,
+    updated:j.updated,created:j.created,queuedAt:j.queuedAt,message:j.message,leader:j.leader,members:j.members,models:j.models,
     root:j.root.id,review:j.root.review,passes:j.root.passes,question:j.question,questions:groups(j),round:j.root.round,
     changes:j.changes||[],drafts:j.drafts?.length||0,reviewer:j.reviewer||j.leader,tools,
     requirements:j.requirements,criteria:j.criteria,checks:j.checks,saved:j.saved,contentPassed:j.root.phase==='verified',

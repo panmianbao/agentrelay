@@ -10,7 +10,7 @@ function limitFor(n){
 function prepareProject(ctx,fields,options){
   const mode=fields.mode??'team';
   if(!['team','direct'].includes(mode))throw Error('请选择直接做或多人协作。');
-  if(mode==='direct'&&(options.members.length!==1||options.leader!==options.reviewer))
+  if(mode==='direct'&&options.members.length&&(options.members.length!==1||options.leader!==options.reviewer))
     throw Error('直接做只使用一位 AI。如需其他成员或复核，请选择多人协作。');
   const limit=limitFor(fields.limit??(mode==='direct'?1:40));
   if(typeof fields.brief!=='string'||!fields.brief.trim()||fields.brief.length>10000||fields.brief.includes('\0'))
@@ -32,7 +32,7 @@ function prepareProject(ctx,fields,options){
 class Line {
   constructor(team){this.team=team;this.waiting=new Map();}
   add(ctx,j,stamps){
-    j.stage='queued';j.message='已排队，轮到时将按当前授权开始。';
+    j.stage='queued';j.queuedAt=now();j.message='已排队，轮到时将按当前授权开始。';
     this.waiting.set(j.id,{ctx,j,stamps});
     this.team.save(ctx,j);
     this.kick();
@@ -50,7 +50,7 @@ class Line {
         t.pickup.channels?.reserveProject(j.id,stamps);
         j.stage='planning';j.message='已轮到这个项目。';
         t.save(ctx,j);
-        t.begin(ctx,j,stamps);
+        t.begin(ctx,j,stamps,true);
       }catch{
         t.pickup.channels?.finish(j.id);
         if(ctx===t.ctx&&!ctx.broken){

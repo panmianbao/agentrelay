@@ -178,7 +178,8 @@ class Team extends EventEmitter{
       }
       const choice=action==='resume'?existing:fields.leader?fields:prefs;
       if(!choice)throw Error('找不到这个项目。');
-      const options=action==='resume'?null:settings(catalog,choice,true);
+      const blank=action==='draft'&&fields.unassigned===true;
+      const options=action==='resume'?null:blank?{leader:'',members:[],reviewer:'',models:{}}:settings(catalog,choice,true);
       if(action==='draft'){
         const draft=prepareProject(ctx,fields,options);
         draft.stage='draft';draft.message='已存为草稿，尚未发送。';
@@ -238,8 +239,8 @@ class Team extends EventEmitter{
       return {id:job.id};
     }finally{this.starting=false;this.line.kick();}
   }
-  begin(ctx,job,stamps){
-    const run={ctx,job,controller:new AbortController(),turns:0,stamps};
+  begin(ctx,job,stamps,queued=false){
+    const run={ctx,job,queued,controller:new AbortController(),turns:0,stamps};
     this.active=run;
     run.promise=this.run(run).finally(()=>{
       this.pickup.channels?.finish(job.id);
@@ -311,7 +312,7 @@ class Team extends EventEmitter{
       save();
       const suite=tools(valid);
       await this.drivers[driver]({driver,stamp:run.stamps[driver],project:job.id,model:job.models[driver],role,task:task||{id:'task-'+job.id.slice(5,13)},
-        signal,opened,sent,allowLaunch:true,round,home:p.home,runtime:p.runtime,folder:join(this.profile,'isolated'),
+        signal,opened,sent,allowLaunch:!run.queued,round,home:p.home,runtime:p.runtime,folder:join(this.profile,'isolated'),
         executable:driver==='opencode'?p.executable:undefined,effort:role==='worker'?'low':'medium',...suite});
       valid();
       const result=suite.result?.();
@@ -327,6 +328,10 @@ class Team extends EventEmitter{
           turn.localStop=true;
       }
       if(signal.aborted)throw Error('timeout');
+      if(run.queued&&driver==='opencode'&&['opencode-offline','opencode-missing','opencode-running'].includes(e.message)){
+        turn.localStop=!turn.sentAt;
+        throw Object.assign(Error('queue-offline'),{pause:'OpenCode 未连接。为避免自动弹出窗口，已暂停。请连接后点击继续。'});
+      }
       throw e;
     }finally{
       live=false;

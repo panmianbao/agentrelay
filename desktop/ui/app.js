@@ -13,7 +13,7 @@ let loading=true, inFlight=false, pending=false, editing=false, detailId, toastT
 let example, replay, player, demoBusy=false, demoError='', configuration=0;
 const limit=40;
 const ready=()=>state.phase==='ready';
-const teams=createTeamBoard({current:()=>live.team,events:()=>live.events,visible:()=>['team','home','connect'].includes(page)&&ready()&&!loading,
+const teams=createTeamBoard({modal,current:()=>live.team,events:()=>live.events,visible:()=>['team','home','connect'].includes(page)&&ready()&&!loading,
   currentPage:()=>page,openProject:()=>go('team'),sync,toast,problem});
 const projectMember=a=>['agentrelay-lead','agentrelay-worker','agentrelay-review'].includes(a?.harness);
 const who=id=>id==='system'?'系统':names.get(id) || id || '—';
@@ -271,7 +271,7 @@ function settingsPage() {
     '<label>本机端口<div class="port"><code>127.0.0.1</code><input id="port" type="number" min="1024" max="65535" step="1" required value="'+esc(state.port)+'"></div></label>'+
     '<div class="buttons"><button class="btn primary" type="submit" '+(state.phase==='starting'?'disabled':'')+'>'+icon('check',17)+'保存并连接</button>'+
       (!ready()?button('retry','重新连接','refresh','','',state.phase==='starting'):'')+'</div></form>'+
-    '<div class="crew-extra"><h3>备份与恢复</h3><p class="muted">包含任务、共享记录、项目和验收时的文件内容。保留你的现有文件。备份含工作资料，请妥善保管。</p>'+
+    '<div class="crew-extra"><h3>备份与恢复</h3><p class="muted">包含任务、项目、已存草稿、所选资料片段、置顶约定和验收原稿。备份不加密，请保存在可信位置。</p>'+
     '<div class="buttons">'+button('archive','备份整个工作区','archive','slim','backup',!ready())+
     button('archive','从备份恢复','files','slim','restore',state.phase==='starting')+
     button('archive','找回旧项目','refresh','link','recover',!ready())+'</div></div></section>'+
@@ -694,6 +694,7 @@ async function click(key,value) {
       const c=result.counts;
       return modal(value==='backup'?'备份已核对':'已恢复到新工作区',
         '<p>'+c.tasks+' 项任务 · '+c.projects+' 个项目 · '+c.rework+' 条退回记录 · '+c.files+' 个验收文件</p>'+
+        '<p>含 '+(c.drafts||0)+' 份已存草稿 · '+(c.archived||0)+' 个已归档项目 · '+(c.sources||0)+' 份资料片段 · '+(c.pins||0)+' 条置顶约定</p>'+
         (c.unlinked?'<p class="caution">另有 '+c.unlinked+' 个项目缺少旧档案，可在工作区设置中找回。</p>':'')+
         field('存放位置',result.dir,true)+'<p>'+(value==='backup'?'迁移时请复制这个完整文件夹。':
         '原工作区已保留。请到「接入工具」更新各客户端配置。')+'</p>',button('dismiss','知道了','','primary'));
@@ -774,6 +775,7 @@ document.addEventListener('submit',async e=>{
   } catch (err) {problem(err);}
 });
 document.addEventListener('input',e=>{
+  if(page==='home'||page==='team')teams.typed(e.target);
   const form=e.target.form;
   if(form?.dataset.action==='memory') form.elements.request_id.value=crypto.randomUUID();
   if (e.target.id==='search') {term=e.target.value;pageNo=0;results();}

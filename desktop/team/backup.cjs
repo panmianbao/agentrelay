@@ -52,6 +52,11 @@ function describe(db,validate=false){
     if(validate&&(j.id!==row.id||!matching(db,check(j))))throw Error(failed);
     if(running(j))throw Error('还有项目正在处理，请先暂停项目再备份。');
     counts.projects++;
+    // Don't add zero-valued fields to older manifests. Their counts must
+    // continue to match exactly when previewed and restored.
+    const extra={drafts:j.stage==='draft'?1:0,archived:j.archived?1:0,
+      sources:j.sources?.filter(f=>!f.revoked).length,pins:j.pins?.length};
+    for(const [key,n] of Object.entries(extra))if(n)counts[key]=(counts[key]||0)+n;
     if(j.stage==='done'){
       counts.files+=j.product.files.length;
       jobs.push(j);
@@ -138,6 +143,10 @@ async function restore(folder,parent,approved){
 }
 function delta(current,next){
   return [['tasks','任务'],['projects','项目'],['rework','退回记录'],['files','已验收文件'],['events','事件'],['unlinked','待找回项目']]
-    .map(([k,name])=>name+'　'+(current?current[k]:'—')+' → '+next[k]+(current&&next[k]!==current[k]?'（'+(next[k]>current[k]?'+':'')+(next[k]-current[k])+'）':'')).join('\n');
+    .concat([['drafts','草稿'],['archived','已归档'],['sources','资料片段'],['pins','置顶约定']].filter(([k])=>current?.[k]||next[k]))
+    .map(([k,name])=>{
+      const a=current?.[k]||0,b=next[k]||0;
+      return name+'　'+(current?a:'—')+' → '+b+(current&&a!==b?'（'+(b>a?'+':'')+(b-a)+'）':'');
+    }).join('\n');
 }
 module.exports={createBackup,preview,restore,status,delta};

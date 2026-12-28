@@ -1054,3 +1054,51 @@ test('workspace feed only sends the opened document and joins cursor updates wit
   assert.deepEqual(view.events,all.events);assert.equal(view.tasks.length,all.tasks.length);
   assert.equal(view.team.projects[0].stage,'done');
 });
+
+test('restoring a workspace keeps only selected material, pins, archives and offline drafts without granting new consent',testOptions,async t=>{
+  const {createBackup,preview,restore,status,delta}=require('../desktop/team/backup.cjs');
+  const s=await setup(t,async r=>{
+    const proj=await r.call('read_project');
+    assert.equal(proj.materials[0].text,'只保存这行');
+    return r.call('submit_product',product);
+  });
+  const offline=await s.team.act('draft',{brief:'离线时先记下来',unassigned:true,mode:'direct'});
+  const f=join(s.profile,'备忘.md');
+  await fs.writeFile(f,'不要分享这行\n只保存这行');
+  const {handle}=s.team.openMaterial(f);
+  const {token}=await s.team.act('preview',{handle,first:2,last:2});
+  const j=await s.run({leader:'codex',members:['codex'],mode:'direct',sources:[{token,allow:['codex']}]});
+  assert.equal(j.stage,'done',j.message);
+  const pin=await s.team.act('pin',{id:j.id,text:'以后只用两句'});
+  await s.team.act('archive',{id:j.id,value:true});
+  const snapshot=await createBackup(s.config.dir,s.profile);
+  const approved=await preview(snapshot.dir);
+  assert.equal(approved.counts.drafts,1);assert.equal(approved.counts.archived,1);
+  assert.equal(approved.counts.sources,1);assert.equal(approved.counts.pins,1);
+  assert.match(delta(null,approved.counts),/资料片段/);
+  const next=await restore(snapshot.dir,s.profile,approved);
+  assert.deepEqual(status(next.dir),status(s.config.dir));
+  await s.hub.open({dir:next.dir,port:s.config.port});
+  const draft=s.team.ctx.jobs.get(offline.id),restored=s.team.ctx.jobs.get(j.id);
+  assert.equal(draft.stage,'draft');assert.equal(draft.leader,'');
+  assert.equal((await s.team.act('pins'))[0].id,pin.id);
+  assert.ok(restored.archived&&s.team.inspect(restored).ok);
+  assert.doesNotMatch(JSON.stringify(restored),/不要分享这行/);
+  assert.equal(restored.sources[0].text,'只保存这行');
+  await s.team.act('cancel',{id:offline.id});
+  await assert.rejects(s.team.act('resume',{id:offline.id}));
+  assert.equal(s.runs.length,1);
+});
+test('an automatic queue never launches the OpenCode desktop or silently replaces an offline tool',testOptions,async t=>{
+  let allowed;
+  const s=await setup(t,async r=>{
+    allowed=r.allowLaunch;
+    throw Error('opencode-offline');
+  });
+  const {id}=await s.team.act('enqueue',{brief:'写一个标题',leader:'opencode',members:['opencode'],mode:'direct'});
+  const j=s.team.ctx.jobs.get(id);
+  for(let i=0;i<120&&j.stage!=='paused';i++)await delay(30);
+  assert.equal(j.stage,'paused',j.message);
+  assert.match(j.message,/弹出/);assert.equal(allowed,false);assert.equal(s.runs.length,1);
+  assert.ok(j.turns[0].localStop);
+});

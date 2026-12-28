@@ -1,0 +1,61 @@
+/* Everyday controls keep the material, recipient and usage choices together. */
+.daily-bar,.daily-limit,.daily-heading,.file-cut .select-fields,.file-cut .cut-lines,.ref-line,.day-budget,.material-item,.queue-note{display:flex;align-items:center;gap:12px}
+.daily-bar,.day-budget,.queue-note,.ref-line,.daily-heading{justify-content:space-between;flex-wrap:wrap}
+.daily-bar{font-size:13px;gap:7px 14px}
+.mode-pick{border-radius:10px;background:#eaf1f4;padding:3px;display:flex;gap:3px}
+.mode-pick button{padding:5px 12px;min-height:32px;font-weight:550;display:flex;align-items:center;gap:6px;color:var(--soft);border-radius:8px}
+.mode-pick button[aria-pressed=true]{color:#066455;box-shadow:0 1px 3px #18403822;background:white}
+.mode-pick button:hover{color:var(--accent)}
+#mode-tip{flex:1;min-width:140px;color:var(--soft);line-height:1.5}
+.daily-limit{gap:6px;color:var(--soft);margin-left:auto;white-space:nowrap}
+.daily-limit label{font:inherit;color:inherit}
+.daily-limit input{width:66px;padding:4px 6px 4px 10px;min-height:32px;border-radius:8px;color:var(--ink)}
+.brief-helper{flex-wrap:wrap;justify-content:start;gap:4px 12px}
+.brief-helper .buttons{gap:0 7px;flex-wrap:wrap;margin-right:auto}
+.brief-helper .btn.link{font-size:13px;min-height:30px;padding:4px 6px;gap:5px}
+.brief-helper small{font-size:12px}
+.brief-helper .btn[data-act=team-draft]{color:var(--soft)}
+.queue-note,.day-budget,.queue-flag{font-size:13px;color:var(--soft);padding:6px 12px;gap:3px 14px;background:var(--wash);border-radius:9px}
+.day-budget b{color:var(--accent)}
+.queue-flag{padding:12px;color:#215f8f;background:#ecf5ff}
+.crew-track.direct{grid-template-columns:repeat(3,minmax(0,1fr))}
+#team-advanced .strict-team,.file-cut .select-fields label{display:inline-flex;flex-direction:row;align-items:center;gap:7px;font-size:13px;color:var(--ink);cursor:pointer}
+#team-advanced .strict-team input,.file-cut .select-fields input{min-height:16px;height:16px;width:16px;flex-shrink:0;margin:0;accent-color:var(--accent)}
+#chosen-materials:not([hidden]),.daily-pins,.file-cut{display:grid;gap:9px}
+.material-item,.daily-pins article,.blank-pins,.day-brief{background:#f2f9f8;padding:10px 14px;border:1px solid #d2e9e5;border-radius:10px}
+.material-item{gap:6px 12px;flex-wrap:wrap}
+.material-item.invalid{background:#fff6e3;border-color:#edd6a9}
+.material-item.invalid p{color:#8f5410}
+.material-item>div,.ref-line>div{flex:1;min-width:152px;overflow-wrap:anywhere}
+.material-item b{font-size:13px;margin-right:9px}
+.material-item p,.ref-line p,.file-cut p{font-size:13px}
+.daily-pins article p,.day-brief,.ref-line b{white-space:pre-wrap;overflow-wrap:anywhere}
+.sources-panel{padding:16px var(--pad)}
+.sources-panel .between{flex-wrap:wrap;gap:6px}
+.ref-line{background:var(--wash);margin:8px 0;border-radius:9px;padding:12px;font-size:13px}
+.ref-line b{font-weight:550}
+.source-info,.source-info b,.file-cut label{overflow-wrap:anywhere}
+.source-info p{font-size:13px;margin:4px 0 12px}
+.file-cut .select-fields{flex-wrap:wrap;gap:8px;max-height:200px;overflow:auto}
+.file-cut .select-fields label{background:var(--wash);border:1px solid var(--line);padding:7px 10px;border-radius:8px;max-width:100%}
+.file-cut .select-fields label:has(input:checked){color:var(--hover);background:#ecf9f6;border-color:#98cabe}
+.file-cut .cut-lines label{flex:1}
+.material-text{font:14px/1.7 Consolas,"Microsoft YaHei UI",monospace;white-space:pre-wrap;overflow-wrap:anywhere;max-height:32vh;overflow:auto;margin:12px 0 18px;tab-size:5;background:var(--wash);color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:12px}
+.crew-history .daily-heading{padding:10px 14px 6px;gap:5px}
+.crew-history .daily-heading button.btn{width:auto;display:inline-flex;padding:4px;gap:4px;font-size:13px;border:0;min-height:30px}
+.crew-history .daily-heading h3{font-size:15px}
+.history-filters{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;padding:4px 14px 12px;border-bottom:1px solid var(--line)}
+.history-filters input,.history-filters select{min-width:0;min-height:32px;padding:6px 7px;font-size:12.5px;border-radius:8px;line-height:1.35;text-overflow:ellipsis}
+.history-filters input,.history-filters select:last-child{grid-column:span 2}
+.empty-projects{font-size:13px;color:var(--soft);padding:24px 14px;text-align:center}
+@media(max-height:730px),(max-width:1080px){
+ .daily-bar{gap:6px 10px}
+ .mode-pick button{min-height:28px;padding:4px 9px}
+ .brief-helper small{display:none}
+ .brief-helper .buttons{gap:2px}
+ .brief-helper .btn.link{padding:4px}
+}
+@media(max-width:950px){
+ .daily-bar{font-size:12.5px}
+ .source-info b{font-size:13px}
+}

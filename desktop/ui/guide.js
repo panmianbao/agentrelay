@@ -18,7 +18,7 @@ const TeamGuide=(()=>{
       '<p>'+esc(c.next||c.hint)+'</p><small>最近成功　'+(c.lastSuccess?time(c.lastSuccess,'long'):'暂无项目记录')+
       '</small><small class="'+(c.mayCharge?'fee-warning':'')+'">'+esc(c.cost)+'</small></div>';
   }
-  function expected(options,channels,canStart){
+  function expected(options,channels,canStart,direct){
     const has=id=>options?.members?.includes(id);
     const limits=Object.entries(channels||{}).filter(([id,c])=>has(id)&&Number.isInteger(c.remaining));
     const fee=has('dsh')||has('qwenwork');
@@ -28,12 +28,14 @@ const TeamGuide=(()=>{
     if(fee)pieces.push('可能消耗额度或余额');
     if(!pieces.length)pieces.push(options?.members?.length?'使用所选本机模型服务':'选好 AI 后才会发出需求');
     return '<div class="turns-before'+(fee?' bill':'')+'" id="team-estimate">'+
-      '<div><b>预计 7–13 轮</b><span>按 2–5 项分工估算，返工、补充或分段检查会增加轮数。</span></div>'+
+      (direct?'<div><b>预计 1 轮</b><span>本机检查文件，不另请 AI 复核。补充或修改可能再用一轮。</span></div>':
+      '<div><b>预计 7–13 轮</b><span>按 2–5 项分工估算，返工、补充或分段检查会增加轮数。</span></div>')+
       '<p>'+esc(pieces.join(' · '))+'。'+(has('opencode')?'可能打开桌面版。':'')+
       (canStart&&(has('codex')||has('opencode')||fee)?'资料会发给所选工具。':'')+'</p>'+
       (limits.length?'<p>本次授权剩余　'+esc(limits.map(([id,c])=>name(id)+' '+c.remaining+' 轮').join(' · '))+'。不足时先暂停。</p>':'')+'</div>';
   }
-  function form(catalog,options,source,busy,expanded){
+  function form(catalog,options,source,busy,expanded,{direct=false,strictTeam=false}={}){
+    const leadHelp=direct?'工具设置':'调整成员与复核';
     const member=id=>options.members.includes(id),lead=options.leader;
     const ready=catalog.filter(c=>c.ready),available=id=>ready.some(c=>c.id===id);
     const missing=options.pendingReviewer||options.reviewer&&!member(options.reviewer)&&options.reviewer;
@@ -43,25 +45,26 @@ const TeamGuide=(()=>{
     const picked=catalog.filter(c=>member(c.id));
     const one=options.members.length===1;
     const note=missing?'请重新选择复核方式':!lead?'连接后再选择负责人':
-      one?'同一工具分轮执行和检查':options.reviewer===lead?'负责人再检查一轮':name(options.reviewer)+' 复核';
+      direct?'只发给这位 AI':one?'同一工具分轮执行和检查':options.reviewer===lead?'负责人再检查一轮':name(options.reviewer)+' 复核';
     const online=picked.some(c=>!c.local);
     const risks=picked.filter(c=>c.lastIssue&&['quota','free-missing','codex-login'].includes(c.lastIssue));
     return '<div class="lead-row"><label for="team-leader">谁来负责</label><select id="team-leader" aria-label="谁来负责">'+
       (!lead?'<option value="">请选择负责人</option>':'')+opts+'</select>'+
       '<div class="participants"><b>'+esc(picked.length?(one?'1 个工具':picked.map(c=>c.name).join('、')):'还没有选择 AI')+'</b>'+
       '<small>'+esc(note)+'</small></div>'+
-      button('team-config',expanded?'收起设置':'调整成员与复核','users','slim')+'</div>'+
+      button('team-config',expanded?'收起设置':leadHelp,'users','slim')+'</div>'+
       (missing?'<div class="review-alert" role="alert">'+(missing===lead?'原复核人已改为负责人。请在下方明确选择由它自查或交给另一位复核。':
         esc(name(missing))+' 暂不可复核。请先连接它，或在下方明确改选，不会自动改为负责人自查。')+'</div>':'')+
       (risks.length?'<div class="review-alert">'+risks.map(c=>esc(c.name+' · '+c.next)).join('<br>')+'</div>':'')+
       (!ready.length?'<div class="review-alert">未检测到能带队的 AI。可以先免费体验自动分工，也可以连接自己的工具。</div>':'')+
-      '<div class="crew-actions">'+expected(options,source.channels,!disabled)+
-      (source.busy?button('team-open','查看进行中的项目','activity','primary',source.busy):
-        !ready.length?jump('connect','去接入 AI','connect','primary'):
-        button('team-start',busy?'请稍候…':'开始自动分工','play','primary','',disabled||!!source.problem))+'</div>'+
+      '<div class="crew-actions">'+expected(options,source.channels,!disabled,direct)+
+      (!ready.length?jump('connect','去接入 AI','connect','primary'):
+        source.busy?button('team-enqueue','加入排队','clock','primary','',disabled||!!source.problem):
+        button('team-start',busy?'请稍候…':direct?'开始直接做':'开始自动分工','play','primary','',disabled||!!source.problem))+'</div>'+
+      (source.busy?'<div class="queue-note">还有项目在处理，排队后将在空闲时自动开始。'+button('team-open','查看进行中的项目','activity','link',source.busy)+'</div>':'')+
       '<div id="team-advanced"'+(expanded?'':' hidden')+'>'+
-      '<div class="between"><b>允许谁参与</b>'+button('team-scan','重新检测','refresh','link','',busy)+'</div>'+
-      '<div class="crew-list">'+catalog.map(c=>{
+      '<div class="between"><b>'+(direct?'已选工具':'允许谁参与')+'</b>'+button('team-scan','重新检测','refresh','link','',busy)+'</div>'+
+      '<div class="crew-list">'+catalog.filter(c=>!direct||c.id===lead).map(c=>{
         const chosen=c.ready&&member(c.id),first=lead===c.id;
         return '<div class="crew-card'+(chosen?' allowed':'')+(c.ready?'':' off')+'"><label>'+
           '<input type="checkbox" data-team-id="'+esc(c.id)+'"'+(chosen?' checked':'')+(first||!c.ready?' disabled':'')+'>'+
@@ -70,21 +73,24 @@ const TeamGuide=(()=>{
           (c.local&&chosen?'<select data-team-model="'+esc(c.id)+'" aria-label="'+esc(c.name)+' 的模型">'+
             c.models.map(m=>'<option'+(m===options.models[c.id]?' selected':'')+'>'+esc(m)+'</option>').join('')+'</select>':'')+'</div>';
       }).join('')+'</div>'+
-      '<label>最后由谁复核<select id="team-reviewer"'+(!lead?' disabled':'')+'>'+
+      (direct?'':'<label>最后由谁复核<select id="team-reviewer"'+(!lead?' disabled':'')+'>'+
       (missing?'<option value="" disabled selected>请明确选择复核方式</option>':'')+
       ready.filter(c=>member(c.id)).map(c=>'<option value="'+esc(c.id)+'"'+
         (!missing&&options.reviewer===c.id?' selected':'')+'>'+esc(c.name)+(lead===c.id?'（负责人另开一轮检查）':'（指定另一位复核）')+'</option>').join('')+'</select></label>'+
       '<small>'+(one?'想指定另一位复核，请先勾选第二个可用的工具。':'不同工具也可能使用相同模型，角色数不等于模型数。')+'</small>'+
+      (!one?'<label class="strict-team"><input type="checkbox" id="strict-team"'+(strictTeam?' checked':'')+'>需要所选工具都参与。成员缺席时暂停，不自动代做。</label>':''))+
       '<div class="crew-policy">'+icon('shield',17)+'<div>'+
       (online?'所选在线服务会收到任务资料，请勿粘贴密码或密钥。':'只选本地模型时，请确认本机模型服务的设置。')+
       (options.members.some(id=>source.channels?.[id]?.mode==='chat')?' 接班时的工作和验收共用这条聊天，请保持聊天运行。':'')+
       ' 每次向工具发出请求算一轮。只生成文字和文件，不会自动执行程序。</div></div>'+
-      '<div class="between"><div class="buttons">'+button('team-save','记住这组选择','pin','link','',disabled)+
-      '<small>开始时也会保存</small></div>'+button('team-collapse','收起并返回需求','back','slim')+'</div></div>';
+      '<div class="between"><div class="buttons">'+(direct?'':button('team-save','记住这组选择','pin','link','',disabled)+
+      '<small>开始时也会保存</small>')+'</div>'+button('team-collapse','收起并返回需求','back','slim')+'</div></div>';
   }
   const group=j=>j.stage==='done'?'done':held(j)?'waiting':'active';
   const caption={active:'进行中',waiting:'等我补充',done:'已完成'};
   function progress(projects,tab,badge){
+    const drafts=projects.filter(j=>j.stage==='draft'&&!j.archived);
+    projects=projects.filter(j=>!j.archived&&!['draft','cancelled'].includes(j.stage));
     const counts={active:0,waiting:0,done:0};
     const people=new Set();
     let parts=0;
@@ -94,8 +100,8 @@ const TeamGuide=(()=>{
       for(const c of drivers(j))people.add(c.driver);
     }
     const current=tab||(['waiting','active','done'].find(k=>counts[k])||'active');
-    const rows=projects.filter(j=>group(j)===current);
-    return '<div class="between progress-cap"><h2>协作进展</h2><small>'+
+    const rows=projects.filter(j=>group(j)===current).slice(0,8);
+    return '<div class="between progress-cap"><div class="buttons"><h2>协作进展</h2>'+(drafts.length?button('team-open',drafts.length+' 份草稿','note','link',drafts[0].id):'')+'</div><small>'+
       projects.length+' 个项目　·　'+people.size+' 个工具　·　'+parts+' 项分工</small></div>'+
       '<section class="panel projects-panel"><div class="project-tabs" role="group" aria-label="按进展查看项目">'+
       Object.entries(caption).map(([k,text])=>'<button type="button" data-act="team-filter" data-value="'+k+
@@ -107,7 +113,7 @@ const TeamGuide=(()=>{
         return '<button class="team-home project-row" data-act="team-open" data-value="'+esc(j.id)+'">'+
           '<span class="project-symbol '+current+'">'+icon(current==='waiting'?'alert':current==='done'?'done':'activity',21)+'</span>'+
           '<span><b>'+esc(j.title)+'</b><small>'+esc(info)+'</small></span>'+
-          '<span class="project-owner">'+badge(j)+'<small>'+esc(name(j.leader))+' · '+(j.steps.length?n+'/'+j.steps.length+' 项通过':'准备分工')+'</small></span>'+
+          '<span class="project-owner">'+badge(j)+'<small>'+esc(name(j.leader))+' · '+(j.mode==='direct'?'直接做':j.steps.length?n+'/'+j.steps.length+' 项通过':j.stage==='queued'?'排队中':'准备分工')+'</small></span>'+
           '<span class="project-action">'+action+icon('right',16)+'</span></button>';
       }).join(''):'<div class="project-empty">'+icon('branch',23)+'<span>'+
         (projects.length?'暂无“'+caption[current]+'”的项目。':'写下第一个需求后，进度和最终文件会出现在这里。')+'</span></div>')+'</section>';
@@ -122,7 +128,7 @@ const TeamGuide=(()=>{
       u.shortages.map(r=>'<div>'+esc(name(r.driver))+' 至少还需 '+r.needed+' 轮，授权剩 '+r.left+' 轮，差 <b>'+r.short+
         ' 轮</b>。'+(ChannelView.handles(r.driver)?button('channelSetup','调整授权','connect','link',r.driver):'')+'</div>').join('')+
       '<small>进度已保留。你可以先暂停，授权不会自动增加。</small></div>':'';
-    const adjust=u.editable?'<section class="adjust-plan"><b>派发前调整分工</b><p>只修改这份计划，不会调用 AI。调整后按「继续处理」才会开始。</p>'+
+    const adjust=u.editable&&j.mode!=='direct'?'<section class="adjust-plan"><b>派发前调整分工</b><p>只修改这份计划，不会调用 AI。调整后按「继续处理」才会开始。</p>'+
       j.steps.map((s,i)=>'<label><span>'+(i+1)+' · '+esc(s.title)+'</span><select data-owner="'+i+'" aria-label="第 '+(i+1)+' 项交给谁">'+
         j.members.map(id=>'<option value="'+esc(id)+'"'+(s.owner===id?' selected':ChannelView.handles(id)&&!channels?.[id]?.ready?' disabled':'')+'>'+esc(name(id))+'</option>').join('')+
         '</select></label>').join('')+'<div class="buttons">'+
@@ -141,7 +147,7 @@ const TeamGuide=(()=>{
     const list=drivers(j);
     if(!list.length)return '';
     return '<details class="tool-details" data-open="tools"><summary>实际参与的 '+list.length+' 个工具及分工</summary>'+
-      list.map(t=>'<div><strong>'+esc(name(t.driver))+'</strong><span>'+esc(t.roles.map(k=>roles[k]||'工作').join('、'))+'</span>'+
+      list.map(t=>'<div><strong>'+esc(name(t.driver))+'</strong><span>'+esc(t.roles.map(k=>j.mode==='direct'?'直接做':roles[k]||'工作').join('、'))+'</span>'+
       (t.models.length?'<small>工具报告的模型　'+esc(t.models.join('、'))+'</small>':'')+'</div>').join('')+
       '<small>按工具去重统计。同一个工具可以兼任多个角色，多个工具也可能使用同一模型。</small></details>';
   }
