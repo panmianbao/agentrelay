@@ -93,7 +93,7 @@ const failure=value=>{
   if(/MODEL_NOT_FOUND|UNKNOWN_MODEL|UNAVAILABLE_MODEL|MISSING_PROVIDER/i.test(value))return 'dsh-model';
   return 'dsh-turn';
 };
-function rpc(child,{session,cwd,signal,prompt,opened,check}){
+function rpc(child,{session,cwd,signal,prompt,opened,sent,check}){
   return new Promise((resolve,reject)=>{
     let settled=false,content,terminal,awaited=1,closing=false;
     const lines=createInterface({input:child.stdout,crlfDelay:Infinity});
@@ -150,6 +150,7 @@ function rpc(child,{session,cwd,signal,prompt,opened,check}){
           if(check)return shutdown();
           opened({session,model:'DeepSeek Harness · Flash'});
           ask(2,'session/prompt',{sessionId:session,contentBlocks:[{type:'text',text:prompt}]});
+          sent?.();
         }else if(awaited===2){
           if(!msg.result?.messageId)return failed();
           ask(3,'session/wait',{sessionId:session});
@@ -162,7 +163,7 @@ function rpc(child,{session,cwd,signal,prompt,opened,check}){
     ask(1,'initialize',{cwd,provider:account,model,maxTokens:6144,approvalRequests:true});
   });
 }
-async function harnessTurn({folder,prompt,opened,signal,check=false},launch=spawn){
+async function harnessTurn({folder,prompt,opened,sent,signal,check=false},launch=spawn){
   const {node,file}=await findHarness();
   signal.throwIfAborted();
   await fs.mkdir(folder,{recursive:true,mode:0o700});
@@ -184,7 +185,7 @@ async function harnessTurn({folder,prompt,opened,signal,check=false},launch=spaw
     child=launch(node,[file,'--profile','sdk-minimal','--patch',overlay],
       {env,cwd:base,windowsHide:true,stdio:['pipe','pipe','ignore']});
     exit=new Promise(done=>child.once('close',done));
-    const result=await rpc(child,{cwd:base,signal,opened,prompt,check,session:'relay-'+randomUUID()});
+    const result=await rpc(child,{cwd:base,signal,opened,sent,prompt,check,session:'relay-'+randomUUID()});
     if(check){
       const value=await fs.readFile(join(base,'signed'),'utf8').catch(()=>'');
       if(value!=='yes')throw Error(value==='no'?'dsh-login':'dsh-version');

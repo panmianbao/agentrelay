@@ -27,7 +27,7 @@ async function resolveCodex(env=process.env){
   throw Error('codex-missing');
 }
 const isQuota=message=>/rate.limit|usage.limit|quota|额度|限流/i.test(String(message||''));
-async function runCodex({task,call,opened,signal,folder,executable,launch=spawn,
+async function runCodex({task,call,opened,sent,signal,folder,executable,launch=spawn,
   toolset=tools,directions=instructions,prompt,effort='low'}){
   const file=executable||await resolveCodex();
   if(!isAbsolute(file)||!/^codex(\.exe)?$/i.test(basename(file)))throw Error('codex-missing');
@@ -115,6 +115,7 @@ async function runCodex({task,call,opened,signal,folder,executable,launch=spawn,
     thread=t.thread.id;
     opened({session:thread,model:t.model});
     signal.throwIfAborted();
+    sent?.();
     const response=await rpc('turn/start',{threadId:thread,effort,input:[{type:'text',
       text:prompt||'请按接单流程处理任务 '+task.id+'。先读共享记录，完成后交付，信息不全就写明缺什么。',text_elements:[]}]});
     turn=response?.turn?.id;

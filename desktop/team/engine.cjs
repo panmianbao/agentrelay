@@ -12,6 +12,7 @@ const {randomUUID}=require('node:crypto');
 const {pipeline}=require('./pipeline.cjs');
 const {automatic}=require('../dispatch/channels.cjs');
 const questions=require('./questions.cjs');
+const {usage,checkBudget,adjust}=require('./usage.cjs');
 
 const messages={...errors,
   'local-unavailable':'选中的本地模型未启动，请检查本地服务和模型名称后再继续。',
@@ -79,7 +80,10 @@ class Team extends EventEmitter{
   decorate(data){
     const ctx=this.ctx;
     if(ctx&&Array.isArray(data.tasks))ctx.completed(data.tasks);
-    const projects=ctx?[...ctx.jobs.values()].sort((a,b)=>b.updated.localeCompare(a.updated)).map(summary):[];
+    const channels=data.auto?.channels||this.pickup.channels?.status();
+    const projects=ctx?[...ctx.jobs.values()].sort((a,b)=>b.updated.localeCompare(a.updated)).map(job=>({
+      ...summary(job),usage:usage(job,channels),adjusted:!!job.initialPlan
+    })):[];
     return {...data,team:{projects,busy:this.active?.job.id,channels:data.auto?.channels,problem:!ctx||ctx.broken?messages.storage:
       data.teamVersion!==2?'当前服务版本较早，请升级本机服务后再使用自动分工。':ctx.problem}};
   }
@@ -126,11 +130,17 @@ class Team extends EventEmitter{
       if(!existing||existing!==this.active?.job)throw Error('这个项目已经停下来了。');
       this.pause(this.active,'已暂停，保留完成的部分。点击继续就能接着做。');return {id:existing.id};
     }
-    if(!['start','resume','preferences'].includes(action))throw Error('未知项目操作。');
+    if(!['start','resume','preferences','adjust'].includes(action))throw Error('未知项目操作。');
     if(this.starting||(this.active&&action!=='preferences'))throw Error('还有一个项目正在运行或停止中，请稍后再试。');
     this.starting=true;
     try{
       const {catalog,prefs}=await this.refresh();
+      if(action==='adjust'){
+        adjust(existing,fields,catalog);
+        existing.events.push({ts:now(),text:existing.message,slot:0});
+        this.save(ctx,existing);
+        return {id:existing.id};
+      }
       const choice=action==='resume'?existing:fields.leader?fields:prefs;
       if(!choice)throw Error('找不到这个项目。');
       const options=action==='resume'?null:settings(catalog,choice,true);
@@ -171,6 +181,7 @@ class Team extends EventEmitter{
         if(action==='start')ctx.jobs.set(job.id,job);
         else{
           applyAnswers();
+          delete job.budgetHold;
           if(fields.shorten===true)job.shorten=true;
           job.stage=job.plan?'working':'planning';
         }
@@ -208,7 +219,8 @@ class Team extends EventEmitter{
     };
     const invoke=opts=>this.invoke(run,opts,guard,save);
     try{
-      await pipeline({job,request,guard,save,log,progress,invoke,output:this.output});
+      const budget=()=>{guard();checkBudget(job,this.pickup.channels?.status());};
+      await pipeline({job,request,guard,save,log,progress,invoke,budget,output:this.output});
       guard();job.stage='done';job.message='全部通过，成果已保存。';
       this.save(ctx,job);
     }catch(e){
@@ -216,6 +228,7 @@ class Team extends EventEmitter{
       controller.abort();
       if(e.waiting){job.stage='waiting';job.message=e.waiting;}
       else{job.stage=e.pause?'paused':'failed';job.message=e.pause||textFor(e);}
+      if(e.message==='budget')job.events.push({ts:now(),text:job.message,slot:0});
       try{this.save(ctx,job);}catch{}
     }
   }
@@ -234,6 +247,13 @@ class Team extends EventEmitter{
     job.turns.push(turn);
     let live=true;
     const valid=()=>{guard();if(!live||signal.aborted)throw Error('timeout');};
+    const sent=()=>{
+      if(!live||turn.end||turn.sentAt)return;
+      turn.sentAt=now();
+      // A transport can acknowledge from an event handler. Never let a
+      // storage error escape that handler. save() stops the run on failure.
+      try{save();}catch{}
+    };
     const opened=({session,model})=>{
       valid();
       if(!/^[\w-]{5,120}$/.test(session))throw Error('protocol');
@@ -243,7 +263,7 @@ class Team extends EventEmitter{
       save();
       const suite=tools(valid);
       await this.drivers[driver]({driver,stamp:run.stamps[driver],project:job.id,model:job.models[driver],role,task:task||{id:'task-'+job.id.slice(5,13)},
-        signal,opened,allowLaunch:true,round,home:p.home,runtime:p.runtime,folder:join(this.profile,'isolated'),
+        signal,opened,sent,allowLaunch:true,round,home:p.home,runtime:p.runtime,folder:join(this.profile,'isolated'),
         executable:driver==='opencode'?p.executable:undefined,effort:role==='worker'?'low':'medium',...suite});
       valid();
       const result=suite.result?.();
@@ -251,7 +271,13 @@ class Team extends EventEmitter{
       turn.state='completed';
       return result;
     }catch(e){
-      if(!turn.end)turn.state='failed';
+      if(!turn.end){
+        turn.state='failed';
+        if(Object.hasOwn(messages,e.message))turn.code=e.message;
+        if(!turn.sentAt&&['local-length','local-unavailable','channel-limit','channel-offline','turn-size','codex-login','codex-missing',
+          'opencode-missing','opencode-running','free-missing','dsh-login','dsh-version','shift-scope','shift-offline'].includes(e.message))
+          turn.localStop=true;
+      }
       if(signal.aborted)throw Error('timeout');
       throw e;
     }finally{

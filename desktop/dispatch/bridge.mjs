@@ -51,10 +51,10 @@ async function handle(client,dir,job) {
   const s=await client.session.create({query,body:{title,permission}});
   if(!s.data||s.data.title!==title||resolve(s.data.directory).toLowerCase()!==resolve(dir).toLowerCase())return end('opencode-turn');
   const path={id:s.data.id};
-  save(join(dir,'opened.json'),{session:path.id,model:free});
   if(!active(job,dir))return end('cancelled');
   const result=client.session.prompt({query,path,body:{model,parts:[{type:'text',text:job.prompt}]}}).then(r=>({code:
     r.error||!r.data||r.data.info?.error?problem(r.error||r.data?.info?.error):'ok'})).catch(e=>({code:problem(e)}));
+  save(join(dir,'opened.json'),{session:path.id,model:free,submitted:true});
   for(;;){
     const reply=await Promise.race([result,wait(750).then(()=>null)]);
     if(reply)return end(reply.code);

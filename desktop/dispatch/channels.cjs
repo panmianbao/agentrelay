@@ -48,7 +48,7 @@ class Channels{
       const entry=this.get(driver);
       const s=entry?.shift;
       const ready=s?s.ready&&s.calls<40:!!entry&&entry.remaining>0;
-      return [driver,{ready,mode:entry?.mode||'off',remaining:entry?.remaining,
+      return [driver,{ready,mode:entry?.mode||'off',remaining:s?Math.max(0,40-s.calls):entry?.remaining,
         installed:driver==='dsh'?this.dsh:undefined,until:s?.expires,
         busy:this.enabling.has(driver),using:s?.project?'project':s?.tasks.size?'direct':undefined,
         hint:s?(ready?s.tasks.size?'接班聊天用于单独派单，请另开聊天处理项目。':'聊天接班中，可参与一个项目。':'等待聊天接班，邀请两分钟有效。'):
@@ -144,7 +144,7 @@ class Channels{
     if(!entry.shift){entry.remaining--;this.notify();}
     const {role,opened,task,project}=opts;
     let raw;
-    try{raw=await entry.send({prompt,role,opened,signal,task,project});}
+    try{raw=await entry.send({prompt,role,opened,signal,task,project,sent:opts.sent});}
     catch(e){
       if(entry.controller.signal.aborted)throw Error('channel-offline');
       if(!opts.signal.aborted&&['dsh-login','qwen-auth'].includes(e.message))this.disconnect(driver);

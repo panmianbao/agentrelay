@@ -38,7 +38,7 @@ async function pipeline(env){
   }
 }
 
-async function run({job:j,request,guard,save,log,progress,invoke,output}){
+async function run({job:j,request,guard,save,log,progress,invoke,budget=()=>{},output}){
   const leader=j.leader,reviewer=j.reviewer||leader,people=await request('agents');
   if(questions.waiting(j,0))questions.checkpoint(j);
   j.criteria=contract(j);
@@ -64,6 +64,9 @@ async function run({job:j,request,guard,save,log,progress,invoke,output}){
     log(name(leader)+' 制定了 '+j.steps.length+' 项分工。');
   }
   const plan=currentPlan(j),root=j.root;
+  // Before assigning anything, compare the actual plan with each connection.
+  // Existing projects first reconcile durable task states below.
+  if(!root.id)budget();
   async function register(label,harness){
     const old=people.find(p=>p.name===label);
     if(old&&old.harness!==harness)throw Error('changed');
@@ -171,7 +174,7 @@ async function run({job:j,request,guard,save,log,progress,invoke,output}){
     }else if(final&&j.shorten){
       r={verdict:'rework',report:'用户选择缩短后再整合。',changes:'保留要求和全部必备文件，删除冗余内容，尽量将总篇幅缩短一半后重新提交。'};
     }else if(final){
-      r=await inspect({job:j,view,save,progress,review:data=>decisions('final',data,s),
+      r=await inspect({job:j,view,save,progress,review:data=>{budget();return decisions('final',data,s);},
         current:async()=>{
           const fresh=await history(s,slot);
           if(last(fresh)!==last(h)||fresh.task.status!=='delivered')throw Error('changed');
@@ -242,7 +245,7 @@ async function run({job:j,request,guard,save,log,progress,invoke,output}){
         rememberReview(s,slot,h);reviewed=true;break;
       }
       if(h.task.status==='delivered'){
-        await review(s,slot,h);reviewed=true;break;
+        s.phase='delivered';budget();await review(s,slot,h);reviewed=true;break;
       }
       if(s.passes-startPasses[i]>=2)pause('第 '+slot+' 项已连续退回两次。请查看修改意见，再决定是否继续。');
       if(!statuses.includes(h.task.status))throw Error('changed');
@@ -251,6 +254,7 @@ async function run({job:j,request,guard,save,log,progress,invoke,output}){
     if(!pending)break;
     if(reviewed)continue;
     if(!batch.length){questions.checkpoint(j);throw Error('changed');}
+    budget();
     progress('working',batch.map(({s,slot})=>name(s.owner)+' 在做第 '+slot+' 项').join('，')+'。');
     const result=await Promise.allSettled(batch.map(({s,slot,h})=>worker(s,slot,h)));
     guard();
@@ -274,6 +278,8 @@ async function run({job:j,request,guard,save,log,progress,invoke,output}){
       master=await move(root,0,master,'in_progress',lead);
     }
     if(master.task.status==='in_progress'){
+      root.phase='merging';
+      budget();
       root.round++;
       progress('merging',name(leader)+' 正在把已通过的 '+j.steps.length+' 项内容合成完整作品。');
       const product=await decisions('merge',mergeInput(leader,{...base(),plan,approved,notes:shortNotes(master),

@@ -32,7 +32,7 @@ const string=maxLength=>({type:'string',maxLength});
 const required=properties=>({type:'object',properties,required:Object.keys(properties),additionalProperties:false});
 const worker=required({progress:string(1000),summary:string(9000),verification:string(1500),missing:string(400)});
 const files={type:'array',maxItems:12,items:required({name:string(112),text:string(48000)})};
-async function runLocal({driver,model,role,toolset=tools,directions=instructions,call,signal,opened,fetcher=fetch}){
+async function runLocal({driver,model,role,toolset=tools,directions=instructions,call,signal,opened,sent,fetcher=fetch}){
   if(!Object.hasOwn(servers,driver)||!(await models(driver,fetcher)).includes(model))throw Error('local-unavailable');
   signal.throwIfAborted();
   const [host,,endpoint]=servers[driver];
@@ -49,6 +49,8 @@ async function runLocal({driver,model,role,toolset=tools,directions=instructions
   const body=ollama?{model,stream:false,messages,format:schema,options:{temperature:0,num_ctx:16384}}:
     {model,stream:false,messages,temperature:0,response_format:{type:'json_schema',json_schema:{name:'agentrelay',strict:true,schema}}};
   opened({session:'local-'+randomUUID(),model});
+  signal.throwIfAborted();
+  sent?.();
   let answer;
   try{
     const data=await localJson(host+endpoint,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body),signal},fetcher);

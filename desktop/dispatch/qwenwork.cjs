@@ -37,11 +37,12 @@ function qwenClient(config,fetcher=fetch){
       body:body?JSON.stringify(body):undefined});
     return read(response);
   }
-  async function send({prompt,opened,signal}){
+  async function send({prompt,opened,sent,signal}){
     signal.throwIfAborted();
     let session,finished=false,created=false;
     try{
       // POST may have committed even if the network failed before its reply.
+      sent?.();
       const first=await request('/sessions',signal,{app_id:appId,text:prompt,locale:'zh-CN',
         ...(agentId?{agent_id:agentId}:{}),...(mode?{mode}:{})});
       created=true;

@@ -65,7 +65,7 @@ async function ensureBridge({home,bridge,executable,signal,allowLaunch}){
   throw Error('opencode-offline');
 }
 
-async function runOpenCode({runtime,home,task,call,opened,signal,round,allowLaunch,executable,check=false,
+async function runOpenCode({runtime,home,task,call,opened,sent:markSent,signal,round,allowLaunch,executable,check=false,
   directions=instructions,prompt='',toolset=tools,role='worker',
   bridge=join(runtime.root,'desktop','dispatch','bridge.mjs'),prepare=ensureBridge}) {
   await fs.mkdir(home,{recursive:true,mode:0o700});
@@ -90,7 +90,7 @@ async function runOpenCode({runtime,home,task,call,opened,signal,round,allowLaun
       await delay(450,null,{signal});
       if(!sent){
         const session=await read(join(dir,'opened.json'));
-        if(session?.session){opened(session);sent=true;}
+        if(session?.session){if(session.submitted)markSent?.();opened(session);sent=true;}
       }
       const reply=await read(join(dir,'result.json'));
       if(reply) {

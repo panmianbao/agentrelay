@@ -553,3 +553,95 @@ test('temporary DSH JSON-RPC session ignores other sessions and reasoning, rejec
     child.stdout.destroy();child.stdin.destroy();
   }
 });
+
+const teamSummary=(s,j)=>s.team.decorate({tasks:[],teamVersion:2,auto:{channels:s.pickup.channels.status()}}).team.projects.find(x=>x.id===j.id);
+const largePlan=(owner='dsh')=>({title:'五项核对',goal:'逐项交叉检查',units:
+  Array.from({length:5},(_,i)=>({...sample,owner,title:'核对项目 '+(i+1),needs:i?[i]:[]}))});
+const budgetReply=(_driver,prompt)=>{
+  const v=parse(prompt);
+  if(v.available)return largePlan();
+  if(v.task)return work('人数与预留核对完成，共 21 席');
+  return v.delivery||v.product?ok:result;
+};
+for(const action of ['reconnect','combine','reassign']){
+  test('budget check holds a five-unit plan before dispatch and supports '+action,timeout,async t=>{
+    const s=await setup(t,budgetReply);
+    await s.connect('dsh');
+    if(action==='reassign')await s.connect('qwenwork');
+    const j=await s.run('dsh',action==='reassign'?['dsh','qwenwork']:['dsh']);
+    assert.equal(j.stage,'paused',j.message);
+    assert.match(j.message,/差 1 轮/);
+    assert.equal(s.history.length,1);
+    assert.equal((await s.api('tasks')).length,0);
+    const stat=teamSummary(s,j).usage;
+    assert.equal(stat.sent,1);assert.equal(stat.blocked,1);
+    assert.equal(stat.needed,12);
+    assert.deepEqual(stat.byDriver.map(x=>[x.driver,x.needed,x.left]).sort(),action==='reassign'?[['dsh',12,11],['qwenwork',0,12]]:[['dsh',12,11]]);
+    assert.equal(s.pickup.channels.status().dsh.remaining,11);
+    await s.team.act('resume',{id:j.id});await s.team.active?.promise;
+    assert.equal(s.history.length,1);
+    assert.equal(s.pickup.channels.status().dsh.remaining,11);
+    await assert.rejects(s.team.act('adjust',{id:j.id,owners:['codex','dsh','dsh','dsh','dsh']}),/参与|成员/);
+    if(action==='reconnect'){
+      await s.pickup.act('disconnectChannel',{driver:'dsh'});
+      await s.connect('dsh','native',12);
+    }else if(action==='combine'){
+      await s.team.act('adjust',{id:j.id,combine:true});
+      assert.equal(j.steps.length,2);
+      for(let i=1;i<=5;i++)assert.ok(JSON.stringify(j.plan).includes('核对项目 '+i));
+      assert.deepEqual(j.plan.units[1].needs,[1]);
+    }else{
+      await s.team.act('adjust',{id:j.id,owners:['qwenwork','dsh','dsh','dsh','dsh']});
+      assert.equal(j.steps[0].owner,'qwenwork');
+    }
+    assert.equal(s.history.length,1);
+    assert.equal(teamSummary(s,j).usage.shortages.length,0);
+    s.team.attach();
+    await s.team.act('resume',{id:j.id});await s.team.active?.promise;
+    const done=s.team.ctx.jobs.get(j.id);
+    assert.equal(done.stage,'done',done.message);
+    assert.equal(s.history.filter(x=>x.view.available).length,1);
+    assert.equal(s.history.length,action==='combine'?7:13);
+    assert.equal(teamSummary(s,done).usage.needed,0);
+    assert.equal(teamSummary(s,done).usage.sent,s.history.length);
+    if(action==='reassign')assert.equal(s.history.filter(r=>r.driver==='qwenwork').length,1);
+    await assert.rejects(s.team.act('adjust',{id:j.id,combine:true}),/分工|调整/);
+  });
+}
+test('a segmented review checks its full allowance before sending any section',timeout,async t=>{
+  const s=await setup(t,(_driver,prompt)=>{
+    const v=parse(prompt);
+    if(v.available)return plan('dsh','dsh');
+    if(v.task)return work('共 21 席');
+    if(v.delivery||v.product)return ok;
+    return longProduct();
+  });
+  await s.connect('dsh','native',12);
+  await s.connect('qwenwork','native',3);
+  const {id}=await s.team.act('start',{brief:'读书会',leader:'dsh',members:['dsh','qwenwork'],reviewer:'qwenwork'});
+  await s.team.active?.promise;
+  const j=s.team.ctx.jobs.get(id);
+  assert.equal(j.stage,'paused',j.message);
+  assert.equal(teamSummary(s,j).usage.needed,4);
+  assert.equal(s.history.filter(x=>x.driver==='qwenwork').length,0);
+  assert.equal(j.audit.done.length,0);
+  await s.pickup.act('disconnectChannel',{driver:'qwenwork'});
+  await assert.rejects(s.team.act('resume',{id}),/启用|连接|复核/);
+  assert.equal(s.history.length,6);
+  await s.connect('qwenwork','native',12);
+  await s.team.act('resume',{id});await s.team.active?.promise;
+  assert.equal(j.stage,'done',j.message);assert.equal(s.history.length,10);
+  assert.equal(j.turns.filter(t=>t.role==='final'&&t.driver==='qwenwork').length,4);
+});
+
+test('usage separates confirmed dispatch, local refusal and unknown old attempts without inferring a bill',()=>{
+  const {usage}=require('../desktop/team/usage.cjs');
+  const sample={leader:'dsh',members:['dsh','codex'],root:{},steps:[],stage:'paused',budgetStops:1,turns:[
+    {driver:'dsh',state:'completed'}, {driver:'dsh',state:'failed',localStop:true},
+    {driver:'codex',state:'failed',sentAt:'2026-12-26'}, {driver:'codex',state:'interrupted'}
+  ]};
+  const u=usage(sample,{dsh:{mode:'off'}});
+  assert.deepEqual([u.sent,u.completed,u.blocked,u.unknown,u.needed],[2,1,2,1,1]);
+  assert.equal(u.byDriver[1].left,null);
+  assert.deepEqual(u.shortages,[{driver:'dsh',left:0,needed:1,short:1}]);
+});

@@ -213,7 +213,7 @@ function setupIPC() {
   handle('snapshot',async cursor=>team.decorate(await pickup.decorate(await hub.snapshot(cursor))));
   handle('archive',manageArchive);
   handle('team',async(action,fields)=>{
-    if(archiving&&['start','resume','preferences','saveCopy'].includes(action))throw Error('请等工作区操作完成。');
+    if(archiving&&['start','resume','preferences','saveCopy','adjust'].includes(action))throw Error('请等工作区操作完成。');
     if(action==='folder'){
       if(await shell.openPath(team.folder(fields?.id)))throw Error('无法打开成果目录，请检查文件是否存在。');
       return true;

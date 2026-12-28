@@ -110,6 +110,7 @@ class Shift{
   flush(){
     if(!this.waiter||this.waiter.destroyed||!this.pending||this.pending.sent)return;
     this.idle=0;this.pending.sent=true;this.calls++;
+    this.pending.markSent?.();
     const {prompt,role,receipt}=this.pending;
     this.respond({role,receipt,prompt,next:'按 prompt 的格式，将完整结果作为 answer，用同一 code 和这里的 receipt 调用 relay_shift。不要调用其他工具。'});
   }
@@ -118,7 +119,7 @@ class Shift{
     if((this.project&&project!==this.project)||(this.tasks.size&&(project||(!this.tasks.has(taskId)&&this.tasks.size>=3))))
       throw Error('shift-scope');
   }
-  send({prompt,role='worker',signal,opened,project,task}){
+  send({prompt,role='worker',signal,opened,sent:markSent,project,task}){
     signal.throwIfAborted();
     if(!this.ready||this.pending)throw Error('shift-offline');
     this.allows(project,task.id);
@@ -126,7 +127,7 @@ class Shift{
     opened({session:this.id,model:(this.driver==='dsh'?'DeepSeek Harness':'千问办公')+' · 聊天接班'});
     return new Promise((resolve,reject)=>{
       const stop=()=>this.close();
-      this.pending={receipt:randomUUID(),prompt,role,resolve,reject,signal,stop};
+      this.pending={receipt:randomUUID(),prompt,role,resolve,reject,signal,stop,markSent};
       signal.addEventListener('abort',stop,{once:true});
       this.flush();
     });
