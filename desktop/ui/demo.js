@@ -20,7 +20,7 @@ class Player {
     $('body').innerHTML=title(this.example?'协作演示':'历史回放',this.example
       ? '两个模拟客户端通过真实 MCP 完成交接。演示使用临时数据库，不会改写项目文件。'
       : '按时间顺序查看本次打开时的工作区记录。回放只读，不会重新执行任务。',
-    this.example ? button('run','重新运行','refresh') : jump('events','返回事件列表','back',''))+
+    this.example ? button('sample-back','返回分工体验','back')+button('run','重新运行','refresh') : jump('events','返回事件列表','back',''))+
       '<div class="replay"><section class="panel player">'+
       '<div id="scene"></div><div class="transport">'+
       '<input id="scrub" type="range" min="1" max="'+this.events.length+'" value="1" aria-label="回放进度">'+

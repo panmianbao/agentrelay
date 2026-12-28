@@ -6,6 +6,7 @@ const { planCodex, saveCodex } = require('./clients.cjs');
 const { TrayPanel, launchIntent } = require('./tray.cjs');
 const { Pickup } = require('./dispatch/queue.cjs');
 const { Team } = require('./team/engine.cjs');
+const {experience}=require('./team/experience.cjs');
 const archive=require('./team/backup.cjs');
 const { desktopExe } = require('./dispatch/opencode.cjs');
 
@@ -26,6 +27,7 @@ let config = defaults;
 let writingCodex = false, archiving=false;
 const intent=launchIntent(process.argv.slice(1));
 let resume=null, lastDemo=null;
+let walkthrough,exampleJob,exampleAbort;
 const panel=new TrayPanel(createWindow,show);
 
 function publish(channel, value) {
@@ -304,6 +306,25 @@ function setupIPC() {
     resume=state;
     panel.park();
   });
+  handle('experience',async(action)=>{
+    if(closing)throw Error('应用正在退出。');
+    if(action==='save'){
+      const result=walkthrough;
+      if(!result||!win||win.isDestroyed())throw Error('请先完成一次离线体验。');
+      const d=await dialog.showOpenDialog(win,{title:'选择存放读书会样例副本的位置',
+        defaultPath:app.getPath('documents'),properties:['openDirectory','createDirectory']});
+      if(d.canceled||closing||result!==walkthrough)return null;
+      try{return result.save(checkDir(d.filePaths[0]));}
+      catch{throw Error('样例保存失败，请换一个可以写入的本机文件夹。');}
+    }
+    if(action!=='run')throw Error('请选择运行演示或保存样例。');
+    if(exampleJob)return exampleJob;
+    exampleAbort=new AbortController();
+    exampleJob=experience(runtime,exampleAbort.signal).then(result=>{
+      walkthrough=result;return result.data;
+    });
+    try{return await exampleJob;}finally{exampleJob=null;exampleAbort=null;}
+  });
   handle('demo',async()=>{
     if (runningDemo) return runningDemo;
     abortDemo = new AbortController();
@@ -344,8 +365,9 @@ if (intent==='worker' || intent==='probe' || !app.requestSingleInstanceLock({int
     tray?.destroy();
     tray=null;
     abortDemo?.abort();
+    exampleAbort?.abort();
     (async()=>{
-      await Promise.allSettled([runningDemo,busy]);
+      await Promise.allSettled([runningDemo,exampleJob,busy]);
       await team?.close();
       await pickup?.close();
       await hub.close();

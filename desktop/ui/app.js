@@ -386,9 +386,8 @@ function draw() {
       return;
     }
     if (!example) {
-      body.innerHTML=title('协作演示','本机运行，无需 AI 账号。')+
-        (demoError?'<div class="caution">'+esc(demoError)+'</div>':'')+launch()+
-        '<div class="footnote">'+icon('shield',16)+'使用真实的 MCP 通信与模拟交付结果。演示不会改写你的代码。</div>';
+      SampleView.mount(launch);
+      if(demoError)body.insertAdjacentHTML('afterbegin','<div class="caution">'+esc(demoError)+'</div>');
       return;
     }
     player=example;
@@ -421,6 +420,7 @@ function draw() {
 function go(next,mode='',search='') {
   if (!Object.hasOwn(nav,next) && next!=='history') return;
   if(page==='team'||page==='home')teams.remember();
+  SampleView.stop();
   player?.stop();
   player=null;
   if ($('modal').open) $('modal').close();
@@ -560,6 +560,13 @@ async function act(action,data) {
   } finally {if (btn) btn.disabled=false; editing=false;}
 }
 async function click(key,value) {
+  if(key==='try-project'||key==='sample-back'){
+    example=null;demoError='';SampleView.choose(0);go('demo');
+    if(key==='sample-back')return;
+    key='sample-run';
+  }
+  if(key.startsWith('sample-'))return SampleView.act(key,value,{
+    active:()=>page==='demo'&&!example&&!demoBusy,refresh:()=>SampleView.mount(launch),modal});
   if(key==='team-open'){go('team');return teams.show(value);}
   if(key.startsWith('team-'))return teams.act(key,value);
   switch(key) {
@@ -648,7 +655,6 @@ async function click(key,value) {
       exampleIndex:example?.index,dir:page==='settings'?directory:null,port:$('port')?.value
     });
     case 'retry': return relay.retry();
-    case 'try-project': return go('demo');
     case 'run': return runDemo();
     case 'copy': return preview(true);
     case 'client': return selectClient(value);
@@ -774,6 +780,9 @@ document.addEventListener('change',e=>{
   if (e.target.id==='format') selectClient(e.target.value).catch(problem);
 });
 document.addEventListener('keydown',e=>{
+  if(e.key==='Escape'&&page==='demo'&&!example){
+    SampleView.stop();if(!demoBusy&&!$('modal').open)SampleView.mount(launch);
+  }
   if (e.key==='Escape' && player?.timer) player.seek(player.index);
   if (e.ctrlKey && e.key.toLowerCase()==='f' && !$('modal').open && $('search')) {
     e.preventDefault();$('search').focus();$('search').select();

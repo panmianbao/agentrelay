@@ -257,16 +257,18 @@ class Workspace extends EventEmitter {
     this.status('offline');
     await stopChild(child);
   }
-  async open(config) {
+  async open(config,{temporary=false}={}) {
     await this.close();
     const serial = this.serial;
-    const dir = checkDir(config.dir), port = checkPort(config.port);
+    const dir = checkDir(config.dir);
+    let port = temporary ? 0 : checkPort(config.port);
     this.config = { dir, port };
     this.status('starting');
     try {
       const owned = await spawnHub(this.runtime, dir, port);
       if (serial !== this.serial) { await stopChild(owned.child); return this.info(); }
       this.child = owned.child;
+      if (temporary) this.config.port = port = owned.port;
       this.child.once('exit', () => {
         if (serial !== this.serial) return;
         this.child = null;
@@ -275,7 +277,7 @@ class Workspace extends EventEmitter {
       });
     } catch (err) {
       if (serial !== this.serial) return this.info();
-      if (err.code !== 'EADDRINUSE') {
+      if (temporary || err.code !== 'EADDRINUSE') {
         const msg = err.code === 'TIMEOUT' ? '启动超时。' : '无法启动本机服务。';
         return this.status('offline', msg + '请检查数据目录的权限或更换端口。');
       }

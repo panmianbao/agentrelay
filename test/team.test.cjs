@@ -799,3 +799,31 @@ test('summary counts a project, real tools and assignments independently of the 
   assert.deepEqual(projects[0].tools.map(x=>x.driver).sort(),['codex','opencode']);
   assert.deepEqual(projects[0].tools.find(x=>x.driver==='codex').roles.sort(),['final','merge','plan','review','worker']);
 });
+
+test('offline automatic teamwork runs in a separate temporary Hub, proves the rework and saves only a verified example',testOptions,async t=>{
+  const {experience}=require('../desktop/team/experience.cjs');
+  const s=await setup(t);
+  const start=await s.hub.snapshot(0);
+  const before=await fs.readdir(s.profile);
+  const {data,save}=await experience(runtime);
+  assert.deepEqual(await fs.readdir(s.profile),before);
+  const end=await s.hub.snapshot(0);
+  assert.deepEqual(end.events,start.events);
+  assert.equal(s.runs.length,0);
+  assert.equal(s.team.ctx.jobs.size,0);
+  assert.equal(data.trace.length,9);
+  assert.ok(data.trace.every((n,i)=>n>0&&n<=data.events&&(!i||n>data.trace[i-1])));
+  assert.match(data.wrong,/19 席/);
+  assert.match(data.correction,/少算了 2/);
+  assert.match(data.right,/21/);
+  assert.deepEqual(data.rows.at(-1),['总座位','21']);
+  assert.equal(/token\.txt|relay\.db|session|[a-z]:\\\\/i.test(JSON.stringify(data)),false);
+  const one=save(s.profile),two=save(s.profile);
+  assert.notEqual(one,two);
+  const content=await fs.readFile(join(one,'notice.html'),'utf8');
+  assert.ok(content.includes(data.notice));
+  assert.doesNotMatch(content,/<script|https?:|<iframe/i);
+  assert.equal(await fs.readFile(join(two,'seats.csv'),'utf8'),data.rows.map(row=>row.join(',')).join('\r\n')+'\r\n');
+  for(const f of data.files)assert.equal(require('node:crypto').createHash('sha256').update(await fs.readFile(join(two,f.name))).digest('hex'),f.sha256);
+  await assert.rejects(experience(runtime,AbortSignal.abort()),/abort/i);
+});

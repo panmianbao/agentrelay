@@ -13,6 +13,6 @@ contextBridge.exposeInMainWorld('relay', {
   config: invoke('config'), pick: invoke('pick'), settings: invoke('settings'),
   archive: invoke('archive'),
   codex: invoke('codex'), copyHint: invoke('copyHint'),
-  retry: invoke('retry'), demo: invoke('demo'), web: invoke('web'), tray: invoke('tray'),
+  retry: invoke('retry'), demo: invoke('demo'), experience: invoke('experience'), web: invoke('web'), tray: invoke('tray'),
   onStatus: receive('status'), onChanged: receive('changed'), onNavigate: receive('navigate'),
 });
