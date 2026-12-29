@@ -2,11 +2,17 @@
 
 **在一台电脑上，让不同的 AI 工具交接任务。** 通过本地 MCP 接入千问办公、Codex、OpenCode 和 DeepSeek Harness，用 Windows 桌面应用或网页看板查看分工、跟踪文件冲突、回放交付与验收过程。
 
-**Windows x64 · v1.0.0**　[版本说明和复现记录](docs/release-1.0.md) · [下载 v1.0.0 安装包、免安装版和校验值](https://github.com/panmianbao/agentrelay/releases/tag/v1.0.0) · [桌面版指南](docs/desktop.md) · [参赛时的源码](https://github.com/panmianbao/agentrelay/tree/05292025cf924bd518cef4a8ae3e16d6e24240e4)
+**Windows x64 · v1.1.1**　[本版变化](docs/release-1.1.1.md) · [下载 v1.1.1 安装包、免安装版和校验值](https://github.com/panmianbao/agentrelay/releases/tag/v1.1.1) · [桌面版指南](docs/desktop.md) · [参赛时的源码](https://github.com/panmianbao/agentrelay/tree/05292025cf924bd518cef4a8ae3e16d6e24240e4)
 
 安装后打开 **AgentRelay → 首页 → 体验一次自动分工**。免安装版请先完整解压，再运行文件夹里的 `AgentRelay.exe`。两种版本都自带运行环境，内置演示无需 AI 账号。真实协作使用各客户端自己的账号和权限。安装包未签名，请核对校验值。
 
+**v1.1.1 在交付前检查明细和总数。** 收到预算表时，能对照简单的人民币明细、表尾与正文。开始前能看清要交付的文件、选了几行资料、还差几轮。搜索时进度照常刷新，模型提示跟随实际分工。[看六项修复和适用范围](docs/release-1.1.1.md)。
+
+**v1.1.0 可以按阶段选择模型。** 默认自动。也可在需求输入框下或项目处理中打开「AI 设置」，单独调整拆分、执行、检查、整合和总验收，保存为可复用的本机方案。原生 Harness 默认 Flash，使用 V4 Pro 需要主动选择。参见[配置示例](docs/team-projects.md#ai-设置)。
+
 **v1.0.0 可以一键复现两种协作。** 进入「协作演示 → 真实模型记录」查看两款工具如何从 21 席改到 24 席。选择「体验自动分工」则在临时目录跑一遍预设回复的演示。需要指定工具全部参加时，断线会保留原选择，恢复后才能继续。核对总座数时能重算常见两列座位表的明细。
+
+**AI 使用限制**　桌面版按每一步的难度与篇幅调整思考和输出空间。新建项目可设置总轮数和人民币费用上限，费用不足会在发送前暂停。查看[各工具的支持范围与估算方法](docs/team-projects.md#ai-使用限制)。
 
 **v0.9.0 支持选资料、存草稿和排队。** 简短改写选「直接做」，需要核算和复核时选「多人协作」。可以只分享 CSV 的几列、文字中的几行，明确接收人，选择要复用的项目约定。每个项目可单设轮数上限。单击托盘看进度，悬浮球和提醒默认关闭。[查看操作与边界](docs/team-projects.md#选资料和引用约定)。
 
@@ -79,7 +85,7 @@ npm run demo
 ### 第 1 步：安装（约 1 分钟）
 
 ```bash
-# 请先进入解压后的 v1.0.0 源码根目录
+# 请先进入解压后的 v1.1.1 源码根目录
 node --version
 npm ci
 ```
@@ -90,7 +96,7 @@ npm ci
 
 ```bash
 npm test
-# v1.0.0 预期 17 pass / 0 fail，早期快照 0529202 预期 9 pass / 0 fail
+# v1.1.1 预期 17 pass / 0 fail，早期快照 0529202 预期 9 pass / 0 fail
 ```
 
 ### 第 3 步：启动 Hub（常驻，开一个终端）
@@ -99,7 +105,7 @@ npm test
 
 ```powershell
 $env:RELAY_PORT = "18790"
-$env:RELAY_DATA_DIR = Join-Path $env:TEMP "AgentRelay-demo-100"
+$env:RELAY_DATA_DIR = Join-Path $env:TEMP "AgentRelay-demo-110"
 ```
 
 ```bash

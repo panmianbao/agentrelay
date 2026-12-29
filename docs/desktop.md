@@ -1,10 +1,20 @@
 # AgentRelay Windows 桌面版
 
-[下载 v1.0.0 的 Windows 程序](https://github.com/panmianbao/agentrelay/releases/tag/v1.0.0) · [命令行复现](../README.md#10-分钟极速复现指南) · [参赛提交时的版本](https://github.com/panmianbao/agentrelay/tree/05292025cf924bd518cef4a8ae3e16d6e24240e4)
+[下载 v1.1.1 的 Windows 程序](https://github.com/panmianbao/agentrelay/releases/tag/v1.1.1) · [命令行复现](../README.md#10-分钟极速复现指南) · [参赛提交时的版本](https://github.com/panmianbao/agentrelay/tree/05292025cf924bd518cef4a8ae3e16d6e24240e4)
 
 ## 只提一个需求
 
 首页先写下想要的成果。改写、起名等选「直接做」，需要分工、交叉检查或多份文件可选「多人协作」。点「选文件」，检查分享范围和接收人，再核对负责人和预计用量。可以选择[千问办公或 DeepSeek Harness](qwenwork-dsh.md)负责。详见[操作指南](team-projects.md)。
+
+## 调整模型和思考
+
+在首页选择参与工具后，点输入框下的「AI 设置」。默认交给程序自动判断，需要时可先选工具，再点某个工作阶段。选「配置方案」可在本机命名保存。运行中到「我的项目」点同名入口，默认下次请求生效。单独派发时选「自动接单」也能使用这套设置。[看一个完整例子](team-projects.md#ai-设置)
+
+## AI 使用限制
+
+新建项目时，点「最多几轮」旁的「AI 费用」设置项目总金额，也可以单独限制 Harness 用量。0 元会拦住需付费的调用，留空则只检查轮数和工具授权。暂停后可「调整上限」。在「哪些 AI 参与了这次工作」查看各轮的输出与思考设置，在「使用说明」展开「AI 使用限制」查看计费范围。
+
+[逐项了解各工具、预算预留、重启和中断规则](team-projects.md#ai-使用限制)
 
 ## 看懂任务进展
 
@@ -16,17 +26,17 @@
 
 ## 第一次打开
 
-请在 Windows x64 上选择一种方式。以下文件名以 v1.0.0 为例。左下角可查看当前版本。
+请在 Windows x64 上选择一种方式。下列文件对应 [v1.1.1](release-1.1.1.md)。左下角可查看当前版本。
 
 | 文件 | 如何启动 |
 | --- | --- |
-| `AgentRelay-Setup-1.0.0-x64.exe` | 双击安装到当前用户。通过桌面或开始菜单的 AgentRelay 快捷方式打开。 |
-| `AgentRelay-1.0.0-win-x64.zip` | 解压到一个固定的本地文件夹，双击其中的 `AgentRelay.exe`。请保留同目录的 DLL、资源和子文件夹。 |
+| `AgentRelay-Setup-1.1.1-x64.exe` | 双击安装到当前用户。通过桌面或开始菜单的 AgentRelay 快捷方式打开。 |
+| `AgentRelay-1.1.1-win-x64.zip` | 解压到一个固定的本地文件夹，双击其中的 `AgentRelay.exe`。请保留同目录的 DLL、资源和子文件夹。 |
 
 两个包都自带运行环境。本版未使用代码签名证书。请在文件所在目录运行下方 PowerShell 命令，将对应文件的哈希与同一版本的 `SHA256SUMS.txt` 逐字核对。若不一致，请勿运行。公开版本以 Releases 为准。
 
 ```powershell
-Get-FileHash -Algorithm SHA256 -Path .\AgentRelay*1.0.0*x64.*
+Get-FileHash -Algorithm SHA256 -Path .\AgentRelay*1.1.1*x64.*
 ```
 
 首次启动时左下角显示本机服务状态。默认地址为 `127.0.0.1:8790`。桌面版自行启动 Hub，无需再运行命令行脚本。右上角「网页看板」可以在默认浏览器中打开同一工作区。
