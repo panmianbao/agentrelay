@@ -23,7 +23,7 @@ async function connectAgent(name, harness) {
     env: { ...process.env, AGENT_NAME: name, AGENT_HARNESS: harness, RELAY_URL },
     stderr: 'pipe',
   });
-  const client = new Client({ name, version: '0.1.0' });
+  const client = new Client({ name, version: '1.0.0' });
   await client.connect(transport);
   return client;
 }
