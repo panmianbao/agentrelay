@@ -4,6 +4,16 @@
 .sample-tabs button[aria-pressed=true]{color:#fff;background:#173e51;border-color:#173e51;font-weight:600}
 .sample-tabs button:hover{box-shadow:0 0 0 2px #83cbbe6e}
 .replay-case,.example-card,.offline-story{padding:var(--pad);display:grid;gap:16px;grid-template-columns:minmax(0,1fr)}
+.case-counts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:10px}
+.case-counts>div{display:grid;gap:4px;padding:14px 20px;border-radius:12px;background:#f2f5f9;color:#34495c}
+.case-counts>div+div{background:#e5f6f1;color:#0f6354}
+.case-counts strong{font-size:24px;line-height:1.35}
+.case-counts small{color:inherit}
+.sample-tabs.cases{margin-bottom:12px}
+.cases button{padding:5px 12px;font-size:13px}
+.replay-case .case-delta summary{cursor:pointer;color:#146058}
+.replay-case .case-delta tr:nth-last-child(-n+2) td{font-weight:700;background:#edf8f4}
+.replay-case li>div{flex-wrap:wrap}
 .replay-case ol{list-style:none;padding:0;margin:0}
 .replay-case li{padding:14px 20px;border-left:2px solid #c5e2e1;position:relative}
 .replay-case li:before{content:"";position:absolute;width:9px;height:9px;border-radius:50%;background:var(--accent);top:21px;left:-6px}

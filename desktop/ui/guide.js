@@ -37,14 +37,17 @@ const TeamGuide=(()=>{
   function form(catalog,options,source,busy,expanded,{direct=false,strictTeam=false}={}){
     const leadHelp=direct?'工具设置':'调整成员与复核';
     const member=id=>options.members.includes(id),lead=options.leader;
-    const ready=catalog.filter(c=>c.ready),available=id=>ready.some(c=>c.id===id);
+    const ready=catalog.filter(c=>c.ready&&(!c.local||!member(c.id)||c.models.includes(options.models?.[c.id])));
+    const available=id=>ready.some(c=>c.id===id);
+    const absent=options.members.filter(id=>!available(id));
+    const tooFew=!direct&&strictTeam&&options.members.length<2;
     const missing=options.pendingReviewer||options.reviewer&&!member(options.reviewer)&&options.reviewer;
-    const disabled=!lead||!!missing||busy||!available(lead)||options.members.some(id=>!available(id));
+    const disabled=!lead||!!missing||busy||!available(lead)||!!absent.length||tooFew;
     const opts=catalog.map(c=>'<option value="'+esc(c.id)+'"'+(lead===c.id?' selected':'')+
       (c.ready?'':' disabled')+'>'+esc(c.name)+(c.ready?'':' · 未就绪')+'</option>').join('');
     const picked=catalog.filter(c=>member(c.id));
     const one=options.members.length===1;
-    const note=missing?'请重新选择复核方式':!lead?'连接后再选择负责人':
+    const note=absent.length?'等待所选工具恢复':tooFew?'还需选择一款工具':missing?'请重新选择复核方式':!lead?'连接后再选择负责人':
       direct?'只发给这位 AI':one?'同一工具分轮执行和检查':options.reviewer===lead?'负责人再检查一轮':name(options.reviewer)+' 复核';
     const online=picked.some(c=>!c.local);
     const risks=picked.filter(c=>c.lastIssue&&['quota','free-missing','codex-login'].includes(c.lastIssue));
@@ -55,6 +58,8 @@ const TeamGuide=(()=>{
       button('team-config',expanded?'收起设置':leadHelp,'users','slim')+'</div>'+
       (missing?'<div class="review-alert" role="alert">'+(missing===lead?'原复核人已改为负责人。请在下方明确选择由它自查或交给另一位复核。':
         esc(name(missing))+' 暂不可复核。请先连接它，或在下方明确改选，不会自动改为负责人自查。')+'</div>':'')+
+      (absent.length?'<div class="review-alert" role="alert">'+esc(absent.map(name).join('、'))+' 或原来选择的模型暂不可用。已保留选择，未发出需求。请在设置中重新检测或手动改选。</div>':'')+
+      (tooFew?'<div class="review-alert" role="alert">请至少选择两款工具，或取消「需要所选工具都参与」。</div>':'')+
       (risks.length?'<div class="review-alert">'+risks.map(c=>esc(c.name+' · '+c.next)).join('<br>')+'</div>':'')+
       (!ready.length?'<div class="review-alert">未检测到能带队的 AI。可以先免费体验自动分工，也可以连接自己的工具。</div>':'')+
       '<div class="crew-actions">'+expected(options,source.channels,!disabled,direct)+
@@ -65,12 +70,13 @@ const TeamGuide=(()=>{
       '<div id="team-advanced"'+(expanded?'':' hidden')+'>'+
       '<div class="between"><b>'+(direct?'已选工具':'允许谁参与')+'</b>'+button('team-scan','重新检测','refresh','link','',busy)+'</div>'+
       '<div class="crew-list">'+catalog.filter(c=>!direct||c.id===lead).map(c=>{
-        const chosen=c.ready&&member(c.id),first=lead===c.id;
+        const chosen=member(c.id),first=lead===c.id;
         return '<div class="crew-card'+(chosen?' allowed':'')+(c.ready?'':' off')+'"><label>'+
-          '<input type="checkbox" data-team-id="'+esc(c.id)+'"'+(chosen?' checked':'')+(first||!c.ready?' disabled':'')+'>'+
+          '<input type="checkbox" data-team-id="'+esc(c.id)+'"'+(chosen?' checked':'')+(first||!c.ready&&!chosen?' disabled':'')+'>'+
           '<span><strong>'+esc(c.name)+'</strong>'+ (first?pill('负责人','green'):'')+'</span></label>'+roster(c)+
           (!c.ready&&ChannelView.handles(c.id)?button('channelSetup','去连接 '+c.name,'connect','link',c.id):'')+
-          (c.local&&chosen?'<select data-team-model="'+esc(c.id)+'" aria-label="'+esc(c.name)+' 的模型">'+
+          (c.local&&chosen&&c.ready?'<select data-team-model="'+esc(c.id)+'" aria-label="'+esc(c.name)+' 的模型">'+
+            (!available(c.id)?'<option value="" disabled selected>原模型不可用，请选择</option>':'')+
             c.models.map(m=>'<option'+(m===options.models[c.id]?' selected':'')+'>'+esc(m)+'</option>').join('')+'</select>':'')+'</div>';
       }).join('')+'</div>'+
       (direct?'':'<label>最后由谁复核<select id="team-reviewer"'+(!lead?' disabled':'')+'>'+
@@ -78,7 +84,7 @@ const TeamGuide=(()=>{
       ready.filter(c=>member(c.id)).map(c=>'<option value="'+esc(c.id)+'"'+
         (!missing&&options.reviewer===c.id?' selected':'')+'>'+esc(c.name)+(lead===c.id?'（负责人另开一轮检查）':'（指定另一位复核）')+'</option>').join('')+'</select></label>'+
       '<small>'+(one?'想指定另一位复核，请先勾选第二个可用的工具。':'不同工具也可能使用相同模型，角色数不等于模型数。')+'</small>'+
-      (!one?'<label class="strict-team"><input type="checkbox" id="strict-team"'+(strictTeam?' checked':'')+'>需要所选工具都参与。成员缺席时暂停，不自动代做。</label>':''))+
+      (!one||strictTeam?'<label class="strict-team"><input type="checkbox" id="strict-team"'+(strictTeam?' checked':'')+'>需要所选工具都参与。成员缺席时暂停，不自动代做。</label>':''))+
       '<div class="crew-policy">'+icon('shield',17)+'<div>'+
       (online?'所选在线服务会收到任务资料，请勿粘贴密码或密钥。':'只选本地模型时，请确认本机模型服务的设置。')+
       (options.members.some(id=>source.channels?.[id]?.mode==='chat')?' 接班时的工作和验收共用这条聊天，请保持聊天运行。':'')+

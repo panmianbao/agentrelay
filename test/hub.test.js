@@ -322,3 +322,31 @@ test('workspace feed is small at rest, pages by event id, resets across workspac
   assert.ok(store.feed({key:q.key,after:999999}).reset);
   assert.throws(()=>store.feed({key:q.key,after:NaN}));
 });
+
+test('npm demo runs both disposable workflows and ignores an existing workspace and stale connection settings', { timeout: 45000 }, async t => {
+  const dir = tempData();
+  t.after(() => cleanup(dir));
+  const script = fileURLToPath(new URL('../scripts/demo.js', import.meta.url));
+  const env = { ...process.env, TMP: dir, TEMP: dir, TMPDIR: dir, RELAY_PORT: '1',
+    RELAY_DATA_DIR: join(dir, 'do-not-touch'), RELAY_URL: 'http://127.0.0.1:1', RELAY_TOKEN: 'fixture-only' };
+  const child = spawn(process.execPath, [script, '--json'], { env, cwd: dir, windowsHide: true, timeout: 40000 });
+  t.after(() => { if (child.exitCode === null && !child.signalCode) child.kill(); });
+  let output = '', diagnostic = '';
+  child.stdout.setEncoding('utf8').on('data', s => { output += s; });
+  child.stderr.setEncoding('utf8').on('data', s => { diagnostic += s; });
+  const [code] = await once(child, 'close');
+  assert.equal(code, 0, diagnostic);
+  assert.doesNotMatch(output, /fixture-only|token\.txt|relay\.db/);
+  assert.ok(!output.includes(dir));
+  const { simulated, team, mcp } = JSON.parse(output);
+  assert.equal(simulated, true);
+  assert.deepEqual(team.rows.at(-1), ['总座位', '21']);
+  assert.deepEqual(team.files.map(f => f.name).sort(), ['notice.html', 'seats.csv']);
+  assert.ok(team.trace.every((n, i, a) => !i || n > a[i - 1]));
+  assert.equal(mcp.status, 'verified');
+  assert.equal(mcp.events.length, 16);
+  assert.deepEqual(mcp.events[mcp.conflict - 1], { id: 9, type: 'claim.conflict' });
+  assert.equal(existsSync(env.RELAY_DATA_DIR), false);
+  const { readdirSync } = await import('node:fs');
+  assert.deepEqual(readdirSync(dir).filter(n => /^(agentrelay-demo-|relay-example-)/.test(n)), []);
+});

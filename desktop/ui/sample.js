@@ -13,6 +13,34 @@ const SampleView=(()=>{
   const sections=['体验自动分工','真实模型记录','进阶 · 文件冲突'];
   let tab=0,index=0,data,running=false,timer,error='',destination='';
   const stop=()=>{clearTimeout(timer);timer=null;};
+  const together=[
+    [13,"13:20:22","OpenCode · 算出 19 名读者","只读获准分享的名单片段，把三组人数和计算过程写入共享记录。8 + 6 + 5 = 19 人。"],
+    [14,"13:20:37","Codex · 核对名单","读者小计通过。第二项可以沿用这个结果，另加 2 席备用。"],
+    [23,"13:21:38","Codex · 首次交付 21 席","整理好第一版入场通知和座位表，等候最后检查。"],
+    [25,"13:21:38","需求有变 · 加 3 位志愿者","验收程序在这里模拟用户补充要求。三组名单和备用席都不变，志愿者单列。"],
+    [26,"13:21:56","退回整合结果 · 只重做通知","保留第一项核算。Codex 重做第二项，在第 33 条通过复核，第 35 条重新交付网页和表格。"],
+    [36,"13:23:28","Codex · 验收通过 24 席","19 位读者、2 个备用席、3 位志愿者，最终合计 24 席。第 37 条记录保存了交付凭据。"]
+  ];
+  let comparison=false;
+  function recorded(){
+    const select='<div class="sample-tabs cases" role="group" aria-label="选择实测记录">'+
+      ['双工具 · 需求有变','单工具 · 检查出漏项'].map((s,i)=>'<button type="button" data-act="sample-case" data-value="'+i+
+        '" aria-pressed="'+(comparison===!!i)+'">'+s+'</button>').join('')+'</div>';
+    if(comparison)return select+prerecorded();
+    return select+'<section class="panel replay-case"><div class="between"><h2>只多 3 位志愿者，需要从头再做吗？</h2>'+
+      pill('真实模型 · 预录摘选','blue')+'</div>'+
+      '<p>OpenCode 只算了一次名单。Codex 沿用 19 名读者的结果，更新通知和座位表。</p>'+
+      '<div class="case-counts"><div><small>首次交付</small><strong>21 席</strong><span>19 名读者 ＋ 2 席备用</span></div>'+
+      '<div><small>补充要求后</small><strong>24 席</strong><span>原有 21 席 ＋ 3 位志愿者</span></div></div>'+
+      '<details class="sample-preview case-delta"><summary>对照两版座位表</summary>'+
+      '<table aria-label="座位表前后对照"><thead><tr><th scope="col">类别</th><th scope="col">首次交付</th><th scope="col">重新交付</th></tr></thead><tbody>'+
+      [['一组',8,8],['二组',6,6],['三组',5,5],['备用席',2,2],['志愿者','未要求',3],['总座数',21,24]].map(([label,a,b])=>
+        '<tr><th scope="row">'+label+'</th><td>'+a+'</td><td>'+b+'</td></tr>').join('')+'</tbody></table></details>'+
+      '<small>2026-12-28 · v0.9.0 双工具实测 · 以下按 37 条记录整理，时间为北京时间。这里只读回放，不会启动模型。</small>'+
+      '<ol>'+together.map(([id,at,what,text])=>'<li'+([25,26].includes(id)?' class="caught"':'')+'><div><b>事件 '+id+'　'+esc(what)+'</b><small>'+esc(at)+'</small></div>'+
+        '<p>'+esc(text)+'</p></li>').join('')+'</ol>'+
+      '<small>这是虚构活动的真实演练。Codex 使用 gpt-6.3-astra，OpenCode 在当次授权下使用 DeepSeek Flash。应用里的 OpenCode 自动分工仍只用指定免费模型。</small></section>';
+  }
   function prerecorded(){
     return '<section class="panel replay-case"><div class="between"><h2>临时多了 3 位志愿者，通知和明细都改对了吗？</h2>'+
       pill('真实模型 · 预录摘选','blue')+'</div>'+
@@ -69,7 +97,7 @@ const SampleView=(()=>{
     $('body').innerHTML=title('协作演示','选一个例子，看看工作是怎么完成的。')+
       '<div class="sample-tabs" role="group" aria-label="演示类型">'+sections.map((name,i)=>
         '<button type="button" data-act="sample-section" data-value="'+i+'" aria-pressed="'+(tab===i)+'">'+name+'</button>').join('')+'</div>'+
-      (tab===1?prerecorded():tab===2?launch()+
+      (tab===1?recorded():tab===2?launch()+
         '<div class="footnote">'+icon('shield',16)+'进阶演示使用真实的本机工具通信和模拟交付。不会改动你的项目。</div>':
         (error?'<div class="caution">'+esc(error)+'</div>':'')+(data&&!running?player():startCard()));
   }
@@ -91,6 +119,10 @@ const SampleView=(()=>{
       if(!active()||tab!==0||index===4){stop();return;}
       timer=setTimeout(()=>{step(index+1);advance();redraw();},4000);
     };
+    if(key==='sample-case'){
+      comparison=value==='1';redraw();
+      document.querySelector('[data-act="sample-case"][aria-pressed="true"]')?.focus({preventScroll:true});return;
+    }
     if(key==='sample-section'){choose(Number(value));redraw();return;}
     if(key==='sample-run'){
       if(running)return;
