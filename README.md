@@ -2,9 +2,11 @@
 
 **在一台电脑上，让不同的 AI 工具交接任务。** 通过本地 MCP 接入千问办公、Codex、OpenCode 和 DeepSeek Harness，用 Windows 桌面应用或网页看板查看分工、跟踪文件冲突、回放交付与验收过程。
 
-**Windows x64**　[已发布的安装包、免安装 ZIP 与校验值](https://github.com/panmianbao/agentrelay/releases/latest) · [桌面版指南](docs/desktop.md) · [参赛时的源码](https://github.com/panmianbao/agentrelay/tree/05292025cf924bd518cef4a8ae3e16d6e24240e4)
+**Windows x64 · v1.0.0**　[版本说明和复现记录](docs/release-1.0.md) · [下载 v1.0.0 安装包、免安装版和校验值](https://github.com/panmianbao/agentrelay/releases/tag/v1.0.0) · [桌面版指南](docs/desktop.md) · [参赛时的源码](https://github.com/panmianbao/agentrelay/tree/05292025cf924bd518cef4a8ae3e16d6e24240e4)
 
 安装后打开 **AgentRelay → 首页 → 体验一次自动分工**。免安装版请先完整解压，再运行文件夹里的 `AgentRelay.exe`。两种版本都自带运行环境，内置演示无需 AI 账号。真实协作使用各客户端自己的账号和权限。安装包未签名，请核对校验值。
+
+**v1.0.0 可以一键复现两种协作。** 进入「协作演示 → 真实模型记录」查看两款工具如何从 21 席改到 24 席。选择「体验自动分工」则在临时目录跑一遍预设回复的演示。需要指定工具全部参加时，断线会保留原选择，恢复后才能继续。核对总座数时能重算常见两列座位表的明细。
 
 **v0.9.0 支持选资料、存草稿和排队。** 简短改写选「直接做」，需要核算和复核时选「多人协作」。可以只分享 CSV 的几列、文字中的几行，明确接收人，选择要复用的项目约定。每个项目可单设轮数上限。单击托盘看进度，悬浮球和提醒默认关闭。[查看操作与边界](docs/team-projects.md#选资料和引用约定)。
 
@@ -20,13 +22,13 @@
 
 ![独立演示中的第 9 步，Builder 申请 math.js 时收到 Planner 已占用文件的提醒](docs/desktop-demo.png)
 
-> 千问办公 × 第九届传智杯 · AI 生产力挑战赛备赛项目
+> 千问办公 × 传智杯 · AI 生产力挑战赛
 >
 > 方案、首版代码和联调记录由作者借助千问办公完成。使用 Codex 复核和修正了依赖、任务权限、事件回放及复现文档。可查阅[分阶段提交记录](https://github.com/panmianbao/agentrelay/commits/main/)。
 
 **评审入口**　[技术文档](docs/tech-doc.md) · [Prompt 历史与提交映射](docs/prompt-snapshots.md) · [环境变量模板](.env.example)
 
-**复现参赛版本**　[提交时的源码与文档快照 `0529202`](https://github.com/panmianbao/agentrelay/tree/05292025cf924bd518cef4a8ae3e16d6e24240e4) 包括 Hub、MCP 适配层、网页看板和演示脚本。Windows 桌面版是提交后使用 Codex 辅助完成的后续迭代。下方命令行复现流程仍可单独运行。
+**复现先前提交的版本**　[提交时的源码与文档快照 `0529202`](https://github.com/panmianbao/agentrelay/tree/05292025cf924bd518cef4a8ae3e16d6e24240e4) 包括 Hub、MCP 适配层、网页看板和演示脚本。Windows 桌面版是提交后使用 Codex 辅助完成的后续迭代。下方命令行复现流程仍可单独运行。
 
 ## 它解决什么问题
 
@@ -51,34 +53,54 @@ AgentRelay 由一个本机 Hub、12 个通用 MCP 工具和一块看板组成。
 
 ## 10 分钟极速复现指南
 
+### 先在一个终端跑完两轮演示
+
+请使用同版本源码包，完整解压到新目录。在含有根目录 `package.json` 的位置打开终端。根目录依赖足以运行下列命令。
+
+```bash
+node --version
+npm ci
+npm run demo
+```
+
+使用 Node.js 24 或更高版本。两轮演示使用预设回复，各自分配临时端口、临时数据目录，结束会清理。第一轮复核发现 19 席漏计 2 个预留位，修正为 21 席，生成通知和 CSV 并核对。第二轮用真实 MCP 通信，在第 9 条记录看到占用提醒，最后输出 `E2E OK: 16 events, task verified, conflict warning demonstrated.`。无需登录，无需停用已安装的桌面应用。
+
+若要保留记录并自己操作网页看板，再按下文分终端运行。文件占用只提醒，不会阻止工具改动文件。服务限本机使用，不要通过转发、隧道或公网代理对外开放。
+
 ### 环境要求
 
 | 项 | 要求 |
 |---|---|
 | 操作系统 | Windows 10/11（macOS/Linux 亦可运行） |
 | Node.js | **≥ 24**（必须，内置 `node:sqlite`） |
-| 依赖安装 | 联网执行一次 `npm install`（仅 3 个直接依赖：MCP 官方 SDK、ws、zod） |
+| 依赖安装 | 联网执行一次 `npm ci`，按锁文件安装 MCP 官方 SDK、ws 和 zod |
 | AI 工具 | **不需要**。内置双模拟 agent，走真实 MCP stdio 链路复现全部协作流程 |
 
 ### 第 1 步：安装（约 1 分钟）
 
 ```bash
-git clone https://github.com/panmianbao/agentrelay.git
-cd agentrelay
+# 请先进入解压后的 v1.0.0 源码根目录
 node --version
 npm ci
 ```
 
-建议在新目录用 `npm ci` 按锁文件安装，也可用 `npm install`。默认配置开箱即用，无需复制任何令牌。若端口已占用，可在两个终端都先执行 PowerShell 命令 `$env:RELAY_PORT="8791"`，再将看板地址改为相同端口。请勿让两个 Hub 进程共用同一份数据库，独立演示请在两个终端设置相同的 `RELAY_DATA_DIR` 绝对路径。
+建议在新目录用 `npm ci` 按锁文件安装，也可用 `npm install`。默认配置开箱即用，无需复制任何令牌。请勿让两个 Hub 进程共用同一份数据库，独立演示可以按第 3 步设置新的数据目录和端口。
 
 ### 第 2 步：跑单元与集成测试（约 10 秒）
 
 ```bash
 npm test
-# 当前源码预期 10 pass / 0 fail，参赛快照 0529202 预期 9 pass / 0 fail
+# v1.0.0 预期 17 pass / 0 fail，早期快照 0529202 预期 9 pass / 0 fail
 ```
 
 ### 第 3 步：启动 Hub（常驻，开一个终端）
+
+桌面版也会启动本地服务。为免混入已有记录，可先在**两个终端**分别运行相同的 PowerShell 设置，选择新的空目录和空闲端口。看板地址随端口改变。若已运行过，请换一个新目录名。
+
+```powershell
+$env:RELAY_PORT = "18790"
+$env:RELAY_DATA_DIR = Join-Path $env:TEMP "AgentRelay-demo-100"
+```
 
 ```bash
 npm run hub
