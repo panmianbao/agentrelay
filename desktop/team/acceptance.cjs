@@ -2,10 +2,12 @@
 // The original user requirements are authoritative. Neither an optimistic plan
 // nor a reviewer's verdict may erase a concrete acceptance condition.
 const {nameOf,validateFiles}=require('./product.cjs');
+const {audit,numberText,fen}=require('./amounts.cjs');
+const DeliveryIntent=require('../ui/requests.js');
 const unique=items=>[...new Set(items)];
 const split=text=>unique(text.split(/[,，、;；\r\n]/).map(x=>x.trim()).filter(Boolean));
 function equation(input){
-  const source=input.normalize('NFKC').replace(/[×x]/g,'*').replace(/÷/g,'/').replace(/\s+/g,'');
+  const source=numberText(input).replace(/[×x]/g,'*').replace(/÷/g,'/').replace(/\s+/g,'');
   if(source.length>128||!/^-?\d+(?:\.\d+)?(?:[+*/-]\d+(?:\.\d+)?)*$/.test(source))
     throw Error('验收数字请填写数值或简单四则算式，例如 8+6+5+2。');
   const parts=source.match(/(?:^[-]?|[+*/-])\d+(?:\.\d+)?/g);
@@ -47,30 +49,16 @@ function explicit(fields={}){
 const formats={html:'网页',csv:'CSV 表格',tsv:'TSV 表格',json:'JSON 文件',md:'Markdown 文档'};
 function natural(text){
   const names=[],types=[];
-  const pattern=/(?:^|[^a-zA-Z\d_.:/\\-])([a-zA-Z\d_][a-zA-Z\d_./-]{0,99}\.(?:md|txt|tsv|csv|json|html|css|js|cjs|mjs|jsx|ts|tsx|py|java|go|rs|sql|xml|vue|yaml|yml|toml|c|cpp|h|cs))(?=$|[^a-zA-Z0-9_])/gi;
-  for(const m of text.matchAll(pattern)){
-    const prefix=text.slice(0,m.index+1).split(/[。！？\n；，,]/).at(-1);
-    if(/(?:输入|参考|读取|例子|例如|比如|忽略|不要|不需要|无需|改掉|原文件|根据|基于|分析|导入|使用)[^，。]{0,24}$/.test(prefix)&&
-      !/(?:输出|导出|写为|写|另存为|生成|交付|文件名)[^，。]{0,12}$/.test(prefix))continue;
-    try{names.push(nameOf(m[1]));}catch{}
-  }
-  for(const m of text.matchAll(/(?:名称|命名|文件名|输出|交付|生成|创建|保存|导出|网页|文件)(?:为|叫|是|成|到)?[\s:：\x60“「《"]*([\u3400-\u9fff][\u3400-\u9fffa-zA-Z\d_./-]{0,90}\.(?:md|txt|csv|tsv|json|html))(?=$|[^a-zA-Z0-9_])/gi)){
-    if(/(?:网页|文件|交付|生成|命名|输出|导出|名称|离线|保存为)/.test(m[1]))continue;
-    try{names.push(nameOf(m[1]));}catch{}
-  }
-  const output=text.split(/[。；\n，,]/).filter(x=>!/(?:无需|不要|不需要|不交付|参考|示例|例如|演示如何)/.test(x)).join('\n');
-  if(/(?:离线|单页|静态|可打印的?|制作|交付|生成|做一[个张份])(?:的)?网页(?!文案|设计建议|方案|说明)|(?:输出|生成|交付|导出|制作|保存为|单页|离线|一份)\s*(?:一个|一个可离线打开的|可离线打开的)?\s*html\b/i.test(output))types.push('html');
-  for(const ext of ['csv','tsv','json']){
-    const re=new RegExp('(?:输出|生成|交付|导出|另存为|制作|保存为|给出|写一份|一份|需要)\\s*(?:一份|一个|为)?\\s*'+ext+'\\b','i');
-    if(re.test(output))types.push(ext);
-  }
+  const more=DeliveryIntent.outputs(text);
+  for(const file of more.names)try{names.push(nameOf(file));}catch{}
+  types.push(...more.types);
   const columns=/(?:必备列|必须包含的列|表头|列名|字段)(?:包含|分别为|为|包括|需要有|是)?\s*[:：]\s*([^。；;\n]{1,380})/.exec(text);
   const numbers=[];
   for(const match of text.matchAll(/(?:验收数字|核对数字|核对算式)\s*[:：]\s*([^，。；;\n]{1,160})/g))
     numbers.push(rule(match[1]));
   const listed=/(?:交付文件|指定文件|必交文件)\s*[:：]\s*([^。；;\n]{1,1000})/.exec(text);
   if(listed)for(const value of split(listed[1]))try{names.push(nameOf(value.replace(/^[\x60“"]|[\x60”"]$/g,'')));}catch{}
-  return {names:unique(names),types:unique(types),columns:columns?split(columns[1]):[],numbers,
+  return {names:unique(names),types:unique(types),counts:more.counts,columns:columns?split(columns[1]):[],numbers,
     offline:/离线|无需联网|断网可用|单文件网页/.test(text)};
 }
 function seats(text){
@@ -81,26 +69,34 @@ function seats(text){
   if(groups)return rule('总座位='+groups[1].match(/\d+/g).concat(groups[2]).join('+'));
 }
 
-function contract(job){
-  const explicitRules=explicit(job.requirements);
+function contract(job,{allowUnsupported=false}={}){
+  const wanted=DeliveryIntent.office(job.brief,typeof job.requirements?.names==='string'?job.requirements.names:'');
+  const unsupported=wanted.choices.map(c=>c.label);
+  if(unsupported.length&&!allowUnsupported)throw Error('当前不能直接生成 '+unsupported.join('、')+' 文件。可改用可打印网页或 CSV 表格，请先确认交付格式。');
+  const explicitRules=explicit(unsupported.length?{...job.requirements,names:''}:job.requirements);
   const auto=natural(job.brief);
   let names=explicitRules.names.length?explicitRules.names:auto.names;
   let columns=explicitRules.columns.length?explicitRules.columns:auto.columns;
-  let types=auto.types;
+  let types=auto.types,counts=auto.counts,conflicts=[];
   const indexed=new Map();
   const add=x=>{if(x)indexed.set(x.seats?'#seats':x.label,x);};
   add(seats(job.brief));
   for(const r of [...auto.numbers,...explicitRules.numbers])add(r);
   for(const change of job.changes||[]){
+    const conflict=DeliveryIntent.office(change.text).choices;
     const next=natural(change.text);
     const replace=/改为|替换为|改成|改交|改名|只交|指定文件|更名/.test(change.text);
+    if(replace&&(next.types.length||next.names.length||conflict.length)){conflicts=[];counts={};}
+    conflicts.push(...conflict.map(c=>c.label));
+    Object.assign(counts,next.counts);
     if(next.names.length)names=replace?next.names:unique([...names,...next.names]);
     if(next.types.length||replace&&next.names.length)types=replace?next.types:unique([...types,...next.types]);
     if(next.columns.length)columns=replace?next.columns:unique([...columns,...next.columns]);
     add(seats(change.text));
     for(const r of next.numbers)add(r);
   }
-  return {names,types,columns,numbers:[...indexed.values()],offline:auto.offline};
+  if(conflicts.length)throw Object.assign(Error('format'),{pause:'更改要求中包含暂不支持的 '+unique(conflicts).join('、')+'。请改用可打印网页或 CSV 表格。'});
+  return {names,types,...(Object.keys(counts).length?{counts}:{}),columns,numbers:[...indexed.values()],offline:auto.offline,...(unsupported.length?{unsupported}:{})};
 }
 
 // RFC-style quoted fields, escaped quotes and CRLF, including line breaks inside cells.
@@ -136,7 +132,7 @@ function isSeatPart(text,offset){
     /(?:原来|原有|旧版|之前|原计|从)\s*(?:是|为|共)?$/.test(before);
 }
 function values(text,r) {
-  const normalized=text.normalize('NFKC');
+  const normalized=r.seats?text.normalize('NFKC'):numberText(text);
   const escaped=r.label.normalize('NFKC').replace(/[.*+?^$()|[\]\\]/g,'\\$&');
   const label=r.seats?'(?:'+seatTotal.source.slice(1,-1)+'|'+escaped+')':escaped;
   const exact=new RegExp(label+'\\s*(?:数|总数)?\\s*(?:应为|为|是|共计|共|[:=])?\\s*(-?\\d+(?:\\.\\d+)?(?:\\s*[+*/×÷-]\\s*\\d+(?:\\.\\d+)?)*)(?:\\s*=\\s*(-?\\d+(?:\\.\\d+)?))?','g');
@@ -154,12 +150,15 @@ function values(text,r) {
   return out;
 }
 
-function checkProduct(job,product=job.product){
-  const files=validateFiles(product.files),spec=contract(job),items=[],sources=[],tables=[];
+function checkProduct(job,product=job.product,{legacy=false}={}){
+  const files=validateFiles(product.files),spec=legacy?job.criteria:contract(job),items=[],sources=[],tables=[],notes=[];
   const check=(label,ok,detail='')=>items.push({label,ok:!!ok,detail});
   check('文件内容与本轮交付一致',files.length>0,'没有可交付的文件');
   for(const name of spec.names)check('文件 '+name,files.some(f=>f.name===name),'缺少指定文件 '+name+'，请按原文件名交付');
-  for(const type of spec.types)check(formats[type],files.some(f=>f.name.toLowerCase().endsWith('.'+type)),'缺少'+formats[type]+'（.'+type+'）');
+  for(const type of spec.types){
+    const n=spec.counts?.[type]||1,found=files.filter(f=>f.name.toLowerCase().endsWith('.'+type)).length;
+    check(formats[type]+(n>1?' × '+n:''),found>=n,n>1?'需要 '+n+' 份'+formats[type]+'，只收到 '+found+' 份':'缺少'+formats[type]+'（.'+type+'）');
+  }
   for(const {name,text} of files){
     const ext=name.split('.').at(-1).toLowerCase();
     let body=text;
@@ -189,6 +188,7 @@ function checkProduct(job,product=job.product){
     const missing=tables.map(t=>({name:t.name,missing:spec.columns.filter(c=>!t.headers.includes(c))})).sort((a,b)=>a.missing.length-b.missing.length)[0];
     check('必备列 '+spec.columns.join('、'),ok,missing?missing.name+' 缺列 '+missing.missing.join('、'):'缺少带指定字段的 CSV、TSV 或 JSON 文件');
   }
+  if(!legacy)audit(job,tables,sources,product,check,msg=>{if(!notes.includes(msg))notes.push(msg);});
   for(const n of spec.numbers){
     const hits=[];
     for(const f of sources){
@@ -200,12 +200,12 @@ function checkProduct(job,product=job.product){
       const seatColumn=n.seats&&headers.length===2&&(seatField.test(headers[1])||/^(?:数量|人数)$/.test(headers[1]));
       const labeled=c=>n.seats?seatTotal.test(c)||seatColumn&&/^(?:总计|合计|总数)$/.test(c):c===n.label;
       const i=headers.findIndex(labeled);
-      if(i>=0)for(const row of rows)if(row[i]&&Number.isFinite(Number(row[i])))hits.push({name,v:Number(row[i])});
+      if(i>=0)for(const row of rows)if(row[i]&&fen(row[i])!==null)hits.push({name,v:fen(row[i])/100});
       for(const row of rows){
         const pos=row.findIndex(c=>labeled(c)||c===n.label);
         if(pos<0||pos+1>=row.length)continue;
         const field=row[pos+1].normalize('NFKC').replace(/\s*(?:个)?(?:座位|席位|席|人|元)$/,'');
-        if(field&&Number.isFinite(Number(field)))hits.push({name,v:Number(field)});
+        if(field&&fen(field)!==null)hits.push({name,v:fen(field)/100});
         else if(row.length===2)hits.push({name,v:'非数字'});
       }
       // Recalculate unambiguous two-column itemizations without subtotals.
@@ -224,7 +224,7 @@ function checkProduct(job,product=job.product){
     check(title,present&&!bad,bad?bad.name+' 写了 '+bad.v+'，应为 '+title:'请在交付文件中明确写出 '+title);
   }
   const errors=items.filter(x=>!x.ok).map(x=>x.detail);
-  return {items:items.map(x=>x.ok?{label:x.label,ok:true}:x),errors,ok:!errors.length,
+  return {revision:2,notes,items:items.map(x=>x.ok?{label:x.label,ok:true}:x),errors,ok:!errors.length,
     files:files.map(({name,sha256,text})=>({name,sha256,characters:text.length}))};
 }
 module.exports={contract,checkProduct,table,equation,explicit};
