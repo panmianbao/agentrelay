@@ -63,13 +63,16 @@ function createTeamBoard({modal,current,events,visible,sync,toast,problem,curren
   function reconcile(info){
     if(!options||!options.members)return info.prefs;
     const ready=id=>catalog.some(c=>c.id===id&&c.ready&&(!c.local||c.models.includes(options.models?.[id])));
-    const leader=ready(options.leader)?options.leader:'';
-    const members=options.members.filter(ready);
+    // A required member is part of this request. Losing a connection or
+    // local model must not turn a two-tool draft into a single-tool run.
+    const locked=daily.config(options).strictTeam;
+    const leader=locked||ready(options.leader)?options.leader:'';
+    const members=locked?[...options.members]:options.members.filter(ready);
     const proposed=options.pendingReviewer||options.reviewer;
     const independent=proposed&&proposed!==options.leader;
-    const pendingReviewer=independent&&!members.includes(proposed)?proposed:'';
+    const pendingReviewer=independent&&(!members.includes(proposed)||!ready(proposed))?proposed:'';
     const models={...info.prefs.models};
-    for(const c of catalog)if(c.local&&ready(c.id))models[c.id]=options.models[c.id];
+    for(const c of catalog)if(c.local&&(ready(c.id)||locked&&members.includes(c.id)))models[c.id]=options.models?.[c.id];
     return {leader,members,models,reviewer:pendingReviewer?'':independent?proposed:leader,pendingReviewer};
   }
   async function scan(){
@@ -287,7 +290,11 @@ function createTeamBoard({modal,current,events,visible,sync,toast,problem,curren
     $('body').scrollTop=scroll;
   }
   function change(el){
-    if(daily.change(el)||!options||busy)return;
+    if(daily.change(el)){
+      if(el.id==='strict-team'){showOptions();$('strict-team')?.focus({preventScroll:true});}
+      return;
+    }
+    if(!options||busy)return;
     const id=el.dataset.teamId,model=el.dataset.teamModel;
     if(el.id==='team-leader'){
       const local=catalog.find(c=>c.id===el.value)?.local;
@@ -311,7 +318,8 @@ function createTeamBoard({modal,current,events,visible,sync,toast,problem,curren
     if(options.reviewer&&!options.members.includes(options.reviewer)){
       options.pendingReviewer=options.reviewer;options.reviewer='';
     }
-    if(options.pendingReviewer&&options.members.includes(options.pendingReviewer)&&options.pendingReviewer!==owner()){
+    if(options.pendingReviewer&&options.members.includes(options.pendingReviewer)&&options.pendingReviewer!==owner()&&
+      catalog.some(c=>c.id===options.pendingReviewer&&c.ready&&(!c.local||c.models.includes(options.models[c.id])))){
       options.reviewer=options.pendingReviewer;delete options.pendingReviewer;
     }
     showOptions();

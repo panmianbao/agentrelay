@@ -20,12 +20,17 @@ function equation(input){
   if(!Number.isFinite(answer)||Math.abs(answer)>1e12)throw Error('请检查验收算式中的数值和除数。');
   return Math.round(answer*1e8)/1e8;
 }
+// A numeric seat target has several common Chinese names. A column called
+// "座位数" is normally an item count, not a column full of grand totals.
+const seatTotal=/^(?:总座数|总席数|总(?:座位|席位)(?:总数|数量|数)?|(?:座位|席位|座数|席数)(?:总数|合计|总计)|(?:总计|合计)(?:座位|席位|座数|席数))$/;
+const seatField=/^(?:(?:座位|席位)(?:数|数量)?|座数|席数)$/;
+const isSeatTarget=label=>seatTotal.test(label)||seatField.test(label);
 function rule(line){
   const parts=line.split(/[=＝]/);
   if(parts.length!==2||!parts[0].trim()||parts[0].trim().length>36)
     throw Error('验收数字每行一项，例如 总座位=8+6+5+2。');
   const label=parts[0].trim();
-  return {label,expression:parts[1].trim(),value:equation(parts[1]),seats:/^(?:总)?(?:座位|席位)(?:总数|数量|数)?$/.test(label)};
+  return {label,expression:parts[1].trim(),value:equation(parts[1]),seats:isSeatTarget(label)};
 }
 function explicit(fields={}){
   const field=(key,max)=>{
@@ -35,7 +40,7 @@ function explicit(fields={}){
   };
   const names=split(field('names',1400)).map(nameOf),columns=split(field('columns',500));
   const numbers=field('numbers',700).split(/\r?\n/).map(x=>x.trim()).filter(Boolean).map(rule);
-  if(names.length>12||columns.length>40||numbers.length>12||unique(numbers.map(x=>x.label)).length!==numbers.length)
+  if(names.length>12||columns.length>40||numbers.length>12||unique(numbers.map(x=>x.seats?'#seats':x.label)).length!==numbers.length)
     throw Error('最多核对 12 个文件、40 列和 12 个不同的数字。');
   return {names,columns,numbers};
 }
@@ -70,7 +75,7 @@ function natural(text){
 }
 function seats(text){
   const chars=text.normalize('NFKC');
-  const match=[...chars.matchAll(/(?:改为|改成|调整为|更正为|最终(?:共|按|需要)?|总座位(?:数)?(?:应为|为|是|共计)?|共需|合计|总共|共计|准备)\s*[:：]?\s*(\d{1,6})\s*(?:个)?(?:席位|座位|席)/g)].at(-1);
+  const match=[...chars.matchAll(/(?:改为|改成|调整为|更正为|最终(?:共|按|需要)?|(?:总座数|总席数|总(?:座位|席位)数?|座位总数|席位总数)(?:应为|为|是|共计)?|共需|合计|总共|共计|准备)\s*[:：]?\s*(\d{1,6})\s*(?:个)?(?:席位|座位|席)/g)].at(-1);
   if(match)return rule('总座位='+match[1]);
   const groups=/((?:\d{1,5}\s*(?:人\s*)?[、,+]\s*){0,9}\d{1,5})\s*人(?:参加|出席|到场|报名)?\s*[,。;]?\s*(?:再|另|加|需|另外|额外)?(?:预留|留出|留|另加|加上|增加|补|加)\s*(\d{1,5})\s*(?:个)?(?:预留)?(?:座位|席位|席|位)/.exec(chars);
   if(groups)return rule('总座位='+groups[1].match(/\d+/g).concat(groups[2]).join('+'));
@@ -124,20 +129,26 @@ const visible=text=>(text.match(/<body\b[^>]*>([\s\S]*?)<\/body\s*>/i)?.[1]||'')
   .replace(/<!--[\s\S]*?-->|<(script|style|template)\b[^>]*>[\s\S]*?<\/\1\s*>/gi,' ')
   .replace(/<[^>]+>/g,' ').replace(/&nbsp;|&#160;/g,' ').replace(/\s+/g,' ').trim();
 
+function isSeatPart(text,offset){
+  // A single row in a printed/Markdown table may say "一组 | 8 人 | 8 席".
+  const before=text.slice(Math.max(0,offset-45),offset).replace(/[|—*:：,\x60]/g,' ').trimEnd();
+  return /(?:预留|另留|留出|另加|加上|备用|追加|新增|增加|小计|每组|每人|每位|多留|再留|留|加|补|组|读者|志愿者|工作人员|区域|排|桌|\+)(?:席位|席|座位)?\s*(?:\d{1,7}\s*人\s*)?(?:了|共|有|为|各|需|需要|安排|各需|共需)?$/.test(before)||
+    /(?:原来|原有|旧版|之前|原计|从)\s*(?:是|为|共)?$/.test(before);
+}
 function values(text,r) {
   const normalized=text.normalize('NFKC');
-  const escaped=r.label.replace(/[.*+?^$()|[\]\\]/g,'\\$&');
-  const exact=new RegExp(escaped+'\\s*(?:数|总数)?\\s*(?:为|是|共计|共|[:=])?\\s*(-?\\d+(?:\\.\\d+)?(?:\\s*[+*/×÷-]\\s*\\d+(?:\\.\\d+)?)*)(?:\\s*=\\s*(-?\\d+(?:\\.\\d+)?))?','g');
+  const escaped=r.label.normalize('NFKC').replace(/[.*+?^$()|[\]\\]/g,'\\$&');
+  const label=r.seats?'(?:'+seatTotal.source.slice(1,-1)+'|'+escaped+')':escaped;
+  const exact=new RegExp(label+'\\s*(?:数|总数)?\\s*(?:应为|为|是|共计|共|[:=])?\\s*(-?\\d+(?:\\.\\d+)?(?:\\s*[+*/×÷-]\\s*\\d+(?:\\.\\d+)?)*)(?:\\s*=\\s*(-?\\d+(?:\\.\\d+)?))?','g');
   const out=[];
   for(const match of normalized.matchAll(exact)){
+    if(r.seats&&seatField.test(r.label)&&match[0].startsWith(r.label)&&isSeatPart(normalized,match.index))continue;
     try{out.push(equation(match[1]));}catch{out.push('无效算式');}
     if(match[2]!==undefined)out.push(Number(match[2]));
   }
   if(!r.seats)return out;
   for(const m of normalized.matchAll(/(\d{1,7})\s*(?:个)?(?:座位|席位|席)/g)){
-    const before=normalized.slice(Math.max(0,m.index-12),m.index);
-    if(/(?:预留|另留|留出|另加|加上|备用|追加|新增|增加|小计|每组|多留|再留|留|加|补|组|区域|排|桌|\+)\s*(?:了|共|有|为|各|需|需要|安排)?\s*$/.test(before))continue;
-    if(/(?:原来|原有|旧版|之前|原计|从)\s*(?:是|为|共)?\s*$/.test(before))continue;
+    if(isSeatPart(normalized,m.index))continue;
     out.push(Number(m[1]));
   }
   return out;
@@ -181,14 +192,17 @@ function checkProduct(job,product=job.product){
   for(const n of spec.numbers){
     const hits=[];
     for(const f of sources){
-      for(const v of values(f.body,n))hits.push({name:f.name,v});
+      // Do not join a count at the end of one row to "座位合计" on the next.
+      const source=['csv','tsv'].includes(f.ext)?f.body.replace(/[\r\n]+/g,'；'):f.body;
+      for(const v of values(source,n))hits.push({name:f.name,v});
     }
     for(const {headers,rows,name} of tables){
-      const labeled=c=>c===n.label||n.seats&&/^(?:总座位数?|总席位数?|座位总数|总计座位|座位合计)$/.test(c);
+      const seatColumn=n.seats&&headers.length===2&&(seatField.test(headers[1])||/^(?:数量|人数)$/.test(headers[1]));
+      const labeled=c=>n.seats?seatTotal.test(c)||seatColumn&&/^(?:总计|合计|总数)$/.test(c):c===n.label;
       const i=headers.findIndex(labeled);
       if(i>=0)for(const row of rows)if(row[i]&&Number.isFinite(Number(row[i])))hits.push({name,v:Number(row[i])});
       for(const row of rows){
-        const pos=row.findIndex(labeled);
+        const pos=row.findIndex(c=>labeled(c)||c===n.label);
         if(pos<0||pos+1>=row.length)continue;
         const field=row[pos+1].normalize('NFKC').replace(/\s*(?:个)?(?:座位|席位|席|人|元)$/,'');
         if(field&&Number.isFinite(Number(field)))hits.push({name,v:Number(field)});
@@ -196,10 +210,10 @@ function checkProduct(job,product=job.product){
       }
       // Recalculate unambiguous two-column itemizations without subtotals.
       const lines=rows.slice(0,-1);
-      if(n.seats&&headers.length===2&&lines.length&&labeled(rows.at(-1)[0])&&
-        /^(?:数量|人数|座位|座位数|席位|席位数)$/.test(headers[1])&&
-        lines.every(row=>/^\d+$/.test(row[1])&&!/计|总数|共|合并/.test(row[0]))){
-        hits.push({name:name+' 的分项合计',v:lines.reduce((v,row)=>v+Number(row[1]),0)});
+      if(seatColumn&&lines.length&&(labeled(rows.at(-1)[0])||rows.at(-1)[0]===n.label)&&
+        lines.every(row=>!labeled(row[0])&&!/计|总数|共|合并/.test(row[0]))){
+        const counts=lines.map(row=>row[1].normalize('NFKC').replace(/\s*(?:个)?(?:座位|席位|席|人)$/,''));
+        hits.push({name:name+' 的分项合计',v:counts.every(v=>/^\d+$/.test(v))?counts.reduce((v,x)=>v+Number(x),0):'分项含非整数'});
       }
     }
     const summary=[...values(product.summary||'',n),...values(product.document||'',n)].map(v=>({name:'正文或摘要',v}));

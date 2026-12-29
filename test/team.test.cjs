@@ -1102,3 +1102,51 @@ test('an automatic queue never launches the OpenCode desktop or silently replace
   assert.match(j.message,/弹出/);assert.equal(allowed,false);assert.equal(s.runs.length,1);
   assert.ok(j.turns[0].localStop);
 });
+
+test('total seat aliases use one target, distinguish group rows, and reconcile the actual counts',()=>{
+  const {checkProduct,contract,explicit}=require('../desktop/team/acceptance.cjs');
+  const job={brief:'共需 21 席。交付 notice.html 和 seats.csv。',changes:[{text:'志愿者单列。核对数字：总座数=8+6+5+2+3。'}]};
+  assert.deepEqual(contract(job).numbers.map(n=>[n.label,n.value]),[['总座数',24]]);
+  assert.throws(()=>explicit({numbers:'总座数=24\n座位总数=21'}),/不同的数字/);
+  const inspect=(name,parts='读者,19\n备用席,2\n志愿者,3',total=24,body='总席位数为 24',doc='| 一组 | 8 人 | 8 席 |\n| 备用席 | — | 2 席 |\n| **总座数** | | **24 席** |')=>{
+    const files=[];
+    addFile(files,'notice.html','<html><body>每人 1 席。请留出 2 个备用席。<table><tr><th>一组</th><td>8 人</td><td>8 席</td></tr><tr><th>备用席</th><td>—</td><td>2 席</td></tr><tr><td>志愿者</td><td>3 人</td><td>3 席</td></tr></table><p>'+body+'</p></body></html>');
+    addFile(files,'seats.csv','类别,座位数\n'+parts+'\n'+name+','+total);
+    return checkProduct(job,{files,summary:'总座数 24 席',document:doc});
+  };
+  for(const name of ['总座数','总座位数','总席位数','总席数','合计','座位合计','席位总数']){
+    assert.equal(inspect(name).ok,true,name);
+    assert.match(inspect(name,'读者,19\n备用,2').errors.join(' '),/分项合计.*21/);
+    assert.match(inspect(name,undefined,21).errors.join(' '),/seats.csv.*21/);
+  }
+  assert.equal(inspect('总座数','读者,19 席\n备用,２席\n志愿者,3').ok,true);
+  assert.equal(inspect('总座数','读者,19\n备用,2\n志愿者,待补').ok,false);
+  assert.match(inspect('总座数',undefined,24,'总座位数为 21').errors.join(' '),/notice.html.*21/);
+  assert.equal(inspect('总座数',undefined,24,undefined,'共 19 个座位。总座数 24 席。').ok,false);
+  job.requirements={numbers:'座位数=21'};
+  assert.equal(inspect('总座数').ok,true);
+});
+
+test('required members survive drafts and a disconnect stops resume before any new call',testOptions,async t=>{
+  let online=true;
+  const s=await setup(t,regular,async()=>({codex:true,opencode:online,opened:online}));
+  const fields={leader:'codex',strictTeam:true,members:['codex','opencode'],limit:1};
+  for(const action of ['draft','start','enqueue'])
+    await assert.rejects(s.run({...fields,members:['codex']},action),/至少选择两款/);
+  const draft=await s.run(fields,'draft');
+  assert.equal(draft.strictTeam,true);
+  assert.equal(s.runs.length,0);
+  const j=await s.run({...fields,draftId:draft.id});
+  assert.equal(j.stage,'paused',j.message);
+  assert.equal(j.id,draft.id);
+  const used=s.runs.length;
+  await s.team.act('setLimit',{id:j.id,limit:20});
+  online=false;
+  await assert.rejects(s.run({id:j.id},'resume'),/指定成员.*OpenCode/);
+  assert.equal(s.runs.length,used);
+  assert.deepEqual(j.members,['codex','opencode']);
+  online=true;
+  await s.run({id:j.id},'resume');
+  assert.equal(j.stage,'done',j.message);
+  assert.ok(s.runs.some(r=>r.driver==='opencode'&&r.role==='worker'));
+});

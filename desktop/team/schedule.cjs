@@ -12,6 +12,8 @@ function prepareProject(ctx,fields,options){
   if(!['team','direct'].includes(mode))throw Error('请选择直接做或多人协作。');
   if(mode==='direct'&&options.members.length&&(options.members.length!==1||options.leader!==options.reviewer))
     throw Error('直接做只使用一位 AI。如需其他成员或复核，请选择多人协作。');
+  if(mode==='team'&&fields.strictTeam===true&&options.members.length<2)
+    throw Error('需要所选工具都参与时，请至少选择两款工具。');
   const limit=limitFor(fields.limit??(mode==='direct'?1:40));
   if(typeof fields.brief!=='string'||!fields.brief.trim()||fields.brief.length>10000||fields.brief.includes('\0'))
     throw Error('请用 1 到 10000 个字描述想要的成果。');

@@ -57,6 +57,8 @@ function createDailyBoard({modal,toast,problem,choice,pick,source,show,render,sy
   }
   function input(options,draft=false){
     const opts=effective(options||{members:[]});
+    if(data.mode==='team'&&data.strictTeam&&(!opts?.leader||opts.members.length<2))
+      throw Error('请先选择至少两款工具，或取消「需要所选工具都参与」。');
     if(!opts?.leader&&draft&&!data.items.length)return {mode:data.mode,limit:limit(),draftId:data.draftId,unassigned:true};
     if(!opts?.leader)throw Error('请先选一位可用的 AI。');
     if(!Number.isInteger(limit())||limit()<1||limit()>120)throw Error('请把项目轮数上限设为 1 至 120。');

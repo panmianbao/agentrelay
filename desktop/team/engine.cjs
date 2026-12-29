@@ -189,6 +189,12 @@ class Team extends EventEmitter{
         existing.root.phase!=='verified'&&!catalog.some(c=>c.id===existing.reviewer&&c.ready&&
           (!c.local||c.models.includes(existing.models?.[c.id]))))
         throw Error('指定的复核工具当前不可用。请先重新连接它，原来的分工与成果仍然保留。');
+      if(action==='resume'&&existing.strictTeam&&existing.root.phase!=='verified'){
+        const missing=existing.members.find(id=>
+          (id===existing.leader||!existing.plan||existing.steps.some(s=>s.owner===id&&s.phase!=='verified'))&&
+          !catalog.some(c=>c.id===id&&c.ready&&(!c.local||c.models.includes(existing.models?.[id]))));
+        if(missing)throw Error('指定成员 '+(catalog.find(c=>c.id===missing)?.name||missing)+' 暂不可用。请先重新连接，再继续原分工。');
+      }
       if(action==='preferences'){
         ctx.preferences(options);return options;
       }
