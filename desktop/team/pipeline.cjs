@@ -14,7 +14,7 @@ const questions=require('./questions.cjs');
 const name=id=>providers[id].name;
 const last=h=>h.material??h.entries.at(-1)?.id;
 const pause=message=>{throw Object.assign(Error('paused'),{pause:message});};
-const canSwap=new Set(['quota','free-missing','opencode-running','opencode-offline','opencode-missing',
+const canSwap=new Set(['quota','dsh-quota','dsh-rate','free-missing','opencode-running','opencode-offline','opencode-missing',
   'codex-login','codex-missing','local-unavailable','local-output']);
 const shortNotes=h=>h.entries.filter(e=>['note','progress','result','blocker'].includes(e.kind))
   .slice(-12).map(({author,kind,text})=>({author,kind,text}));
@@ -51,7 +51,7 @@ async function run({job:j,request,guard,save,log,progress,invoke,budget=()=>{},s
     const round=role==='plan'?1:step.round||1;
     const driver=role==='final'?reviewer:leader;
     if(role==='plan')data={...data,...selected(j,driver,true),...(j.strictTeam?{requiredTools:j.members}:{})};
-    const answer=await invoke({driver,role,slot,round,task:step?.id?{id:step.id}:undefined,
+    const answer=await invoke({driver,role,slot,round,contextSize:JSON.stringify(data).length,task:step?.id?{id:step.id}:undefined,
       tools:valid=>decision(role,data,valid)});
     if(answer.question){
       questions.ask(j,{text:answer.question,slot:0});
@@ -78,6 +78,11 @@ async function run({job:j,request,guard,save,log,progress,invoke,budget=()=>{},s
   }catch(e){
     if(!j.root.id&&e.pause)j.budgetHold=true;
     throw e;
+  }
+  if(j.planOnly&&!j.root.id){
+    delete j.planOnly;
+    j.budgetHold=true;
+    pause('分工计划已生成，按你的选择停在这里。还未派发任务。请核对项目剩余轮数和费用后再决定是否执行。');
   }
   const plan=currentPlan(j),root=j.root;
   // Before assigning anything, compare the actual plan with each connection.
@@ -217,7 +222,8 @@ async function run({job:j,request,guard,save,log,progress,invoke,budget=()=>{},s
     log(name(runAs)+' 开始第 '+slot+' 项'+(round>1?'的第 '+round+' 轮。':'。'),slot);
     let failure;
     try{
-      await invoke({driver:runAs,role:'worker',slot,task:h.task,round,tools:valid=>{
+      await invoke({driver:runAs,role:'worker',slot,task:h.task,round,
+        contextSize:JSON.stringify([h.task,h.entries,selected(j,runAs)]).length,tools:valid=>{
         const workerCall=taskTools({task:h.task,request,guard:valid});
         return {call:async(name,args)=>{
           const value=await workerCall(name,args);
@@ -239,7 +245,8 @@ async function run({job:j,request,guard,save,log,progress,invoke,budget=()=>{},s
       s.phase='waiting';save();return;
     }
     if(failure&&!j.strictTeam&&!j.sources?.some(f=>!f.revoked)&&canSwap.has(failure.message)&&runAs!==leader&&['assigned','rework'].includes(fresh.task.status)){
-      const reason=name(runAs)+(failure.message==='quota'?' 当前额度不足':' 当前无法接单')+
+      const reason=name(runAs)+(['quota','dsh-quota'].includes(failure.message)?' 当前额度不足':
+        failure.message==='dsh-rate'?' 暂时被限制请求频率':' 当前无法接单')+
         '，改由 '+name(leader)+' 单独处理。';
       await request('tasks/'+s.id+'/reroute',{agent:lead,previous:actors[runAs],to:actors[leader],
         reason,expected_last:last(fresh)});
@@ -277,7 +284,7 @@ async function run({job:j,request,guard,save,log,progress,invoke,budget=()=>{},s
     progress('working',batch.map(({s,slot})=>name(s.owner)+' 在做第 '+slot+' 项').join('，')+'。');
     const result=await Promise.allSettled(batch.map(({s,slot,h})=>worker(s,slot,h)));
     guard();
-    const failed=result.find(r=>r.status==='rejected');
+    const failed=result.find(r=>r.status==='rejected'&&r.reason?.message==='budget')||result.find(r=>r.status==='rejected');
     if(failed)throw failed.reason;
   }
   const approved=await receipts(j,history,request);

@@ -93,7 +93,7 @@ function decision(role,data,guard=()=>{}){
     (data.materials?'\n请留意 materials 与 materialRule。原文只会在执行、验收与整合时按授权提供，规划阶段不要猜造内容。':'')+
     (data.supplements?.length?'\nsupplements.source 给出本次补充对应的原始分派、提问和回答事件。变更前的提问保留在原任务，后来的新要求优先。':'')+
     (data.approved?.some(a=>a.workerRuns)?'\nworkerRuns.sessions 是本项目中执行会话的临时序号。同一工具可分多轮完成多项工作。请区分工具、会话和分工，只有不同会话不能证明来自不同工具或模型。':'')+
-    (data.criteria?'\ncriteria 列出最终交付的必备文件名、类型、列名和核对数字。拆分时分配核对工作，整合时按原名逐一交付，在文件中明确写出数字标签和总数，验收时对照实际文件。':'')+
+    (data.criteria?'\ncriteria 列出最终交付的必备文件名、类型、最低份数（如有 counts）、列名和核对数字。拆分时分配核对工作，整合时按原名逐一交付，在文件中明确写出数字标签和总数，验收时对照实际文件。预算表使用项目和金额（元）两列，若用户指定列则依其要求，每项金额填数字，末行给合计。正文写清费用合计和预算目标，分开列明，数字须与表格一致。':'')+
     (data.changes?.length?'\nchanges 是按时间排列的要求变更。它优先于旧数据、原计划和旧验收条件。后来的变更优先，逐项检查所有受影响的数字和文件。':''),
     prompt:'请完成本轮工作并提交决定。实际资料在 read_project 中。',
     result:()=>answer};

@@ -922,7 +922,12 @@ test('everyday draft, queue cancellation and sequential start do not let a dupli
 });
 test('everyday queued work loses auto-start on restart, and project limits are not extended implicitly',testOptions,async t=>{
   const s=await setup(t);
-  const j=await s.run({limit:5});
+  for(const limit of [1,5,6]){
+    await assert.rejects(s.run({limit}),/完整协作至少需要 7 轮/);
+    await assert.rejects(s.run({limit},'enqueue'),/至少需要 7 轮/);
+  }
+  assert.equal(s.runs.length,0);
+  const j=await s.run({limit:5,planOnly:true});
   assert.equal(j.stage,'paused');assert.equal(s.runs.length,1);assert.match(j.message,/项目.*轮/);
   await s.run({id:j.id},'resume');assert.equal(s.runs.length,1);
   await s.team.act('setLimit',{id:j.id,limit:8});
@@ -933,6 +938,47 @@ test('everyday queued work loses auto-start on restart, and project limits are n
   s.team.attach();await delay(100);
   assert.equal(s.team.ctx.jobs.get(id).stage,'paused');
   assert.equal(s.runs.length,7);
+});
+test('unsupported deliveries stay editable in drafts, while starting or queuing never sends a request',testOptions,async t=>{
+  const s=await setup(t);
+  const fields={brief:'提交 Word 方案和一份 Excel 预算表。',mode:'direct',leader:'codex',members:['codex']};
+  const {id}=await s.team.act('draft',fields);
+  assert.deepEqual(s.team.ctx.jobs.get(id).criteria.unsupported,['Word','Excel']);
+  for(const action of ['start','enqueue'])await assert.rejects(s.run({...fields,draftId:id},action),/Word、Excel/);
+  assert.equal(s.runs.length,0);
+  assert.equal(s.team.ctx.jobs.get(id).stage,'draft');
+});
+test('a one-round plan extends only by the confirmed shortfall once and keeps the approved work',testOptions,async t=>{
+  const s=await setup(t);
+  const job=await s.run({limit:1,planOnly:true}),id=job.id,updated=job.updated;
+  assert.equal(job.stage,'paused');assert.equal(s.runs.length,1);
+  for(const extend of [{from:1,to:8,updated},{from:1,to:7,updated:'stale'},{from:2,to:7,updated}]){
+    await assert.rejects(s.team.act('resume',{id,extend}),/变化/);
+    assert.equal(job.limit,1);assert.equal(s.runs.length,1);
+  }
+  await s.run({id,extend:{from:1,to:7,updated}},'resume');
+  assert.equal(job.stage,'done',job.message);assert.equal(job.limit,7);
+  assert.equal(s.runs.length,7);assert.equal(s.runs.filter(t=>t.role==='plan').length,1);
+  assert.equal(job.feeFen,null);assert.equal(job.harnessFen,null);
+});
+test('answers are validated before a one-round extension is applied and sent exactly once',testOptions,async t=>{
+  const s=await setup(t,async r=>{
+    const d=await r.call('read_project');
+    if(!d.supplements.length)return r.call('ask_owner',{question:'请确认活动集合地点。'});
+    assert.equal(d.supplements.length,1);
+    assert.equal(d.supplements[0].answer,'北门');
+    return r.call('submit_product',product);
+  });
+  const j=await s.run({mode:'direct',leader:'codex',members:['codex'],limit:1});
+  assert.equal(j.stage,'waiting',j.message);
+  const args={id:j.id,extend:{from:1,to:2,updated:j.updated}};
+  const answer=j.questions?.[0]?.id||j.question?.id;
+  assert.ok(answer);
+  await assert.rejects(s.team.act('resume',{...args,answers:{[answer]:'  '}}));
+  assert.equal(j.limit,1);assert.equal(j.replies.length,0);
+  await s.run({...args,answers:{[answer]:'北门'}},'resume');
+  assert.equal(j.stage,'done',j.message);assert.equal(j.replies.length,1);
+  assert.equal(j.limit,2);assert.equal(s.runs.length,2);
 });
 test('everyday direct output with wrong columns stops at its limit and never passes local checks',testOptions,async t=>{
   const s=await setup(t,async r=>{
@@ -1136,7 +1182,8 @@ test('required members survive drafts and a disconnect stops resume before any n
   const draft=await s.run(fields,'draft');
   assert.equal(draft.strictTeam,true);
   assert.equal(s.runs.length,0);
-  const j=await s.run({...fields,draftId:draft.id});
+  await assert.rejects(s.run({...fields,draftId:draft.id}),/至少需要 7 轮/);
+  const j=await s.run({...fields,draftId:draft.id,planOnly:true});
   assert.equal(j.stage,'paused',j.message);
   assert.equal(j.id,draft.id);
   const used=s.runs.length;

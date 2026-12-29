@@ -11,13 +11,19 @@ const {destinations,localParent}=require('./destinations.cjs');
 const {checkProduct}=require('./acceptance.cjs');
 const {randomUUID}=require('node:crypto');
 const {pipeline}=require('./pipeline.cjs');
+const proConsent=require('./pro-consent.cjs');
 const {automatic}=require('../dispatch/channels.cjs');
 const questions=require('./questions.cjs');
 const {usage,checkBudget,adjust}=require('./usage.cjs');
+const {allocation}=require('./limits.cjs');
+const {meter}=require('./fees.cjs');
+const {operations,configure,needsLocal}=require('./configure.cjs');
+const {pause:choicePause}=require('./tuning.cjs');
 
 const messages={...errors,
   'local-unavailable':'选中的本地模型未启动，请检查本地服务和模型名称后再继续。',
   'local-length':'这轮资料超出了本地模型的处理上限。请缩短需求或减少一次生成的内容。',
+  'local-truncated':'本地模型没有写完，未交付。请减少一次生成的内容，再继续。',
   'local-output':'本地模型没有给出完整内容。请检查它是否支持结构化回答，或选其他负责人新建项目。',
   'no-decision':'负责人本轮没有提交完整决定。已保留现有结果，可以继续。',
   'export':'内容已通过，文件还没保存好。检查可用空间或目录权限，再点「重新保存一份」。原文件会保留，无需再调用 AI。',
@@ -87,7 +93,7 @@ class Team extends EventEmitter{
     if(ctx&&Array.isArray(data.tasks))ctx.completed(data.tasks);
     const channels=data.auto?.channels||this.pickup.channels?.status();
     const projects=ctx?[...ctx.jobs.values()].sort((a,b)=>b.updated.localeCompare(a.updated)).map(job=>overview&&job.id!==project?overview(job):({
-      ...(overview&&[job.root,...job.steps].some(s=>s.passes>0)?{proof:ctx.evidence(job.id)}:{}),...summary(job),usage:usage(job,channels),adjusted:!!job.initialPlan,supplements:ctx.supplements(job),
+      ...(overview&&[job.root,...job.steps].some(s=>s.passes>0)?{proof:ctx.evidence(job.id)}:{}),...summary(job),proPending:proConsent.required(job),usage:usage(job,channels),adjusted:!!job.initialPlan,supplements:ctx.supplements(job),
       location:job.stage==='done'||job.root.phase==='verified'?ctx.dest.folder(job,this.output):undefined
     })):[];
     return {...data,team:{projects,busy:this.active?.job.id,channels:data.auto?.channels,problem:!ctx||ctx.broken?messages.storage:
@@ -124,7 +130,8 @@ class Team extends EventEmitter{
     const root=(await ctx.request('tasks/'+job.root.id+'/memory?limit=1')).task;
     if(root.status!=='verified'||root.team?.id!==job.id||root.team.slot!==0||root.created_at!==job.root.created||
       root.result?.summary!==job.product.summary||ctx!==this.ctx)throw Error('请先核对项目总记录。');
-    if(job.criteria && !checkProduct(job).ok)throw Error('内容已发生变化，请先核对项目记录。');
+    // Earlier verified projects retain their original criteria when saving a copy.
+    if(job.criteria && !checkProduct(job,job.product,{legacy:!job.checks?.revision}).ok)throw Error('内容已发生变化，请先核对项目记录。');
     const copyId=randomUUID().replaceAll('-','').slice(0,12);
     try{
       const copy={...job,copyId};
@@ -152,10 +159,12 @@ class Team extends EventEmitter{
     try{this.save(ctx,job);}catch{}
   }
   openMaterial(file){return this.require().materials.open(file);}
-  async act(action,fields={}){
+  async act(action,fields={},restart){
     const ctx=this.require();
     if(action==='catalog')return this.refresh();
     const existing=ctx.jobs.get(fields.id);
+    if(operations.includes(action))return configure(this,ctx,existing,action,fields);
+    if(this.restarting&&this.restarting!==restart)throw Error('正在按新设置重新开始，请稍后再试。');
     if(actions.includes(action))return ctx.materials.act(this,ctx,existing,action,fields);
     if(['archive','cancel','setLimit'].includes(action))return this.line.edit(ctx,existing,action,fields);
     if(action==='checkFiles')return this.inspect(existing);
@@ -166,7 +175,7 @@ class Team extends EventEmitter{
     }
     const creating=['start','draft','enqueue'].includes(action);
     if(!creating&&!['resume','preferences','adjust'].includes(action))throw Error('未知项目操作。');
-    if(this.starting||this.saving||((this.active||this.line.waiting.size)&&!['preferences','draft','enqueue'].includes(action)))throw Error('还有一个项目正在运行或保存中，请稍后再试。');
+    if(this.starting||this.saving||((this.active||this.line.waiting.size&&!restart)&&!['preferences','draft','enqueue'].includes(action)))throw Error('还有一个项目正在运行或保存中，请稍后再试。');
     this.starting=true;
     try{
       const {catalog,prefs}=await this.refresh();
@@ -181,18 +190,18 @@ class Team extends EventEmitter{
       const blank=action==='draft'&&fields.unassigned===true;
       const options=action==='resume'?null:blank?{leader:'',members:[],reviewer:'',models:{}}:settings(catalog,choice,true);
       if(action==='draft'){
-        const draft=prepareProject(ctx,fields,options);
+        const draft=prepareProject(ctx,fields,options,true);
         draft.stage='draft';draft.message='已存为草稿，尚未发送。';
         ctx.jobs.set(draft.id,draft);this.save(ctx,draft);return {id:draft.id};
       }
       if(action==='resume'&&existing.reviewer&&existing.reviewer!==existing.leader&&
-        existing.root.phase!=='verified'&&!catalog.some(c=>c.id===existing.reviewer&&c.ready&&
-          (!c.local||c.models.includes(existing.models?.[c.id]))))
+        existing.root.phase!=='verified'&&!needsLocal(existing,existing.reviewer,catalog,'final'))
         throw Error('指定的复核工具当前不可用。请先重新连接它，原来的分工与成果仍然保留。');
       if(action==='resume'&&existing.strictTeam&&existing.root.phase!=='verified'){
         const missing=existing.members.find(id=>
           (id===existing.leader||!existing.plan||existing.steps.some(s=>s.owner===id&&s.phase!=='verified'))&&
-          !catalog.some(c=>c.id===id&&c.ready&&(!c.local||c.models.includes(existing.models?.[id]))));
+          !needsLocal(existing,id,catalog,id===existing.leader?(existing.plan||existing.mode==='direct'?'merge':'plan'):
+            id===existing.reviewer&&!existing.steps.some(s=>s.owner===id&&s.phase!=='verified')?'final':'worker'));
         if(missing)throw Error('指定成员 '+(catalog.find(c=>c.id===missing)?.name||missing)+' 暂不可用。请先重新连接，再继续原分工。');
       }
       if(action==='preferences'){
@@ -209,10 +218,12 @@ class Team extends EventEmitter{
         const needed=creating||driver===existing.leader||driver===existing.reviewer||
           !existing.plan||existing.steps.some(s=>s.owner===driver&&s.phase!=='verified');
         if(needed)stamps[driver]=this.pickup.permit(driver,{project:true});
+        if(restart&&needed&&stamps[driver]!==restart.stamps[driver])throw Error('原来的连接已变化，请确认授权后再继续。');
       }
       let job,applyAnswers;
       if(creating){
         job=prepareProject(ctx,fields,options);
+        proConsent.authorize(job,fields.confirmPro===true,{reset:true});
         if(job.mode!=='direct')ctx.preferences(options);
         if(action==='enqueue'){
           ctx.jobs.set(job.id,job);
@@ -224,7 +235,20 @@ class Team extends EventEmitter{
         if(fields.shorten===true){
           if(job.audit?.mode!=='parts'||job.root.phase!=='reviewing'||job.question)throw Error('当前无需重新整合。');
         }
+        if(fields.resumeAt&&fields.resumeAt!==job.updated)throw Error('项目设置已变化，请重新确认。');
         applyAnswers=questions.answers(job,fields);
+        if(fields.extend!==undefined){
+          const {from,to,updated}=fields.extend||{},remaining=usage(job,this.pickup.channels?.status());
+          if(updated!==job.updated||from!==job.limit||!Number.isInteger(to)||to>120||
+            !remaining.short||to!==from+remaining.short||remaining.shortages.length)
+            throw Error('可用轮数或项目已变化，请核对后再继续。');
+          const apply=applyAnswers;
+          applyAnswers=()=>{
+            apply();job.limit=to;
+            job.events.push({ts:now(),slot:0,text:'已确认项目上限从 '+from+' 轮增加至 '+to+' 轮，金额上限和工具授权保持不变。'});
+          };
+        }
+        proConsent.authorize(job,fields.confirmPro===true);
       }
       try{
         this.pickup.channels?.reserveProject(job.id,stamps);
@@ -241,7 +265,7 @@ class Team extends EventEmitter{
         this.pickup.channels?.finish(job.id);
         throw Error(textFor(e));
       }
-      this.begin(ctx,job,stamps);
+      this.begin(ctx,job,stamps,!!restart?.queued);
       return {id:job.id};
     }finally{this.starting=false;this.line.kick();}
   }
@@ -274,18 +298,18 @@ class Team extends EventEmitter{
     try{
       const budget=()=>{guard();checkBudget(job,this.pickup.channels?.status());};
       await pipeline({job,request,guard,save,log,progress,invoke,budget,supplements:ctx.supplements,output:this.output});
-      guard();job.stage='done';job.message=job.mode==='direct'?'已直接完成并保存。本机核对了文件，未另请 AI 复核。':'全部通过，成果已保存。';
+      guard();job.stage='done';job.message=job.checks?.notes?.length?'已保存成果。请查看本机检查和还需确认的内容。':job.mode==='direct'?'已直接完成并保存。本机核对了文件，未另请 AI 复核。':'全部通过，成果已保存。';
       this.save(ctx,job);
     }catch(e){
       if(ctx!==this.ctx||controller.signal.aborted||ctx.broken)return;
       controller.abort();
       if(e.waiting){job.stage='waiting';job.message=e.waiting;}
       else{job.stage=e.pause?'paused':'failed';job.message=e.pause||textFor(e);}
-      if(e.message==='budget')job.events.push({ts:now(),text:job.message,slot:0});
+      if(['budget','model-choice'].includes(e.message))job.events.push({ts:now(),text:job.message,slot:0});
       try{this.save(ctx,job);}catch{}
     }
   }
-  async invoke(run,{driver,role,slot=0,task,round=1,tools},guard,save){
+  async invoke(run,{driver,role,slot=0,task,round=1,contextSize,tools},guard,save){
     const {job,controller}=run,p=this.pickup;
     guard();
     if(!job.members.includes(driver)||!Object.hasOwn(this.drivers,driver))throw Error('changed');
@@ -297,8 +321,12 @@ class Team extends EventEmitter{
       try{await delay(180,null,{signal});}catch{throw Error('timeout');}
     }
     guard();
+    if(job.limit!=null&&usage(job).used>=job.limit)
+      throw Object.assign(Error('budget'),{pause:'已达到本项目轮数上限。请核对用量后再继续。'});
+    const mode=p.channels?.get?.(driver)?.mode;
+    const policy=allocation({job,task,driver,role,slot,round,contextSize,mode});
     p.reserved.add(driver);
-    const turn={driver,role,label:job.mode==='direct'?'直接做':stages[role],round,slot,at:now(),state:'running'};
+    const turn={driver,role,label:job.mode==='direct'?'直接做':stages[role],round,slot,at:now(),state:'running',allocation:policy};
     job.turns.push(turn);
     let live=true;
     const valid=()=>{guard();if(!live||signal.aborted)throw Error('timeout');};
@@ -315,11 +343,15 @@ class Team extends EventEmitter{
       Object.assign(turn,{session,model:typeof model==='string'?model.slice(0,180):''});save();
     };
     try{
+      if(driver==='dsh'&&mode!=='native'&&policy.manualModel)
+        throw choicePause('聊天接班无法指定 Harness 模型。请先重新连接原生 Harness 或选择自动模型。');
+      if(driver==='dsh')proConsent.guard(job,policy);
+      const fees=meter(job,turn,{mode,save,guard:valid});
       save();
       const suite=tools(valid);
-      await this.drivers[driver]({driver,stamp:run.stamps[driver],project:job.id,model:job.models[driver],role,task:task||{id:'task-'+job.id.slice(5,13)},
+      await this.drivers[driver]({driver,stamp:run.stamps[driver],project:job.id,model:policy.model||job.models[driver],role,task:task||{id:'task-'+job.id.slice(5,13)},
         signal,opened,sent,allowLaunch:!run.queued,round,home:p.home,runtime:p.runtime,folder:join(this.profile,'isolated'),
-        executable:driver==='opencode'?p.executable:undefined,effort:role==='worker'?'low':'medium',...suite});
+        executable:driver==='opencode'?p.executable:undefined,effort:policy.effort,allocation:policy,fees,...suite});
       valid();
       const result=suite.result?.();
       if(role!=='worker'&&!result)throw Error('no-decision');
@@ -328,12 +360,16 @@ class Team extends EventEmitter{
     }catch(e){
       if(!turn.end){
         turn.state='failed';
-        if(Object.hasOwn(messages,e.message))turn.code=e.message;
-        if(!turn.sentAt&&['local-length','local-unavailable','channel-limit','channel-offline','turn-size','codex-login','codex-missing',
+        if(Object.hasOwn(messages,e.message)||['model-choice','budget'].includes(e.message))turn.code=e.message;
+        if(!turn.sentAt&&['model-choice','budget','local-length','local-unavailable','channel-limit','channel-offline','turn-size','codex-login','codex-missing',
           'opencode-missing','opencode-running','free-missing','dsh-login','dsh-version','shift-scope','shift-offline'].includes(e.message))
           turn.localStop=true;
       }
       if(signal.aborted)throw Error('timeout');
+      if((policy.manualModel||policy.manualEffort||policy.manualLimit)&&
+        ['quota','dsh-model','dsh-quota','dsh-rate','free-missing','opencode-running','opencode-offline','opencode-missing',
+          'codex-login','codex-missing','local-unavailable','local-output'].includes(e.message))
+        throw choicePause(textFor(e)+' 已保留你指定的 AI 设置。请检查工具或修改设置后继续。');
       if(run.queued&&driver==='opencode'&&['opencode-offline','opencode-missing','opencode-running'].includes(e.message)){
         turn.localStop=!turn.sentAt;
         throw Object.assign(Error('queue-offline'),{pause:'OpenCode 未连接。为避免自动弹出窗口，已暂停。请连接后点击继续。'});

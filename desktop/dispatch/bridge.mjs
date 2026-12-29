@@ -6,7 +6,18 @@ import {setTimeout as wait} from 'node:timers/promises';
 const home=process.env.AGENTRELAY_PICKUP_HOME || (process.env.APPDATA && join(process.env.APPDATA,'AgentRelay','pickup'));
 const desktop=process.env.OPENCODE_CLIENT==='desktop' && basename(process.execPath).toLowerCase()==='opencode.exe';
 const free='deepseek-v4.1-flash-free';
-const model={providerID:'opencode',modelID:free};
+const isFree=id=>typeof id==='string'&&/^[a-z0-9][\w.-]{0,96}-free$/.test(id);
+const variants=['none','minimal','low','medium','high','xhigh','max'];
+async function choices(client,query){
+  const providers=await client.provider.list({query});
+  const service=providers.data?.all?.find(m=>m.id==='opencode');
+  return Object.entries(service?.models||{}).filter(([id,m])=>isFree(id)&&m&&m.cost?.input===0&&m.cost?.output===0&&
+    !m.cost?.cache?.read&&!m.cost?.cache?.write&&!m.cost?.reasoning&&!m.cost?.input_over_200k&&
+    (m.capabilities?.toolcall||m.tool_call)&&m.status!=='deprecated')
+    .map(([id,m])=>({id,name:String(m.name||id).slice(0,80),default:id===free,
+      efforts:variants.filter(v=>Object.hasOwn(m.variants||{},v)&&!m.variants[v]?.disabled),
+      max:Number.isSafeInteger(m.limit?.output)?m.limit.output:0})).slice(0,60);
+}
 const known=new Set(['read_task_memory','update_task','append_task_memory','deliver_result',
   'read_project','submit_plan','ask_owner','review_delivery','write_product','submit_product']);
 const permitted=job=>Array.isArray(job.tools)?job.tools.filter(n=>known.has(n)).map(n=>'relayworker_'+n):[];
@@ -34,12 +45,12 @@ async function handle(client,dir,job) {
   const end=code=>save(join(dir,'result.json'),{code});
   const mcp=await client.mcp.status({query});
   if(mcp.data?.relayworker?.status!=='connected')return end('mcp');
-  const providers=await client.provider.list({query});
-  const service=providers.data?.all?.find(m=>m.id==='opencode');
-  const chosen=service?.models?.[free];
-  if(!chosen || chosen.cost?.input!==0 || chosen.cost?.output!==0 ||
-    chosen.cost?.cache?.read>0 || chosen.cost?.cache?.write>0 ||
-    !(chosen.capabilities?.toolcall||chosen.tool_call)) return end('free-missing');
+  const id=job.modelID??free;
+  const model={providerID:'opencode',modelID:id};
+  const chosen=(await choices(client,query)).find(m=>m.id===id);
+  if(!chosen)return end('free-missing');
+  if(job.variant&&!chosen.efforts.includes(job.variant)||
+    job.exactLimit&&chosen.max&&job.maxOutputTokens>chosen.max)return end('model-choice');
   if(!active(job,dir))return end('cancelled');
   if(job.check===true)return end('ready');
   if(!fs.existsSync(join(dir,'protected')))return end('mcp');
@@ -52,9 +63,9 @@ async function handle(client,dir,job) {
   if(!s.data||s.data.title!==title||resolve(s.data.directory).toLowerCase()!==resolve(dir).toLowerCase())return end('opencode-turn');
   const path={id:s.data.id};
   if(!active(job,dir))return end('cancelled');
-  const result=client.session.prompt({query,path,body:{model,parts:[{type:'text',text:job.prompt}]}}).then(r=>({code:
+  const result=client.session.prompt({query,path,body:{model,...(job.variant?{variant:job.variant}:{}),parts:[{type:'text',text:job.prompt}]}}).then(r=>({code:
     r.error||!r.data||r.data.info?.error?problem(r.error||r.data?.info?.error):'ok'})).catch(e=>({code:problem(e)}));
-  save(join(dir,'opened.json'),{session:path.id,model:free,submitted:true});
+  save(join(dir,'opened.json'),{session:path.id,model:id,submitted:true});
   for(;;){
     const reply=await Promise.race([result,wait(750).then(()=>null)]);
     if(reply)return end(reply.code);
@@ -65,12 +76,18 @@ async function handle(client,dir,job) {
     }
   }
 }
-function host(client){
-  let running=false;
+function host(client,directory){
+  let running=false,queryId;
   async function tick(){
     try{
       if(!fs.existsSync(home))return;
-      save(join(home,'heartbeat.json'),{version:2,at:Date.now(),pid:process.pid});
+      save(join(home,'heartbeat.json'),{version:2,at:Date.now(),pid:process.pid,tuning:1});
+      const lookup=read(join(home,'list-request.json'));
+      if(lookup?.id!==queryId&&/^[a-f0-9-]{36}$/.test(lookup?.id)&&lookup.pid===process.pid&&lookup.until>Date.now()&&lookup.until<=Date.now()+15000){
+        queryId=lookup.id;
+        const id=queryId;
+        choices(client,{directory}).then(models=>save(join(home,'free-models.json'),{id,pid:process.pid,models})).catch(()=>{});
+      }
       if(running)return;
       const message=read(join(home,'next.json'));
       if(!/^[0-9a-f-]{36}$/.test(message?.run||''))return;
@@ -92,7 +109,7 @@ export const AgentRelayPickup=async({client,directory})=>{
   if(!desktop||!home)return {};
   if(!process[lock]){
     process[lock]=true;
-    host(client);
+    host(client,directory);
   }
   // Never inspect a user's normal conversation, messages or tool calls.
   if(!directory || resolve(dirname(directory)).toLowerCase()!==resolve(home).toLowerCase()||
@@ -108,8 +125,12 @@ export const AgentRelayPickup=async({client,directory})=>{
       if(cfg.mcp?.relayworker)cfg.mcp={relayworker:cfg.mcp.relayworker};
     },
     'chat.params':async ({sessionID,model:m},o)=>{
-      if(!valid(sessionID)||m?.providerID!=='opencode'||m?.id!==free||++calls>14)throw Error('AgentRelay job inactive');
-      o.maxOutputTokens=job.role==='merge'?8000:job.role==='plan'?4200:2200;
+      const selected=job.modelID??free;
+      if(!valid(sessionID)||m?.providerID!=='opencode'||!isFree(selected)||m?.id!==selected||++calls>14)throw Error('AgentRelay job inactive');
+      const amount=Number.isSafeInteger(job.maxOutputTokens)&&job.maxOutputTokens>=512&&job.maxOutputTokens<=32768?job.maxOutputTokens:
+        job.role==='merge'?8000:job.role==='plan'?4200:2200;
+      const supported=m?.limit?.output;
+      o.maxOutputTokens=Number.isSafeInteger(supported)&&supported>0?Math.min(supported,amount):amount;
     },
     'tool.execute.before':async ({sessionID,tool})=>{
       if(!valid(sessionID)||!names.includes(tool))throw Error('Only scoped task tools are available');

@@ -3,6 +3,7 @@ const fs=require('node:fs');
 const {connected}=require('../dispatch/opencode.cjs');
 const {resolveCodex}=require('../dispatch/codex.cjs');
 const {models}=require('./local.cjs');
+const {selected}=require('./tuning.cjs');
 
 const providers={
   codex:{name:'Codex',hint:'使用已登录的 ChatGPT 账号',missing:'尚未找到 Codex，可先安装并登录。',
@@ -38,6 +39,8 @@ const costs={
 const remedies={
   'qwen-auth':'授权过期或权限不足，请核对应用权限后重新连接。',
   'dsh-login':'请登录 DeepSeek Harness 后重新连接。',
+  'dsh-quota':'上次 DeepSeek 返回额度不足，请核对 Harness 当前登录账号的额度。',
+  'dsh-rate':'上次 DeepSeek 限制了请求频率，请稍后再试。',
   'channel-limit':'授权轮次已用完，请重新连接并选择轮数。',
   'shift-offline':'聊天已离线或邀请过期，请用新聊天重新接班。',
   'codex-login':'上次未登录，请在 Codex 中使用 ChatGPT 账号登录。',
@@ -77,7 +80,7 @@ function catalogue(detected,{agents=[],jobs=[]}={}){
     else if(chat&&!ready)next='邀请已发出，请在新聊天里粘贴邀请。过期后重新接班。';
     else if(!ready)next=remedies[channel?.reason]||channel?.reason&&channel.hint||
       (registered?'仅登记过，尚未连通。':'')+missing;
-    else if(remedies[lastIssue]&&(!channel||lastIssue==='quota'))next=remedies[lastIssue];
+    else if(remedies[lastIssue]&&(!channel||lastIssue==='quota'||(!chat&&['dsh-quota','dsh-rate'].includes(lastIssue))))next=remedies[lastIssue];
     else if(id==='codex')next='开始时核验 ChatGPT 登录，登录失败会停下。';
     else if(id==='opencode'&&!connected)next='开始时将尝试启动桌面版并连接指定免费模型。';
     else next=channel?.hint||hint;
@@ -118,6 +121,6 @@ function settings(catalog,input={},strict=false){
 }
 function available(job){
   return Object.fromEntries(job.members.map(id=>[id,{name:providers[id].name,
-    model:job.models[id]||undefined,skills:providers[id].skills,leader:job.leader===id}]));
+    model:selected(job,id,'worker').model||job.models[id]||undefined,skills:providers[id].skills,leader:job.leader===id}]));
 }
 module.exports={providers,discover,catalogue,settings,available};

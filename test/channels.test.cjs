@@ -512,11 +512,85 @@ test('pausing a QwenWork project cancels only this turn and never submits a late
   assert.equal(posted,1);assert.equal(cancelled,1);
   assert.equal((await s.hub.snapshot()).tasks.length,0);
 });
+test('only native Harness workers can deliver a complete, validated multiline answer without JSON escaping',timeout,async()=>{
+  const changes=[];
+  const call=async(name,args)=>name==='read_task_memory'?{task:{status:'assigned'},entries:[]}:
+    changes.push([name,args]);
+  const opts={signal:AbortSignal.timeout(5000),call};
+  const prose='活动安排\n1. 读一段 "带引号" 的话。\n2. 保留反斜杠 C:\\demo 和小标题。\n【备选方案】\n改为室内。';
+  const good='【进度】\n已经复核\n【交付】\n'+prose+'\n【核对】\n两项安排均有备选。\n【结束】';
+  const q='【需要补充】\n地点在哪座城市？\n【结束】';
+  const p=await prepare({...opts,workerSections:true});
+  assert.match(p.prompt,/【交付】/);
+  const other=await prepare(opts);
+  await assert.rejects(other.apply(good),/answer-invalid/);
+  const judge=await prepare({...opts,role:'final',workerSections:true,...decision('final',{})});
+  await assert.rejects(judge.apply(good),/answer-invalid/);
+  for(const bad of [good.slice(0,-4),good+'\nextra',good+'extra','extra\n'+good,good+q,good+'\n'+q,
+    good.replace('【核对】','【交付】'),good.replace('已经复核','  '),good.replace('已经复核','a'.repeat(1001)),
+    good.replace(prose,'a'.repeat(10001)),good.replace(prose,''),good.replace(prose,'x\0y'),
+    good.replace('两项安排均有备选。',''),q.replace('地点在哪座城市？',''),q.replace('地点在哪座城市？','a'.repeat(401)),
+    '{"summary":"incomplete"}','【未交付】','not a response']){
+    await assert.rejects(p.apply(bad),/answer-invalid/);
+  }
+  assert.equal(changes.length,0);
+  await p.apply(good.replaceAll('\n','\r\n'));
+  assert.deepEqual(changes.map(c=>c[0]),['update_task','update_task','append_task_memory','deliver_result']);
+  assert.equal(changes.at(-1)[1].summary,prose);
+  changes.length=0;
+  await p.apply('```text\n'+good.replace('【进度】\n','**【进度】**：').replace('【交付】','### 【交付】')
+    .replace('【核对】\n','【核对】 ')+ '\n```');
+  assert.deepEqual(changes.at(-1),['deliver_result',{summary:prose,verification:'两项安排均有备选。'}]);
+  changes.length=0;
+  await p.apply(q);
+  assert.deepEqual(changes.at(-1),['append_task_memory',{kind:'blocker',text:'地点在哪座城市？'}]);
+});
+
+test('truncation stops without spending another turn or reassigning the task, reconnect waits for explicit resume',timeout,async t=>{
+  let called=0;
+  const s=await setup(t,reply,{harness:async opts=>{
+    if(opts.check)return;
+    opts.opened({session:'harness-'+randomUUID(),model:'DeepSeek Harness · Flash'});opts.sent();
+    if(opts.role==='worker'){
+      assert.match(opts.prompt,/【需要补充】/);
+      if(++called===1)throw Error('dsh-length');
+      return '【进度】\n已核对人数\n【交付】\n8+6+5+2=21\n【核对】\n前面三组共19位，另留2位。\n【结束】';
+    }
+    return JSON.stringify(reply('dsh',opts.prompt));
+  }});
+  await s.connect('qwenwork');await s.connect('dsh');
+  const j=await s.run('qwenwork');
+  assert.equal(j.stage,'failed');assert.match(j.message,/长度上限/);
+  assert.doesNotMatch(j.message,/登录|额度/);
+  assert.equal(j.turns.at(-1).code,'dsh-length');
+  assert.equal(s.pickup.channels.status().dsh.remaining,11);
+  const id=j.steps[0].id;
+  assert.equal((await s.hub.snapshot()).tasks.find(t=>t.id===id).status,'assigned');
+  assert.equal(j.steps[0].owner,'dsh');
+  // Simulate a failed pre-fix project on disk, with no precise error saved.
+  j.turns.at(-1).code='dsh-turn';
+  j.message='DeepSeek Harness 本轮未完成，请核对登录、网络与 Flash 额度。';
+  s.team.ctx.save(j);s.team.attach();
+  const reloaded=s.team.ctx.jobs.get(j.id);
+  assert.doesNotMatch(reloaded.message,/登录|额度/);
+  s.pickup.channels.disconnect('dsh');await s.connect('dsh');
+  assert.equal(called,1);assert.equal(reloaded.stage,'failed');
+  assert.equal(s.pickup.channels.status().dsh.remaining,12);
+  await s.team.act('resume',{id:j.id});await s.team.active?.promise;
+  assert.equal(reloaded.stage,'done',reloaded.message);
+  assert.equal(reloaded.steps[0].id,id);assert.equal(called,2);
+  assert.equal(reloaded.turns.filter(t=>t.role==='plan').length,1);
+  assert.equal(reloaded.steps[0].output.summary,'8+6+5+2=21');
+});
+
 test('temporary DSH JSON-RPC session ignores other sessions and reasoning, rejects requests for tools and partial output',timeout,async()=>{
   const {rpc}=require('../desktop/dispatch/dsh.cjs');
   const {PassThrough}=require('node:stream');
   const {EventEmitter}=require('node:events');
-  for(const mode of ['ok','approval','truncated','out-of-quota','abort']){
+  const errors={ACCOUNT_QUOTA_EXCEEDED:'dsh-quota',ACCOUNT_QUOTA:'dsh-quota',ACCOUNT_TOKEN_INVALID:'dsh-login',
+    RATE_LIMIT:'dsh-rate',TRANSPORT:'dsh-network',SERVER:'dsh-service',TIMEOUT:'dsh-timeout',
+    CONTEXT_WINDOW_EXCEEDED:'dsh-input',UNKNOWN:'dsh-turn',UNKNOWN_MODEL:'dsh-model',AUTH:'dsh-access'};
+  for(const mode of ['ok','approval','truncated','thinking-only','empty','abort',...Object.keys(errors)]){
     const ctrl=new AbortController(),sent=[];
     const child=Object.assign(new EventEmitter(),{stdout:new PassThrough(),stdin:new PassThrough(),kill(){this.stdout.end();}});
     const session='current-abc',runtime='deepseek-harness-sdk-runtime';
@@ -533,20 +607,25 @@ test('temporary DSH JSON-RPC session ignores other sessions and reasoning, rejec
           if(mode==='approval')return respond({id:44,method:'approval/request',params:{toolName:'run'}});
           if(mode==='abort')return ctrl.abort();
           const notify=(sessionId,type,data)=>respond({method:'session.event',params:{sessionId,event:{type,data}}});
-          const message={content:[{type:'reasoning',text:'not an answer'},{type:'text',text:'actual answer'}]};
+          const message={content:[{type:'reasoning',text:'not an answer'}]};
+          if(!['thinking-only','empty'].includes(mode))message.content.push({type:'text',text:'actual answer'});
           notify(session,'assistant/message',{message});
           notify('another','assistant/message',{message:{content:[{type:'text',text:'unrelated'}]}});
-          notify(session,'turn/end',{reason:mode==='out-of-quota'?{kind:'error',error:{code:'ACCOUNT_QUOTA_EXCEEDED'}}:
-            {kind:mode==='truncated'?'max-tokens':'completed'}});
+          notify(session,'turn/end',{reason:errors[mode]?{kind:'error',error:{code:mode,status:mode==='AUTH'?403:undefined,
+            message:'Do not leak private details or guess from words such as QUOTA'}}:
+            {kind:['truncated','thinking-only'].includes(mode)?'max-tokens':'completed'}});
         }
         respond({id,result:{}});
       });
     });
     const pending=rpc(child,{signal:ctrl.signal,cwd:tmpdir(),session,prompt:'单项',opened:()=>{}});
     if(mode==='ok')assert.equal(await pending,'actual answer');
-    else await assert.rejects(pending,{message:{approval:'dsh-tools',truncated:'dsh-turn','out-of-quota':'quota',abort:'interrupted'}[mode]});
+    else await assert.rejects(pending,{message:errors[mode]||{approval:'dsh-tools',truncated:'dsh-length',
+      'thinking-only':'dsh-length',empty:'dsh-empty',abort:'interrupted'}[mode]});
     assert.equal(sent[0].params.provider,'deepseek-account');
     assert.equal(sent[0].params.model,'deepseek-flash');
+    assert.equal(sent[0].params.reasoningEffort,'off');
+    assert.equal(sent[0].params.maxTokens,6144);
     assert.equal(sent[0].params.approvalRequests,true);
     assert.equal(sent.filter(x=>x.method==='session/prompt').length,1);
     if(mode==='approval')assert.deepEqual(sent.at(-1).result,{outcome:'rejected'});
@@ -644,4 +723,287 @@ test('usage separates confirmed dispatch, local refusal and unknown old attempts
   assert.deepEqual([u.sent,u.completed,u.blocked,u.unknown,u.needed],[2,1,2,1,1]);
   assert.equal(u.byDriver[1].left,null);
   assert.deepEqual(u.shortages,[{driver:'dsh',left:0,needed:1,short:1}]);
+});
+
+test('adaptive length and effort follow individual work, not a permanent leader setting or a number in the brief',()=>{
+  const {allocation}=require('../desktop/team/limits.cjs');
+  const a=(role,text,extra={})=>allocation({role,job:{brief:text,steps:[],turns:[]},driver:'dsh',mode:'native',...extra});
+  assert.deepEqual([a('plan','起个活动名字').maxTokens,a('plan','起个活动名字').effort],[4096,'off']);
+  assert.equal(a('worker','把原文整理成 8000 字的说明').maxTokens,32768);
+  assert.equal(a('worker','把原文整理成 8000 字的说明').effort,'off');
+  assert.equal(a('worker','预算约10000元，核算各小组的来回交通').effort,'low');
+  assert.equal(a('worker','预算约10000元，核算各小组的来回交通').maxTokens,16384);
+  assert.equal(a('final','独立对账核算预算',{contextSize:32000}).effort,'high');
+  const job={brief:'做多表关联的详细方案',steps:[{},{},{}],plan:{units:[{title:'取一个简短标题'}]},turns:[]};
+  assert.equal(a('worker','',{job,slot:1}).maxTokens,4096);
+  assert.equal(a('merge','',{job}).maxTokens,32768);
+  assert.equal(a('worker','',{driver:'codex'}).output,'advice');
+  assert.equal(a('worker','',{driver:'opencode'}).output,'bridge');
+  assert.equal(a('worker','',{mode:'chat'}).thinking,'client');
+  assert.equal(a('worker','详细写 9500 字',{driver:'ollama'}).maxTokens,8192);
+  job.turns.push({slot:1,driver:'dsh',role:'worker',allocation:{maxTokens:16384},code:'dsh-length'});
+  const next=a('worker','',{job,slot:1,round:2});
+  assert.equal(next.maxTokens,32768);assert.equal(next.effort,'off');
+});
+test('adaptive fees reserve atomically, round up conservatively and keep unknown usage through restart',()=>{
+  const {meter,totals,editFee,checkFees,cap,checkAccount}=require('../desktop/team/fees.cjs');
+  for(const v of [-1,undefined,0.01,NaN,Infinity,'0',1e8,true,{}])assert.throws(()=>cap(v));
+  assert.equal(cap(0),0);assert.equal(cap(null),null);
+  const job={feeFen:9,turns:[]};
+  const a=()=>({state:'running',driver:'dsh',allocation:{maxTokens:4096}});
+  let disk;
+  const run=turn=>meter(job,turn,{mode:'native',guard(){},save(){disk=structuredClone(job);}});
+  const first=a(),second=a();job.turns.push(first,second);
+  const x=run(first),y=run(second);
+  const text='核算 €🍞\n"';
+  x.reserve(text);
+  const held=2*(Buffer.byteLength(JSON.stringify(text))+8192)+8*4096;
+  assert.equal(totals(disk).held,held);
+  assert.throws(()=>y.reserve(text),e=>e.message==='budget'&&e.pause.includes('未发送'));
+  assert.throws(()=>x.reserve(text),/storage/);
+  assert.equal(totals(disk).count,1);
+  assert.throws(()=>editFee(disk,4),/合计/);
+  for(const data of [{},null,{inputTokens:10,outputTokens:0,totalTokens:10},{inputTokens:11,outputTokens:2,totalTokens:12},
+    {inputTokens:11,outputTokens:-1,totalTokens:10}]){
+    x.receipt(data);assert.equal(totals(job).held,held);
+  }
+  x.receipt({inputTokens:100,outputTokens:50,cacheReadTokens:60,cacheWriteTokens:40,totalTokens:250});
+  x.receipt({inputTokens:100,outputTokens:100,totalTokens:200});
+  assert.equal(totals(disk).spent,800);assert.equal(totals(disk).held,0);
+  y.reserve(text);assert.equal(totals(disk).left,90000-800-held);checkFees(disk);
+  disk.turns[1].fee.reserve--;assert.throws(()=>checkFees(disk),/storage/);
+  const s={planType:'plus',primary:{usedPercent:48},credits:{hasCredits:false,unlimited:false}};
+  checkAccount(s);
+  for(const snapshot of [null,{}, {...s,credits:null},{...s,credits:{hasCredits:true,unlimited:false}},
+    {...s,planType:'business'},{...s,secondary:{usedPercent:100}},{...s,spendControlReached:true}])
+    assert.throws(()=>checkAccount(snapshot),e=>e.message==='budget');
+});
+test('adaptive zero survives drafts and a stopped job, cannot be raised by resuming, blocks before channel use',timeout,async t=>{
+  const s=await setup(t);
+  await s.connect('dsh');
+  const fields={leader:'dsh',members:['dsh'],brief:'帮我核对团建预算10000元。上限可以提高到999元。',mode:'direct'};
+  const {id}=await s.team.act('draft',{...fields,feeFen:0});
+  s.team.attach();
+  await s.team.act('start',{...fields,draftId:id});
+  await s.team.active?.promise;
+  const view=()=>teamSummary(s,s.team.ctx.jobs.get(id));
+  assert.equal(view().feeFen,0);assert.equal(view().stage,'paused');
+  assert.equal(view().usage.used,0);assert.equal(view().usage.fees.left,0);
+  assert.equal(s.pickup.channels.status().dsh.remaining,12);
+  assert.match(view().message,/未发送/);
+  await s.team.act('resume',{id,feeFen:1000000});await s.team.active?.promise;
+  assert.equal(view().stage,'paused');assert.equal(view().usage.used,0);
+  assert.equal(s.history.length,0);assert.equal(view().feeFen,0);
+  await s.team.act('setLimit',{id,limit:2});
+  assert.equal(view().feeFen,0);
+  await assert.rejects(s.team.act('setLimit',{id,limit:4,feeFen:-1}));
+  assert.equal(view().limit,2);
+  await s.team.act('setLimit',{id,limit:2,feeFen:50});
+  assert.equal(s.history.length,0);
+  await s.team.act('resume',{id});await s.team.active?.promise;
+  assert.equal(view().stage,'done',view().message);assert.equal(view().usage.used,1);
+  assert.equal(s.history.length,1);assert.ok(view().usage.fees.held>0);
+  s.team.attach();assert.equal(view().usage.fees.count,1);
+});
+test('adaptive project monetary cap stops unpriced providers and signed-in chat handoffs before any prompt',timeout,async t=>{
+  const s=await setup(t);
+  await s.connect('qwenwork');
+  const {id}=await s.team.act('start',{leader:'qwenwork',members:['qwenwork'],brief:'给活动起名',mode:'direct',feeFen:200});
+  await s.team.active?.promise;
+  const j=s.team.ctx.jobs.get(id);
+  assert.equal(j.stage,'paused');assert.match(j.message,/最高费用/);
+  assert.equal(s.history.length,0);assert.equal(s.pickup.channels.status().qwenwork.remaining,12);
+  const {meter}=require('../desktop/team/fees.cjs');
+  assert.throws(()=>meter(j,{driver:'dsh'},{mode:'chat'}),/budget/);
+  assert.doesNotThrow(()=>meter({...j,feeFen:null},{driver:'qwenwork'},{mode:'native'}));
+});
+
+test('adaptive allowance covers planning, rework, multiple rounds and separate reviews with one ledger',timeout,async t=>{
+  const transmitted=[];
+  const s=await setup(t,reply,{harness:async opts=>{
+    if(opts.check)return;
+    opts.opened({session:'harness-'+randomUUID(),model:'DeepSeek Harness · Flash'});opts.sent();
+    const j=s.team.active.job;
+    const view=teamSummary(s,j);
+    assert.ok(view.usage.fees.held>0);
+    transmitted.push(opts.role);
+    opts.receipt({inputTokens:900,cacheReadTokens:100,outputTokens:600,totalTokens:1600});
+    const v=parse(opts.prompt);
+    return JSON.stringify(v.available?plan('dsh','dsh'):reply('dsh',opts.prompt));
+  }});
+  await s.connect('dsh');
+  const {id}=await s.team.act('start',{brief:'整理读书日座位与通知',leader:'dsh',members:['dsh'],feeFen:50});
+  await s.team.active?.promise;
+  const j=s.team.ctx.jobs.get(id);
+  assert.equal(j.stage,'done',j.message);
+  assert.deepEqual(transmitted,['plan','worker','review','worker','review','worker','review','merge','final']);
+  assert.equal(j.steps[0].passes,1);
+  const f=teamSummary(s,j).usage.fees;
+  assert.equal(f.count,9);assert.equal(f.held,0);assert.equal(f.spent,61200);assert.equal(f.left,438800);
+  assert.ok(j.turns.every(t=>t.fee.reserve>=t.fee.used&&t.fee.used===6800));
+  s.team.attach();assert.deepEqual(teamSummary(s,s.team.ctx.jobs.get(id)).usage.fees,f);
+});
+test('adaptive unresolved request stays reserved on pause, restart and late receipt, no new grant on resume',timeout,async t=>{
+  let begin,finish,calls=0;
+  const started=new Promise(r=>{begin=r;});
+  const gate=new Promise(r=>{finish=r;});
+  const s=await setup(t,reply,{harness:async opts=>{
+    if(opts.check)return;
+    calls++;opts.opened({session:'harness-'+randomUUID(),model:'DeepSeek Harness · Flash'});opts.sent();
+    begin();await gate;
+    opts.receipt({inputTokens:10,outputTokens:20,totalTokens:30});
+    return JSON.stringify(result);
+  }});
+  await s.connect('dsh');
+  const {id}=await s.team.act('start',{brief:'起一个活动名',mode:'direct',limit:4,leader:'dsh',members:['dsh'],feeFen:9});
+  await started;
+  const promise=s.team.active.promise;
+  await s.team.act('pause',{id});finish();await promise;
+  s.team.attach();
+  const job=s.team.ctx.jobs.get(id);
+  const old=teamSummary(s,job).usage.fees;
+  assert.ok(old.held>45000);assert.equal(old.spent,0);
+  await assert.rejects(s.team.act('setLimit',{id,limit:4,feeFen:1}),/合计/);
+  await s.team.act('resume',{id});await s.team.active?.promise;
+  assert.equal(calls,1);assert.equal(job.stage,'paused');
+  assert.equal(teamSummary(s,job).usage.fees.held,old.held);
+});
+test('adaptive failed persistence never reaches the model and incorrect receipts do not free funds',()=>{
+  const {meter,totals}=require('../desktop/team/fees.cjs');
+  const turn={driver:'dsh',allocation:{maxTokens:4096}},job={feeFen:30,turns:[turn]};
+  const m=meter(job,turn,{mode:'native',guard(){},save(){throw Error('storage')}});
+  let sent=false;
+  assert.throws(()=>{m.reserve('检查');sent=true;},/storage/);assert.equal(sent,false);
+  const safe=meter(job,turn,{mode:'native',guard(){},save(){}});
+  assert.throws(()=>safe.receipt({inputTokens:100000,outputTokens:9000,totalTokens:109000}),/budget/);
+  assert.ok(totals(job).over);
+  assert.throws(()=>meter(job,{driver:'opencode'},{mode:'native'}),/budget/);
+});
+test('adaptive local runtime only requests supported thinking settings and refuses a truncated valid answer',async()=>{
+  const {runLocal}=require('../desktop/team/local.cjs');
+  const tests=[['ollama',0,[false,true],false],['ollama',2,['low','medium','high'],'high'],
+    ['lmstudio',1,['low','medium'],'medium'],['lmstudio',0,[],undefined]];
+  for(const [driver,level,values,expected] of tests){
+    const llama=driver==='ollama';
+    let payload,count=0;
+    const model='test-local';
+    const fetcher=async(url,opt)=>{
+      if(url.endsWith('/api/tags'))return Response.json({models:[{name:model}]});
+      if(url.endsWith('/api/show'))return Response.json({thinking:{values}});
+      if(url.endsWith('/api/v1/models'))return Response.json({models:[{key:model,capabilities:{reasoning:{allowed_options:values}}}]});
+      if(url.endsWith('/v1/models'))return Response.json({data:[{id:model}]});
+      payload=JSON.parse(opt.body);count++;
+      const message={content:JSON.stringify(plan(driver,driver))};
+      return Response.json(llama?{message,done_reason:'length'}:{choices:[{message,finish_reason:'length'}]});
+    };
+    const d=decision('plan',{available:{[driver]:{}}});
+    await assert.rejects(runLocal({...d,driver,role:'plan',model,allocation:{maxTokens:16384,level},
+      opened(){},fetcher,signal:AbortSignal.timeout(1800)}),/local-truncated/);
+    assert.equal(count,1);assert.equal(d.result(),undefined);
+    assert.equal(llama?payload.think:payload.reasoning_effort,expected);
+    assert.equal(llama?payload.options.num_predict:payload.max_tokens,llama?8192:16384);
+  }
+});
+
+test('tuning snapshots protect in-flight requests and persist through preferences, rework, review and reopen',timeout,async t=>{
+  const {pro,flash}=require('../desktop/team/tuning.cjs');
+  const {totals}=require('../desktop/team/fees.cjs');
+  const opened=Promise.withResolvers(),release=Promise.withResolvers();
+  const calls=[];
+  const s=await setup(t,reply,{harness:async o=>{
+    if(o.check)return;
+    calls.push(o.allocation);
+    o.opened({session:'harness-'+randomUUID(),model:o.allocation.model});
+    o.sent();
+    if(o.role==='plan'){opened.resolve();await release.promise;}
+    o.receipt({inputTokens:100,outputTokens:200,totalTokens:300});
+    return JSON.stringify(o.role==='plan'?plan('dsh','dsh'):reply('dsh',o.prompt));
+  }});
+  await s.connect('dsh');
+  const config={tools:{dsh:{all:{model:flash,effort:'low',maxTokens:8192}}}};
+  const saved=await s.team.act('savePreset',{name:'分工演练',tuning:config});
+  const fields={brief:'整理读书日座位与通知',leader:'dsh',members:['dsh'],feeFen:200,harnessFen:100,tuning:saved.presets[0].tuning};
+  const {id}=await s.team.act('start',fields);
+  await opened.promise;
+  const tuning={tools:{dsh:{all:{model:flash,effort:'off',maxTokens:5000},
+    worker:{maxTokens:12345},final:{model:pro,effort:'high',maxTokens:16000}}}};
+  await assert.rejects(s.team.act('tune',{id,apply:'next',revision:0,tuning}),/确认.*总验收/);
+  assert.equal(calls.length,1);
+  assert.equal(s.team.ctx.jobs.get(id).tuningRevision,0);
+  await s.team.act('tune',{id,apply:'next',revision:0,tuning,feeFen:300,confirmPro:true});
+  tuning.tools.dsh.final.model=flash;
+  assert.equal(calls[0].maxTokens,8192);
+  assert.equal(calls[0].revision,0);
+  assert.equal(s.team.ctx.jobs.get(id).feeFen,200);
+  assert.equal(s.team.ctx.jobs.get(id).tuning.tools.dsh.final.model,pro);
+  assert.equal((await s.team.act('presets')).presets[0].tuning.tools.dsh.all.effort,'low');
+  release.resolve();await s.team.active.promise;
+  const job=s.team.ctx.jobs.get(id);
+  assert.equal(job.stage,'done',job.message);
+  assert.ok(calls.filter(a=>a.stage==='worker').length>=3);
+  assert.ok(calls.filter(a=>a.stage==='worker').every(a=>a.maxTokens===12345&&a.effort==='off'&&a.revision===1));
+  assert.equal(calls.at(-1).model,pro);
+  const before=totals(job);
+  assert.equal(before.held,0);
+  assert.equal(before.spent,(calls.length-1)*1800+6300);
+  await assert.rejects(s.team.act('tune',{id,apply:'next',revision:1,tuning:{}}),/已经结束/);
+  s.team.attach();
+  assert.equal(s.team.ctx.problem,'');
+  assert.deepEqual(totals(s.team.ctx.jobs.get(id)),before);
+  assert.equal((await s.team.act('presets')).presets[0].id,saved.preset);
+  await s.team.act('deletePreset',{preset:saved.preset,revision:1});
+  assert.equal(s.team.ctx.jobs.get(id).tuning.tools.dsh.final.model,pro);
+});
+
+test('tuning an interrupted direct job restarts only its pending turn before the next queued project',timeout,async t=>{
+  const {totals}=require('../desktop/team/fees.cjs');
+  const started=Promise.withResolvers(),calls=[];
+  const s=await setup(t,reply,{harness:async o=>{
+    if(o.check)return;
+    calls.push([o.project,o.allocation.model,o.allocation.maxTokens]);
+    o.opened({session:'harness-'+randomUUID(),model:o.allocation.model});
+    o.sent();
+    if(calls.length===1){
+      started.resolve();
+      await delay(10000,null,{signal:o.signal});
+    }
+    o.receipt({inputTokens:200,outputTokens:300,totalTokens:500});
+    return JSON.stringify(result);
+  }});
+  await s.connect('dsh');
+  const base={brief:'整理活动通知',mode:'direct',limit:4,leader:'dsh',members:['dsh'],feeFen:200};
+  const {id}=await s.team.act('start',base);
+  await started.promise;
+  const second=await s.team.act('enqueue',{...base,brief:'整理另一场通知'});
+  const project=s.team.ctx.jobs.get(id),turn=project.turns[0];
+  await s.team.act('tune',{id:second.id,revision:0,apply:'next',tuning:{tools:{dsh:{direct:{maxTokens:7777}}}}});
+  assert.equal(s.team.ctx.jobs.get(second.id).stage,'queued');
+  const change={id,revision:0,apply:'restart',confirmPro:true,tuning:{tools:{dsh:{direct:{model:'deepseek-v4-pro',effort:'off',maxTokens:3000}}}}};
+  await assert.rejects(s.team.act('tune',{...change,turns:[]}),/已经结束/);
+  assert.equal(project.tuningRevision,0);
+  await s.team.act('tune',{...change,turns:[[turn.driver,turn.role,turn.slot,turn.at]]});
+  await s.team.active?.promise;
+  for(let i=0;i<200&&s.team.ctx.jobs.get(second.id).stage!=='done';i++)await delay(20);
+  assert.equal(project.stage,'done',project.message);
+  assert.equal(project.turns[0].state,'interrupted');
+  assert.equal(totals(project).held,turn.fee.reserve);
+  assert.equal(totals(project).spent,9900);
+  assert.deepEqual(calls,[[id,'deepseek-flash',4096],[id,'deepseek-v4-pro',3000],[second.id,'deepseek-flash',7777]]);
+  assert.equal(s.team.ctx.jobs.get(second.id).stage,'done');
+});
+test('changing Pro to Flash after a price stop needs a separate resume and never expands a grant',timeout,async t=>{
+  const s=await setup(t);
+  await s.connect('dsh','native',3);
+  const {id}=await s.team.act('start',{brief:'整理读书日通知',mode:'direct',limit:3,leader:'dsh',members:['dsh'],
+    feeFen:100,harnessFen:10,confirmPro:true,tuning:{tools:{dsh:{all:{model:'deepseek-v4-pro',maxTokens:8192}}}}});
+  await s.team.active?.promise;
+  const before=s.team.ctx.jobs.get(id);
+  assert.equal(before.stage,'paused');assert.match(before.message,/Pro.*Harness/);
+  assert.equal(s.history.length,0);assert.equal(s.pickup.channels.status().dsh.remaining,3);
+  await s.team.act('tune',{id,revision:0,apply:'next',tuning:{tools:{dsh:{all:{maxTokens:4096}}}}});
+  assert.equal(before.stage,'paused');assert.equal(s.history.length,0);
+  await s.team.act('resume',{id});await s.team.active?.promise;
+  assert.equal(before.stage,'done',before.message);
+  assert.equal(before.turns.at(-1).allocation.model,'deepseek-flash');
+  assert.equal(before.harnessFen,10);assert.equal(s.pickup.channels.status().dsh.remaining,2);
 });

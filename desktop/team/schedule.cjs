@@ -2,12 +2,14 @@
 const {newID,now}=require('./store.cjs');
 const {contract}=require('./acceptance.cjs');
 const {usage}=require('./usage.cjs');
+const {cap,editFee}=require('./fees.cjs');
+const {forProject}=require('./tuning.cjs');
 
 function limitFor(n){
   if(!Number.isInteger(n)||n<1||n>120)throw Error('项目轮数上限应为 1 到 120 的整数。');
   return n;
 }
-function prepareProject(ctx,fields,options){
+function prepareProject(ctx,fields,options,draftOnly=false){
   const mode=fields.mode??'team';
   if(!['team','direct'].includes(mode))throw Error('请选择直接做或多人协作。');
   if(mode==='direct'&&options.members.length&&(options.members.length!==1||options.leader!==options.reviewer))
@@ -15,15 +17,22 @@ function prepareProject(ctx,fields,options){
   if(mode==='team'&&fields.strictTeam===true&&options.members.length<2)
     throw Error('需要所选工具都参与时，请至少选择两款工具。');
   const limit=limitFor(fields.limit??(mode==='direct'?1:40));
+  const planOnly=mode==='team'&&!draftOnly&&fields.planOnly===true;
+  // One planning call, two independent units with a review each, a merge and a final review.
+  if(mode==='team'&&!draftOnly&&limit<7&&!planOnly)
+    throw Error('完整协作至少需要 7 轮。请提高上限、改为直接做，或明确选择只做计划。');
   if(typeof fields.brief!=='string'||!fields.brief.trim()||fields.brief.length>10000||fields.brief.includes('\0'))
     throw Error('请用 1 到 10000 个字描述想要的成果。');
   const draft=fields.draftId&&ctx.jobs.get(fields.draftId);
   if(fields.draftId&&draft?.stage!=='draft')throw Error('草稿已经提交或变化，请刷新后再试。');
+  const feeFen=cap(Object.hasOwn(fields,'feeFen')?fields.feeFen:draft?.feeFen??null);
+  const harnessFen=cap(Object.hasOwn(fields,'harnessFen')?fields.harnessFen:draft?.harnessFen??null);
+  const tuning=forProject(Object.hasOwn(fields,'tuning')?fields.tuning:draft?.tuning,options.members);
   const requirements=Object.fromEntries(['names','columns','numbers'].map(k=>[k,fields.requirements?.[k]??'']));
   const brief=fields.brief.trim();
-  const criteria=contract({brief,requirements});
-  const job={version:1,strictTeam:mode==='team'&&fields.strictTeam===true,id:draft?.id||newID(),mode,limit,brief,criteria,requirements,...options,
-    created:draft?.created||now(),stage:'planning',steps:[],events:[],turns:[],replies:[],
+  const criteria=contract({brief,requirements},{allowUnsupported:draftOnly});
+  const job={version:1,planOnly,strictTeam:mode==='team'&&fields.strictTeam===true,id:draft?.id||newID(),mode,limit,brief,criteria,requirements,...options,feeFen,
+    created:draft?.created||now(),stage:'planning',steps:[],events:[],turns:[],replies:[],tuning,harnessFen,tuningRevision:0,
     root:{generation:0,owner:options.leader,round:0,passes:0}};
   ctx.materials.choose(ctx,fields,job);
   return job;
@@ -44,7 +53,7 @@ class Line {
     this.soon=setImmediate(()=>{
       this.soon=null;
       const t=this.team;
-      if(t.active||t.saving||t.starting||!this.waiting.size)return;
+      if(t.active||t.saving||t.starting||t.restarting||!this.waiting.size)return;
       const {ctx,j,stamps}=this.waiting.values().next().value;
       this.waiting.delete(j.id);
       if(ctx!==t.ctx||ctx.broken||j.stage!=='queued')return this.kick();
@@ -74,11 +83,18 @@ class Line {
       this.waiting.delete(j.id);
       j.stage='cancelled';j.message='已取消，未发送需求。';
     }else if(action==='setLimit'){
-      if(!['waiting','failed','paused','queued'].includes(j.stage))throw Error('请先暂停再修改轮数。');
+      if(!['waiting','failed','paused','queued'].includes(j.stage)||this.team.active?.job===j)throw Error('请先暂停再修改项目上限。');
       const n=limitFor(fields.limit);
+      if(j.stage==='queued'&&j.mode==='team'&&!j.planOnly&&n<7)throw Error('完整协作至少需要 7 轮，排队中的项目不会自动改成只做计划。');
       if(n<usage(j).used)throw Error('上限不能少于已使用的轮数。');
-      j.limit=n;
-      j.message='当前项目上限为 '+n+' 轮。工具本身的剩余额度不变。';
+      const feeFen=editFee(j,Object.hasOwn(fields,'feeFen')?fields.feeFen:j.feeFen??null);
+      const harnessFen=editFee(j,Object.hasOwn(fields,'harnessFen')?fields.harnessFen:j.harnessFen??null);
+      const changed=feeFen!==(j.feeFen??null)||harnessFen!==(j.harnessFen??null);
+      j.limit=n;j.feeFen=feeFen;j.harnessFen=harnessFen;
+      const message='当前项目上限为 '+n+' 轮，'+(feeFen===null?'未设总金额上限':'AI 费用最多 '+(feeFen/100).toFixed(2)+' 元')+
+        (harnessFen===null?'':'，其中 Harness 最多 '+(harnessFen/100).toFixed(2)+' 元')+'。工具本身的剩余额度不变。';
+      if(changed)j.events.push({ts:now(),slot:0,text:message});
+      if(!j.question)j.message=message;
     }else throw Error('未知项目操作。');
     this.team.save(ctx,j);
     return {id:j.id};

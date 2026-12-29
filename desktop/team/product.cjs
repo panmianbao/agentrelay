@@ -9,6 +9,7 @@ function fail(text){throw Error(text);}
 function nameOf(value){
   if(typeof value!=='string')fail('文件名无效。');
   const name=value.normalize('NFC');
+  if(/\.(?:doc[xm]?|xls[xm]?|ppt[xm]?|pdf)$/i.test(name))fail('暂不支持直接交付 Word、Excel、PPT 或 PDF。可用 .html 可打印网页或 .csv 表格，请先确认。');
   const parts=name.split('/');
   if(!allowed.test(name)||name.length>112||parts.length>5||parts.some(p=>
     !p||p.length>70||p.startsWith('.')||p.trim()!==p||p.endsWith('.')||

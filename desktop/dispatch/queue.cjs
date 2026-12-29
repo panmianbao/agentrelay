@@ -10,6 +10,8 @@ const {taskTools}=require('./tools.cjs');
 const {runCodex}=require('./codex.cjs');
 const {runOpenCode,connected}=require('./opencode.cjs');
 const {Channels,automatic,channelErrors}=require('./channels.cjs');
+const {forProject,validateJob}=require('../team/tuning.cjs');
+const {isDeepStrictEqual}=require('node:util');
 
 const errors={
   ...channelErrors,
@@ -24,6 +26,7 @@ const errors={
   mcp:'OpenCode 未能连接这项任务，未授予其他权限。请检查客户端版本后重试。',
   protocol:'当前 Codex 不支持受限会话，已停止。请更新 Codex 后重试。',
   'free-missing':'当前没有可用的指定免费模型。没有改用付费模型。',
+  'model-choice':'当前连接不能使用选定的模型或档位。请点击「AI 设置」重新选择，或恢复自动。',
   quota:'本次额度已用完或服务限流。请等额度恢复后重试，没有切换模型。',
   interrupted:'上次连接中断，已保留记录。请确认后再继续，避免重复执行。',
   incomplete:'这轮还没有交付或说明缺少的信息。可以查看记录后重试。',
@@ -34,6 +37,7 @@ const errors={
   unknown:'这次没有连接成功。请检查客户端和本机服务后重试。'
 };
 const drivers=['codex','opencode','qwenwork','dsh'];
+const {allocation}=require('../team/limits.cjs');
 const route=a=>drivers.includes(a?.harness?.toLowerCase())?a.harness.toLowerCase():null;
 const open=t=>['assigned','accepted','in_progress','rework'].includes(t?.status);
 const final=t=>['verified','expired','rejected'].includes(t?.status);
@@ -51,6 +55,8 @@ function bind(file){
     for(const j of saved.jobs){
       if(!drivers.includes(j.driver)||!/^task-[a-z0-9-]{1,64}$/.test(j.id))continue;
       // Never replay a model call whose outcome is uncertain after a crash.
+      try{validateJob({...j,members:[j.driver]});}
+      catch{delete j.tuning;j.tuningRevision=0;j.state='failed';j.resume=false;j.error='model-choice';}
       if(j.state==='running'||(j.armed && !['closed','delivered','stopped'].includes(j.state))){
         j.state='failed';j.error='interrupted';
       }
@@ -179,7 +185,8 @@ class Pickup extends EventEmitter{
     const state=final(t)?'closed':t.status==='delivered'?'delivered':
       t.status==='rework'&&j.state==='delivered'?(j.resume?'queued':'stopped'):j.state;
     const problem=state==='failed'?(errors[j.error]||errors.unknown):'';
-    return {state,driver,round,session,model,updated,problem,resume:j.resume};
+    return {state,driver,round,session,model,updated,problem,resume:j.resume,
+      tuning:j.tuning,tuningRevision:j.tuningRevision||0,allocation:j.allocation};
   }
   async decorate(data){
     const ctx=this.context;
@@ -206,10 +213,10 @@ class Pickup extends EventEmitter{
     },ms);
     ctx.tick.unref?.();
   }
-  enroll(ctx,t,a,{armed=false,launch=false,stamp}={}){
+  enroll(ctx,t,a,{armed=false,launch=false,stamp,tuning}={}){
     if(!validTask(t)||!open(t)||!route(a)||t.to_agent!==a.id)throw Error('此任务暂不支持自动接单。');
     const j={id:t.id,to:t.to_agent,from:t.from_agent,created:t.created_at,name:a.name,driver:route(a),
-      state:'queued',armed,resume:true,round:0,lastRead:0,marker:0,chain:0,stamp};
+      state:'queued',armed,resume:true,round:0,lastRead:0,marker:0,chain:0,stamp,tuning,tuningRevision:0};
     ctx.jobs.set(t.id,j);
     if(launch)ctx.permits.add(t.id);
     this.update(ctx,j,{state:'queued'});
@@ -243,16 +250,18 @@ class Pickup extends EventEmitter{
       const a=(await ctx.request('agents')).find(a=>a.id===input.to);
       if(!route(a))throw Error('请选择已支持自动接单的成员。');
       const stamp=this.permit(route(a));
+      const {tuning:rules,...taskFields}=input;
+      const tuning=forProject(rules,[route(a)]);
       if(input.files?.length)throw Error('自动接单仅处理文字。请清空相关文件或改选只放收件箱。');
       if(ctx!==this.context||!this.persist(ctx))throw Error('工作区发生变化或无法保存，请重试。');
-      const task=await this.hub.act('assign',input);
+      const task=await this.hub.act('assign',taskFields);
       // The task has already been created. Never tell the user to submit it
       // a second time just because local enrollment was interrupted.
       if(ctx!==this.context)return {...task,pickupError:true};
-      this.enroll(ctx,task,a,{launch:true,stamp});
+      this.enroll(ctx,task,a,{launch:true,stamp,tuning});
       return {...task,automatic:!ctx.problem,pickupError:!!ctx.problem};
     }
-    if(!['retryPickup','stopPickup','armPickup','connectPickup'].includes(action))return this.hub.act(action,input);
+    if(!['retryPickup','stopPickup','armPickup','connectPickup','tunePickup'].includes(action))return this.hub.act(action,input);
     const ctx=this.require();
     if(action==='connectPickup'){
       if(this.checking||this.active.has('opencode')||this.reserved.has('opencode'))throw Error('OpenCode 正忙，请稍后再连接。');
@@ -291,18 +300,41 @@ class Pickup extends EventEmitter{
     const data=await this.hub.snapshot(Number.MAX_SAFE_INTEGER);
     const t=data.tasks.find(t=>t.id===input.id);
     const a=data.agents.find(a=>a.id===t?.to_agent);
+    if(action==='tunePickup'){
+      if(ctx!==this.context||!existing||!matches(existing,t)||!validTask(t)||!open(t)||existing.driver!==route(a)||
+        existing.name!==a.name||!['queued','running','waiting','failed','stopped'].includes(existing.state)||
+        !['next','restart'].includes(input.apply)||input.revision!==(existing.tuningRevision||0)||!Object.hasOwn(input,'tuning'))
+        throw Error('当前任务或 AI 设置已变化，请重新打开任务。');
+      const tuning=forProject(input.tuning,[existing.driver]);
+      const run=this.active.get(existing.driver),restart=input.apply==='restart';
+      if(restart){
+        if(run?.job!==existing||existing.state!=='running'||!existing.resume||run.controller.signal.aborted||
+          !isDeepStrictEqual(input.turns,[[existing.driver,'worker',0,existing.round]]))
+          throw Error('原来的轮次已经结束。请重新打开设置。');
+        if(existing.chain>=5)throw Error(errors.limit);
+        if(this.permit(existing.driver,{taskId:t.id})!==existing.stamp)throw Error(errors.changed);
+      }
+      if(!this.update(ctx,existing,{tuning,tuningRevision:input.revision+1,...(restart?{state:'queued'}:{})}))
+        throw Error(errors.storage);
+      if(restart)run.controller.abort();
+      this.wake();
+      return {id:t.id};
+    }
     if(ctx!==this.context||action!=='retryPickup'||!route(a)||!open(t)||!validTask(t))throw Error('任务状态已变化，请刷新。');
     if([...this.active.values()].some(x=>x.job.id===t.id))throw Error('任务正在处理或停止中，请稍候。');
     const stamp=this.permit(route(a),{taskId:t.id});
+    if(input.revision!==undefined&&input.revision!==(existing?.tuningRevision||0))throw Error('AI 设置已变化，请重新打开任务。');
+    const tuning=forProject(Object.hasOwn(input,'tuning')?input.tuning:existing?.tuning,[route(a)]);
     if(!existing){
       if(t.status!=='assigned')throw Error('只能启动仍未认领的任务。');
-      this.enroll(ctx,t,a,{launch:true,stamp});
+      this.enroll(ctx,t,a,{launch:true,stamp,tuning});
     }else{
       const returned=t.status==='rework'&&existing.state==='delivered'&&!existing.resume;
       if(!matches(existing,t)||existing.name!==a.name||existing.driver!==route(a)||
         (!returned&&!['failed','stopped','waiting'].includes(existing.state)))throw Error('任务状态已变化，请刷新。');
       ctx.permits.add(t.id);
-      this.update(ctx,existing,{state:'queued',armed:false,resume:true,error:null,chain:0,stamp});
+      this.update(ctx,existing,{state:'queued',armed:false,resume:true,error:null,chain:0,stamp,tuning,
+        tuningRevision:(existing.tuningRevision||0)+(isDeepStrictEqual(tuning,existing.tuning)?0:1)});
       this.wake(0);
     }
     return {queued:true};
@@ -385,8 +417,9 @@ class Pickup extends EventEmitter{
       events.some(e=>e.id>job.lastRead&&e.type==='memory.added'&&e.payload.task_id===t.id&&isNote(e.payload,t,self));
   }
   start(ctx,job,t,self){
+    const policy=allocation({driver:job.driver,mode:this.channels.get(job.driver)?.mode,task:t,round:job.round+1,job});
     if(!this.update(ctx,job,{state:'running',round:job.round+1,chain:job.chain+1,error:null,
-      session:null,model:null,lastRead:0,marker:t.memory?.latest?.id||0}))return;
+      session:null,model:null,allocation:policy,lastRead:0,marker:t.memory?.latest?.id||0}))return;
     const entry={ctx,job,controller:new AbortController()};
     this.active.set(job.driver,entry);
     entry.promise=this.run(entry,t,self).catch(()=>{
@@ -410,7 +443,10 @@ class Pickup extends EventEmitter{
     const call=taskTools({task,request:ctx.request,guard,onRead:id=>{job.lastRead=id;}});
     let error;
     try{
+      const policy=job.allocation;
+      if(job.driver==='dsh'&&policy.manualModel&&this.channels.get('dsh')?.mode!=='native')throw Error('model-choice');
       await this.drivers[job.driver]({task,call,signal,opened,allowLaunch,round:job.round,home:this.home,stamp:job.stamp,
+        allocation:policy,effort:policy.effort,
         runtime:this.runtime,folder:join(this.profile,'isolated'),executable:job.driver==='opencode'?this.executable:undefined});
     }catch(e){error=Object.hasOwn(errors,e.message)?e.message:'unknown';}
     // A client may resolve normally after acknowledging an abort.

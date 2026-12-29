@@ -1,6 +1,8 @@
 'use strict';
 const {providers,available}=require('./roster.cjs');
 const {validatePlan}=require('./decisions.cjs');
+const {totals}=require('./fees.cjs');
+const {selected}=require('./tuning.cjs');
 // A turn is a request to an AI tool, not a currency amount. Estimates count
 // only the unfinished steps, without speculating about future rework.
 function usage(job,channels={}){
@@ -44,7 +46,7 @@ function usage(job,channels={}){
   const used=job.turns.filter(t=>!t.localStop).length;
   const left=job.limit==null?null:Math.max(0,job.limit-used);
   const short=left===null?0:Math.max(0,sum('needed')-left);
-  return {byDriver,shortages,editable,used,left,short,canCombine:editable&&!!combinePlan(job),
+  return {byDriver,fees:totals(job),shortages,editable,used,left,short,canCombine:editable&&!!combinePlan(job),
     needed:sum('needed'),sent:sum('sent'),blocked:sum('blocked')+(job.budgetStops||0),
     completed:sum('completed'),unknown:sum('unknown'),planned:!!plan};
 }
@@ -83,7 +85,7 @@ function adjust(job,fields,catalog){
     const owners=fields.owners;
     if(!Array.isArray(owners)||owners.length!==job.steps.length||
         owners.some((id,i)=>!job.members.includes(id)||id!==job.steps[i].owner&&
-          !catalog.some(c=>c.id===id&&c.ready&&(!c.local||c.models.includes(job.models[id])))))
+          !catalog.some(c=>c.id===id&&c.ready&&(!c.local||c.models.includes(selected(job,id,'worker').model||job.models[id])))))
       throw Error('只能改派给本项目已允许参与并且就绪的成员。');
     const units=job.plan.units.map((u,i)=>u.owner===owners[i]?u:{...u,owner:owners[i],why:'按你的选择，交给已允许的成员。'});
     plan={...job.plan,units};

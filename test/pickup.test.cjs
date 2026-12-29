@@ -99,6 +99,48 @@ test('a new assignment triggers once, pauses, resumes on new facts and reworks w
   assert.equal(log.entries.at(-1).agent_id,a.from_agent);
   assert.equal(log.entries.filter(e=>e.status==='accepted').length,1);
 });
+test('one-off assignments keep rules local and accept a new snapshot only for their next request',{timeout},async t=>{
+  const calls=[],entered=Promise.withResolvers(),release=Promise.withResolvers();
+  const s=await scenario(t,async r=>{
+    calls.push(r.allocation);await begin(r);
+    if(r.round===1){
+      entered.resolve();await release.promise;
+      await r.call('append_task_memory',{kind:'blocker',text:'还缺另一份名单'});return;
+    }
+    await deliver(r.call);
+  });
+  const tuning={tools:{codex:{all:{model:'gpt-example',effort:'low',maxTokens:8192}}}};
+  const {id}=await s.assign({tuning});
+  await entered.promise;
+  assert.equal(calls[0].model,'gpt-example');
+  assert.doesNotMatch(JSON.stringify(await s.hub.snapshot(0)),/gpt-example/);
+  const changed={id,revision:0,tuning:{tools:{codex:{worker:{effort:'high',maxTokens:7168}}}},apply:'next'};
+  await s.queue.act('tunePickup',changed);
+  await assert.rejects(s.queue.act('tunePickup',changed),/变化/);
+  assert.equal(calls[0].maxTokens,8192);
+  release.resolve();await s.state(id,'waiting');
+  await s.queue.act('memory',{id,kind:'note',text:'第二批已到'});
+  await s.state(id,'delivered');
+  assert.equal(calls.length,2);assert.equal(calls[1].effort,'high');assert.equal(calls[1].maxTokens,7168);
+  await assert.rejects(s.queue.act('tunePickup',{...changed,revision:1}),/变化/);
+});
+test('one-off assignment restart waits for the correct round, preserves the original task and never starts twice',{timeout},async t=>{
+  const entered=Promise.withResolvers(),turns=[];
+  const s=await scenario(t,async r=>{
+    turns.push(r);await begin(r);
+    if(r.round===1){entered.resolve();await once(r.signal,'abort');return;}
+    await deliver(r.call);
+  });
+  const {id}=await s.assign();await entered.promise;
+  const update={id,revision:0,apply:'restart',tuning:{tools:{codex:{all:{effort:'high'}}}}};
+  await assert.rejects(s.queue.act('tunePickup',{...update,turns:[['codex','worker',0,2]]}),/轮次/);
+  assert.equal(turns[0].signal.aborted,false);
+  await s.queue.act('tunePickup',{...update,turns:[['codex','worker',0,1]]});
+  await s.state(id,'delivered');
+  assert.equal(turns.length,2);assert.equal(turns[0].signal.aborted,true);
+  assert.equal(turns[1].allocation.effort,'high');
+  assert.equal((await s.api('tasks')).length,1);
+});
 test('opt-in intake for future AI assignments is bounded and resets when the workspace reconnects',{timeout},async t=>{
   const order=[];let concurrent=0;
   const s=await scenario(t,async r=>{

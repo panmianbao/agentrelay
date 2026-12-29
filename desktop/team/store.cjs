@@ -10,6 +10,8 @@ const {affected,currentPlan}=require('./revisions.cjs');
 const {groups}=require('./questions.cjs');
 const {describe,validateSaved}=require('./materials.cjs');
 const {supplementReader}=require('./evidence.cjs');
+const {checkFees}=require('./fees.cjs');
+const {validateJob}=require('./tuning.cjs');
 
 const projectID=/^team-[a-f0-9]{32}$/;
 const running=j=>['planning','working','reviewing','merging','final','exporting'].includes(j.stage);
@@ -27,6 +29,8 @@ function check(j){
     !Array.isArray(j.steps)||!Array.isArray(j.events)||!Array.isArray(j.replies)||!Array.isArray(j.turns)||
     !j.brief||typeof j.brief!=='string'||j.brief.length>10000)throw Error('storage');
   validateSaved(j);
+  checkFees(j);
+  validateJob(j);
   if(j.limit!==undefined&&(!Number.isInteger(j.limit)||j.limit<1||j.limit>120))throw Error('storage');
   if(!blank&&j.mode==='direct'&&(j.members.length!==1||j.leader!==j.reviewer||j.steps.length))throw Error('storage');
   if(j.plan){
@@ -146,6 +150,12 @@ function load(profile,dir){
     const install=row=>{
       const j=check(JSON.parse(row.record));
       if(j.id!==row.id||!matching(db,j))throw Error('storage');
+      // Old versions collapsed several different failures into one banner.
+      // Refresh only the display copy without inferring an old stop reason.
+      if(j.stage==='failed'&&j.message==='DeepSeek Harness 本轮未完成，请核对登录、网络与 Flash 额度。'&&
+        j.turns.some(t=>t.driver==='dsh'&&t.code==='dsh-turn')){
+        j.message='上次 Harness 没有交回完整答案。进度已保留，继续时会从未完成的步骤开始，可能再次计费。';
+      }
       // A restart never grants permission to issue a fresh model call.
       if(running(j)||j.stage==='queued'){
         j.message=j.stage==='queued'?'重启后已暂停排队。请确认成员与用量，点击继续才会发送。':'上次运行中断。已保留进度，继续前会先核对已完成的内容。';
@@ -202,7 +212,10 @@ function load(profile,dir){
         if(!missing(db).length)this.problem='';
         return count;
       },
-      preferences(value){write('preferences',value);this.prefs=value;}};
+      preferences(value){
+        const next=this.prefs.presets&&!Object.hasOwn(value,'presets')?{...value,presets:this.prefs.presets}:value;
+        write('preferences',next);this.prefs=next;
+      }};
   }catch(e){db.close();throw e;}
 }
 function summary(j){
@@ -211,8 +224,10 @@ function summary(j){
     const turns=j.turns.filter(t=>t.driver===driver&&(t.sentAt||t.state==='completed'||t.state==='running'));
     return {driver,roles:[...new Set(turns.map(t=>t.role))],models:[...new Set(turns.map(t=>t.model).filter(Boolean))]};
   }).filter(t=>t.roles.length);
-  return {...describe(j),id:j.id,mode:j.mode||'team',limit:j.limit,archived:!!j.archived,brief:j.brief,title:plan?.title||j.brief.slice(0,56),goal:plan?.goal,stage:j.stage,
+  return {...describe(j),id:j.id,planOnly:!!j.planOnly,mode:j.mode||'team',limit:j.limit,feeFen:j.feeFen??null,archived:!!j.archived,brief:j.brief,title:plan?.title||j.brief.slice(0,56),goal:plan?.goal,stage:j.stage,
     updated:j.updated,created:j.created,queuedAt:j.queuedAt,message:j.message,leader:j.leader,members:j.members,models:j.models,
+    harnessModels:[...new Set(j.turns.filter(t=>t.driver==='dsh'&&t.sentAt).map(t=>t.allocation?.model||'unknown'))],
+    tuning:j.tuning,tuningRevision:j.tuningRevision||0,harnessFen:j.harnessFen??null,
     root:j.root.id,review:j.root.review,passes:j.root.passes,question:j.question,questions:groups(j),round:j.root.round,
     changes:j.changes||[],drafts:j.drafts?.length||0,reviewer:j.reviewer||j.leader,tools,
     requirements:j.requirements,criteria:j.criteria,checks:j.checks,saved:j.saved,contentPassed:j.root.phase==='verified',
