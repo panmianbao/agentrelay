@@ -10,6 +10,18 @@
 .daily-limit{gap:6px;color:var(--soft);margin-left:auto;white-space:nowrap}
 .daily-limit label{font:inherit;color:inherit}
 .daily-limit input{width:66px;padding:4px 6px 4px 10px;min-height:32px;border-radius:8px;color:var(--ink)}
+.daily-limit .fee-trigger{font-size:12.5px;min-height:30px;padding:4px 8px;gap:4px;border-radius:8px;background:var(--wash);color:var(--accent)}
+.fee-form{display:grid;gap:8px;min-width:0}
+.fee-form p,.ai-help p{font-size:13px;line-height:1.7;margin:0;color:var(--soft)}
+.fee-form .fee-remove{display:flex;gap:7px;align-items:center;font-size:13px}
+.fee-remove input{min-height:0;width:16px;height:16px}
+.ai-explain{margin:4px 0;border-radius:10px;background:var(--wash);padding:9px 12px}
+.ai-explain summary{cursor:pointer;font-size:13px;color:var(--accent);font-weight:600}
+.ai-help h4{font-size:14px;color:var(--ink);margin:12px 0 4px}
+.ai-help p+p{margin-top:6px}
+.fee-summary{display:flex;flex:1 1 100%;min-width:0;align-items:center;flex-wrap:wrap;gap:4px 12px;border-top:1px solid var(--line);padding:4px 0}
+.fee-summary .btn{font-size:12px;min-height:24px;padding:0;margin-left:auto}
+.fee-round{display:block;color:var(--soft);line-height:1.65;font-size:12px;overflow-wrap:anywhere;margin-top:2px}
 .brief-helper{flex-wrap:wrap;justify-content:start;gap:4px 12px}
 .brief-helper .buttons{gap:0 7px;flex-wrap:wrap;margin-right:auto}
 .brief-helper .btn.link{font-size:13px;min-height:30px;padding:4px 6px;gap:5px}
@@ -59,3 +71,17 @@
  .daily-bar{font-size:12.5px}
  .source-info b{font-size:13px}
 }
+
+.output-preview,.check-notes,.choice-list{padding:10px 14px;border-radius:10px;font-size:13px;line-height:1.65;overflow-wrap:anywhere}
+.output-preview,.choice-list{color:var(--hover);background:var(--wash)}
+.output-preview.warning,.check-notes{color:#814c13;background:#fff6e7}
+.choice-list,.check-notes{margin:9px 0}
+.choice-list p,.check-notes p{color:inherit;margin:3px 0}
+.cut-state,#cut-count{font-size:13px;font-weight:600;color:var(--accent)}
+.material-item .incomplete,#cut-count.incomplete{color:#98500c}
+.file-cut .cut-lines{flex-wrap:wrap}
+.file-cut .cut-lines label{min-width:95px}
+.file-cut .cut-lines .btn{align-self:end}
+dialog .bottom.buttons{flex-wrap:wrap}
+#team-problem[hidden],#output-preview[hidden]{display:none}
+#project-search{scroll-margin-block:60px}

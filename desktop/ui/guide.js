@@ -18,7 +18,26 @@ const TeamGuide=(()=>{
       '<p>'+esc(c.next||c.hint)+'</p><small>最近成功　'+(c.lastSuccess?time(c.lastSuccess,'long'):'暂无项目记录')+
       '</small><small class="'+(c.mayCharge?'fee-warning':'')+'">'+esc(c.cost)+'</small></div>';
   }
-  function expected(options,channels,canStart,direct){
+  function limitations(){
+    return '<div class="ai-help"><h4>每轮能写多少，由谁决定？</h4>'+
+      '<p>AgentRelay 在电脑上看这一步的要求、资料量和修改意见，不再调用一次 AI。负责人负责拆分、验收和整合，也按每一步的难度分配。</p>'+
+      '<p>简单整理少用思考，预算核对等复杂工作多留推算空间。长方案会多留正文位置。上限是这一轮最多可用的量，不会要求 AI 用满。</p>'+
+      '<h4>怎样设置和复用？</h4>'+
+      '<p>点「AI 设置」，先选工具，再选通用或某个工作阶段。每一项先看阶段，再看通用，未指定时自动判断。阶段选「自动」会跳过通用。偏好只调整自动项。</p>'+
+      '<p>「配置方案」可命名保存、载入、更新或删除。每个项目保存自己的副本。载入不会添加成员、扩大授权、修改费用上限或发送任务。</p>'+
+      '<p>进行中修改默认从下一轮生效。选择停止并重做会中断同时处理的多轮工作，已验收的内容保留。已发出的请求仍可能扣费，没有回执的预留也会保留。</p>'+
+      '<h4>各工具能控制什么？</h4>'+
+      '<p><b>Harness 原生连接</b>　默认 Flash，手选可用 V4 Pro。自动分配 4,096 到 32,768 个词元，手动最低 512。词元是模型处理文字的单位。可直接回答，或选择轻度、深入、最高思考。思考和答案共用空间，可能还没写完就到上限。</p>'+
+      '<p><b>Codex</b>　从账号可用模型中选择，按模型支持的档位设置思考强度，输出长度只作建议。<b>OpenCode</b>　仅列出已核实的免费模型，按插件提供的档位设置思考，输出上限通过插件申请。旧插件需重启 OpenCode 后刷新。</p>'+
+      '<p><b>本地模型</b>　向 Ollama 或 LM Studio 传递输出上限，按模型明确支持的档位调整思考，未识别时沿用模型默认值。Ollama 单次最多分配 8,192 个词元。<b>千问办公和聊天接班</b>　由客户端选模型，思考和长度只作建议。</p>'+
+      '<h4>项目金额怎么管？</h4>'+
+      '<p>新建项目点「AI 费用」设置人民币上限，0 元会拦住付费请求。轮数与金额分开检查，拆分、返工、续跑和复核都算在同一项目内。暂停后点「调整上限」。</p>'+
+      '<p>按 2026-12-28 的高峰价估算，每百万词元 Flash 输入 2 元、输出 8 元，Pro 输入 9 元、输出 27 元，缓存按原价算。发送前先预留，用量返回后再结算，缺回执时保留预留。两种模型共用项目上限和可选的 Harness 单独上限。</p>'+
+      '<p>设置项目总金额后，千问办公和聊天接班会暂停。Codex 须能确认个人套餐还有余量且无额外积分，OpenCode 仅用免费模型。本地服务应使用本机模型，别转接付费接口。只填 Harness 限额时，其他工具仍按各自授权计费。</p>'+
+      '<p>这里只管此项目的自动调用，单独派单、外部聊天、订阅和服务商调价不在内。旧记录中无法核算的轮次会单列。实际扣费以服务商账单为准。</p>'+
+      '<p>答复被截断时会停下。可以调大上限、减少思考，或拆成几项后继续。手动上限不会自动增加。</p></div>';
+  }
+  function expected(options,channels,canStart,direct,feeFen,harnessFen,tuning){
     const has=id=>options?.members?.includes(id);
     const limits=Object.entries(channels||{}).filter(([id,c])=>has(id)&&Number.isInteger(c.remaining));
     const fee=has('dsh')||has('qwenwork');
@@ -26,6 +45,12 @@ const TeamGuide=(()=>{
     if(has('codex'))pieces.push('用 ChatGPT 额度');
     if(has('opencode'))pieces.push('OpenCode 仅用免费模型');
     if(fee)pieces.push('可能消耗额度或余额');
+    if(feeFen!=null&&(has('qwenwork')||has('dsh')&&channels?.dsh?.mode==='chat'))
+      pieces.push('当前金额上限会拦住千问办公和聊天接班');
+    const proStages=ModelScope.proStages({...options,mode:direct?'direct':'team'},tuning);
+    if(proStages.length)pieces.push(ModelScope.caption(proStages)+'可能使用 V4 Pro，单价较高');
+    if(has('dsh')&&harnessFen!=null)pieces.push('Harness 最多 '+(harnessFen/100).toFixed(2)+' 元');
+    if((feeFen===0||harnessFen===0)&&has('dsh')&&channels?.dsh?.mode==='native')pieces.push('0 元会拦住 Flash 和 Pro');
     if(!pieces.length)pieces.push(options?.members?.length?'使用所选本机模型服务':'选好 AI 后才会发出需求');
     return '<div class="turns-before'+(fee?' bill':'')+'" id="team-estimate">'+
       (direct?'<div><b>预计 1 轮</b><span>本机检查文件，不另请 AI 复核。补充或修改可能再用一轮。</span></div>':
@@ -34,7 +59,7 @@ const TeamGuide=(()=>{
       (canStart&&(has('codex')||has('opencode')||fee)?'资料会发给所选工具。':'')+'</p>'+
       (limits.length?'<p>本次授权剩余　'+esc(limits.map(([id,c])=>name(id)+' '+c.remaining+' 轮').join(' · '))+'。不足时先暂停。</p>':'')+'</div>';
   }
-  function form(catalog,options,source,busy,expanded,{direct=false,strictTeam=false}={}){
+  function form(catalog,options,source,busy,expanded,{direct=false,strictTeam=false,feeFen=null,harnessFen=null,tuning}={}){
     const leadHelp=direct?'工具设置':'调整成员与复核';
     const member=id=>options.members.includes(id),lead=options.leader;
     const ready=catalog.filter(c=>c.ready&&(!c.local||!member(c.id)||c.models.includes(options.models?.[c.id])));
@@ -50,7 +75,8 @@ const TeamGuide=(()=>{
     const note=absent.length?'等待所选工具恢复':tooFew?'还需选择一款工具':missing?'请重新选择复核方式':!lead?'连接后再选择负责人':
       direct?'只发给这位 AI':one?'同一工具分轮执行和检查':options.reviewer===lead?'负责人再检查一轮':name(options.reviewer)+' 复核';
     const online=picked.some(c=>!c.local);
-    const risks=picked.filter(c=>c.lastIssue&&['quota','free-missing','codex-login'].includes(c.lastIssue));
+    const risks=picked.filter(c=>c.lastIssue&&(['quota','free-missing','codex-login'].includes(c.lastIssue)||
+      source.channels?.[c.id]?.mode==='native'&&['dsh-quota','dsh-rate'].includes(c.lastIssue)));
     return '<div class="lead-row"><label for="team-leader">谁来负责</label><select id="team-leader" aria-label="谁来负责">'+
       (!lead?'<option value="">请选择负责人</option>':'')+opts+'</select>'+
       '<div class="participants"><b>'+esc(picked.length?(one?'1 个工具':picked.map(c=>c.name).join('、')):'还没有选择 AI')+'</b>'+
@@ -62,7 +88,8 @@ const TeamGuide=(()=>{
       (tooFew?'<div class="review-alert" role="alert">请至少选择两款工具，或取消「需要所选工具都参与」。</div>':'')+
       (risks.length?'<div class="review-alert">'+risks.map(c=>esc(c.name+' · '+c.next)).join('<br>')+'</div>':'')+
       (!ready.length?'<div class="review-alert">未检测到能带队的 AI。可以先免费体验自动分工，也可以连接自己的工具。</div>':'')+
-      '<div class="crew-actions">'+expected(options,source.channels,!disabled,direct)+
+      '<div id="output-preview" class="output-preview" role="status" hidden></div>'+
+      '<div class="crew-actions">'+expected(options,source.channels,!disabled,direct,feeFen,harnessFen,tuning)+
       (!ready.length?jump('connect','去接入 AI','connect','primary'):
         source.busy?button('team-enqueue','加入排队','clock','primary','',disabled||!!source.problem):
         button('team-start',busy?'请稍候…':direct?'开始直接做':'开始自动分工','play','primary','',disabled||!!source.problem))+'</div>'+
@@ -130,10 +157,12 @@ const TeamGuide=(()=>{
     const low=u.shortages.length>0;
     const needs=low&&held(j)&&!j.contentPassed;
     const note=!u.planned?'计划确定后显示每个工具的轮数':u.needed?'还需至少 '+u.needed+' 轮':'无需再调用 AI';
-    const warning=needs?'<div class="allowance-alert"><strong>目前的授权不够完成剩下的工作</strong>'+
-      u.shortages.map(r=>'<div>'+esc(name(r.driver))+' 至少还需 '+r.needed+' 轮，授权剩 '+r.left+' 轮，差 <b>'+r.short+
+    const needsLink=u.shortages.some(r=>channels?.[r.driver]?.mode==='off');
+    const warning=needs?'<div class="allowance-alert"><strong>'+(needsLink?'继续前请先连接需要的工具':'目前的授权不够完成剩下的工作')+'</strong>'+
+      u.shortages.map(r=>channels?.[r.driver]?.mode==='off'?'<div>'+esc(name(r.driver))+' 尚未连接，预计至少还需 '+r.needed+' 轮。</div>':
+        '<div>'+esc(name(r.driver))+' 至少还需 '+r.needed+' 轮，授权剩 '+r.left+' 轮，差 <b>'+r.short+
         ' 轮</b>。'+(ChannelView.handles(r.driver)?button('channelSetup','调整授权','connect','link',r.driver):'')+'</div>').join('')+
-      '<small>进度已保留。你可以先暂停，授权不会自动增加。</small></div>':'';
+      '<small>'+(needsLink?'连接后再点「继续处理」才会发送任务。这里显示的是授权轮次，不代表账户余额。':'进度已保留。你可以先暂停，授权不会自动增加。')+'</small></div>':'';
     const adjust=u.editable&&j.mode!=='direct'?'<section class="adjust-plan"><b>派发前调整分工</b><p>只修改这份计划，不会调用 AI。调整后按「继续处理」才会开始。</p>'+
       j.steps.map((s,i)=>'<label><span>'+(i+1)+' · '+esc(s.title)+'</span><select data-owner="'+i+'" aria-label="第 '+(i+1)+' 项交给谁">'+
         j.members.map(id=>'<option value="'+esc(id)+'"'+(s.owner===id?' selected':ChannelView.handles(id)&&!channels?.[id]?.ready?' disabled':'')+'>'+esc(name(id))+'</option>').join('')+
@@ -170,7 +199,7 @@ const TeamGuide=(()=>{
         j.result.files.map(f=>'<span>'+icon('files',15)+esc(f)+'</span>').join('')+'</div>':
         '<p>已验收的内容保存在项目里。换一个可写的文件夹即可恢复，无需重新委托 AI。</p>')+
       '<div class="file-location">'+(j.location?'<p><b>'+(done?'保存位置':'上次尝试的位置')+'</b>　'+esc(j.location)+'</p>':'')+
-      '<div class="buttons">'+button('team-checkFiles','核对文件','shield','link',j.id,busy)+
+      '<div class="buttons">'+button('team-checkFiles','检查文件是否改动','shield','link',j.id,busy)+
       button('team-saveCopy','重新保存一份','archive','link',j.id,busy)+
       (done?button('team-saveAs','另存到…','files','link',j.id,busy):'')+'</div>'+
       (check?'<div class="checked-files'+(ok?'':' warn')+'" role="status"><b>'+
@@ -191,5 +220,5 @@ const TeamGuide=(()=>{
             button('detail','查看原提问','right','link',from.taskId):'')+'</article>';
       }).join('')+'</details>';
   }
-  return {name,roster,form,progress,usage,people,result,answers};
+  return {name,roster,form,progress,usage,people,result,answers,limitations};
 })();

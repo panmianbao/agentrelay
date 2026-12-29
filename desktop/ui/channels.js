@@ -40,8 +40,8 @@ const ChannelView=(()=>{
       '<details><summary>指定应用内助手或执行模式（可选）</summary><div class="pair">'+
       '<label>助手 ID<input autocomplete="off" name="agentId" maxlength="160"></label>'+
       '<label>模式 ID<input autocomplete="off" name="modeId" maxlength="160"></label></div></details>';
-    const dsh='<p>使用本机 DeepSeek Harness 中已登录的账号。每轮开启独立的文字会话，固定使用 Flash，不会改用 Pro 或其他密钥。</p>'+
-      '<small>连接时只检查登录状态。接到任务后才发送文字，不会打开桌面聊天窗口。</small>';
+    const dsh='<p>使用本机 DeepSeek Harness 中已登录的账号。每轮开启独立的文字会话，默认使用 Flash。只有在项目里手动选用 V4 Pro 才会按 Pro 计费。</p>'+
+      '<small>连接时只检查登录状态，不会继续已暂停的项目。可在「AI 设置」调整模型、思考和输出，不改变 Harness 的全局设置。</small>';
     const shift='<p>先确保下方的 AgentRelay 配置已在 '+names[driver]+' 启用。把邀请发到一条全新的聊天后，只要聊天保持接班，就能连续接收工作并交回结果。</p>'+
       '<p>每条聊天只用于一个项目或最多 3 项直接派单，聊天里的内容会共用上下文。最长 30 分钟、40 轮工作。等待也可能消耗客户端额度。</p>'+
       '<small>邀请仅在本机有效，请勿转发。聊天结束、客户端停止调用或长时间空闲后，需要重新接班。</small>';

@@ -15,6 +15,7 @@ const limit=40;
 const ready=()=>state.phase==='ready';
 const teams=createTeamBoard({modal,current:()=>live.team,events:()=>live.events,visible:()=>['team','home','connect'].includes(page)&&ready()&&!loading,
   currentPage:()=>page,openProject:()=>go('team'),sync,toast,problem});
+const pickupTuning=createPickupTuning({modal,detail,epoch:()=>generation,tasks:()=>live.tasks,sync,toast,problem});
 const projectMember=a=>['agentrelay-lead','agentrelay-worker','agentrelay-review'].includes(a?.harness);
 const who=id=>id==='system'?'系统':names.get(id) || id || '—';
 const sortedTasks=()=>live.tasks.slice().reverse().sort((a,b)=>TaskStory.date(b).localeCompare(TaskStory.date(a)));
@@ -278,6 +279,8 @@ function settingsPage() {
     '<div class="stack"><section class="panel padded guidebook"><h2>使用说明</h2><h3>关闭与托盘</h3>'+
     '<p>点窗口右上角的 × 或按 Ctrl + Q 退出。退出只停止桌面端启动的服务。'+
     (state.canHide?'收至托盘后服务继续运行。单击图标看进度，双击打开看板。右键可选择隐私模式、悬浮球和提醒时机。':'')+'</p>'+
+    '<h3>AI 使用限制</h3><p>默认按每一步的难度调节。新建项目或处理途中点「AI 设置」可按工具和工作阶段手动调整，也可存为方案。点「AI 费用」设置金额上限。</p>'+
+    '<details class="ai-explain"><summary>查看各工具的限制和计费方式</summary>'+TeamGuide.limitations()+'</details>'+
     '<h3>工具连接</h3><p>切换端口、数据目录或移动程序后，请重新复制客户端配置，再重启客户端。</p>'+
     '<h3>保留数据</h3><p>项目和交付原稿随任务库一起保存。另存的修改、登录授权和连接密钥需单独保管。恢复会先显示差异，再新建目录，随时可选回原工作区。</p>'+
     '<h3>升级前的项目</h3><p>如果只看到任务，请用「找回旧项目」选择原电脑的 AgentRelay / teams 文件夹。系统会核对项目和任务编号。</p></section>'+
@@ -312,7 +315,7 @@ function newAssignment(target) {
   form('assign','<label>接单成员 *<select name="to" required>'+agents.map(a=>
     '<option value="'+esc(a.id)+'"'+(a.id===target?' selected':'')+'>'+esc(a.name)+
     (PickupView.supports(a,live.auto)&&live.auto?.available?' · 可自动接单':'')+'</option>').join('')+'</select></label>'+
-    '<div id="pickup-options"></div>'+
+    '<div id="pickup-options"></div><div data-pickup-settings hidden></div>'+
     '<label>任务标题 *<input name="title" placeholder="例如，核对名单里有多少人报名" maxlength="120" required></label>'+
     longInput('任务说明','description','背景、限制和处理要求',false,3000)+
     longInput('相关文件','files','每行一个相对路径',false,4000,2)+
@@ -326,6 +329,7 @@ function assignmentMode(el,reset){
   const a=live.agents.find(x=>x.id===el.elements.to.value);
   if(reset)$('pickup-options').innerHTML=PickupView.mode(a,live.auto,el.elements.files.value.trim()?'inbox':'auto');
   PickupView.update(el,a,live.auto);
+  pickupTuning.render(el,a?.harness?.toLowerCase());
 }
 function detail(id,refresh=false) {
   const t=live.tasks.find(t=>t.id===id);
@@ -552,7 +556,8 @@ async function act(action,data) {
     }
     if(action==='connectChannel'||action==='disconnectChannel'){
       toast(action==='disconnectChannel'?'本次自动处理已停止。':
-        result.copied?'已复制。两分钟内粘贴到对应客户端的新聊天并发送。':'本次已启用，可以去自动分工中选择。');
+        result.copied?'已复制。两分钟内粘贴到对应客户端的新聊天并发送。':
+          page==='team'&&data.driver==='dsh'?'已连接 Harness。确认后点「继续处理」才会重试。':'本次已启用，可以去自动分工中选择。');
       return;
     }
     if(action==='armPickup'||action==='connectPickup'){
@@ -585,6 +590,7 @@ async function click(key,value) {
   if(key.startsWith('sample-'))return SampleView.act(key,value,{
     active:()=>page==='demo'&&!example&&!demoBusy,refresh:()=>SampleView.mount(launch),modal});
   if(key==='team-open'){go('team');return teams.show(value);}
+  if(key.startsWith('pickup-ai'))return pickupTuning.act(key,value);
   if(key.startsWith('team-'))return teams.act(key,value);
   switch(key) {
     case 'go': return go(value);
@@ -619,8 +625,9 @@ async function click(key,value) {
       const a=live.agents.find(a=>a.id===t?.to_agent);
       if(!PickupView.supports(a,live.auto))throw Error('成员尚未就绪，请先在接入工具里连接。');
       modal('启动自动接单','<input type="hidden" name="id" value="'+esc(value)+'">'+field('任务',t.title)+
-        '<p>'+esc(PickupView.explain(a,live.auto))+' 将读取本任务的文字记录，必要时会启动客户端。</p>',
+        '<p>'+esc(PickupView.explain(a,live.auto))+' 将读取本任务的文字记录，必要时会启动客户端。</p><div data-pickup-settings></div>',
         button('detail','返回任务','','',value)+'<button type="submit" class="btn primary">启动自动接单</button>','retryPickup');
+      pickupTuning.render($('modal').querySelector('form'),a.harness.toLowerCase(),t.pickup);
       return;
     }
     case 'connectPickup':
@@ -760,6 +767,7 @@ document.addEventListener('submit',async e=>{
       return;
     }
     const input=Object.fromEntries(new FormData(form));
+    pickupTuning.attach(form,input);
     if(form.dataset.action==='assign'&&input.mode==='auto'&&form.elements.files?.value.trim()){
       throw Error('你已填写相关文件。请选择「只放收件箱」并保留文件，或清空文件后再自动接单。');
     }
@@ -775,6 +783,7 @@ document.addEventListener('submit',async e=>{
   } catch (err) {problem(err);}
 });
 document.addEventListener('input',e=>{
+  pickupTuning.typed(e.target);
   if(page==='home'||page==='team')teams.typed(e.target);
   const form=e.target.form;
   if(form?.dataset.action==='memory') form.elements.request_id.value=crypto.randomUUID();
@@ -782,6 +791,7 @@ document.addEventListener('input',e=>{
   if (e.target.id==='agentName') { aliases[selected]=e.target.value; preview().catch(problem); }
 });
 document.addEventListener('change',e=>{
+  if(pickupTuning.change(e.target))return;
   if(page==='team'||page==='home')teams.change(e.target);
   if(e.target.form?.dataset.action==='assign'&&['mode','to'].includes(e.target.name)){
     assignmentMode(e.target.form,e.target.name==='to');
@@ -803,8 +813,9 @@ document.addEventListener('keydown',e=>{
     SampleView.stop();if(!demoBusy&&!$('modal').open)SampleView.mount(launch);
   }
   if (e.key==='Escape' && player?.timer) player.seek(player.index);
-  if (e.ctrlKey && e.key.toLowerCase()==='f' && !$('modal').open && $('search')) {
-    e.preventDefault();$('search').focus();$('search').select();
+  if (e.ctrlKey && e.key.toLowerCase()==='f' && !$('modal').open) {
+    const field=page==='team'?$('project-search'):$('search');
+    if(field){e.preventDefault();field.focus();field.select();}
   }
 });
 $('modal').addEventListener('close',()=>{

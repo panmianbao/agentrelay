@@ -23,10 +23,24 @@ function createTeamBoard({modal,current,events,visible,sync,toast,problem,curren
   function refreshList(){
     const holder=document.querySelector('.crew-history');
     if(!holder)return;
-    const scroll=holder.scrollTop;
-    holder.outerHTML=history(source().projects);
-    const next=document.querySelector('.crew-history');
-    if(next)next.scrollTop=scroll;
+    const scroll=holder.scrollTop,top=$('body').scrollTop;
+    const template=document.createElement('template');
+    template.innerHTML=history(source().projects);
+    const next=template.content.firstElementChild;
+    if(!next){holder.remove();return;}
+    const filters=holder.querySelector('.history-filters');
+    const input=$('project-search');
+    if(filters&&input&&document.activeElement===input){
+      // The original search input stays in the document. Recreating or
+      // moving it cancels Chinese IME composition and selection ranges.
+      holder.firstElementChild.replaceWith(next.firstElementChild);
+      const nextFilters=next.querySelector('.history-filters');
+      for(const select of nextFilters.querySelectorAll('select'))
+        filters.querySelector('[data-filter="'+select.dataset.filter+'"]')?.replaceWith(select);
+      while(filters.nextSibling)filters.nextSibling.remove();
+      while(nextFilters.nextSibling)holder.append(nextFilters.nextSibling);
+    }else holder.replaceChildren(...next.childNodes);
+    holder.scrollTop=scroll;$('body').scrollTop=top;
   }
   const daily=createDailyBoard({modal,toast,problem,choice:()=>options,pick,source,show,sync,remember,epoch:()=>epoch,
     render:()=>{
@@ -109,6 +123,82 @@ function createTeamBoard({modal,current,events,visible,sync,toast,problem,curren
     const c=catalog.find(c=>c.id===host.dataset.driver);
     host.innerHTML=c?TeamGuide.roster(c,true):'';
   }
+  // Every warning applies to the current form only. Re-evaluate the remaining
+  // checks on confirmation rather than reusing a stale request object.
+  let pendingChoice;
+  function promptChoice(title,body,choices){
+    const snapshot=JSON.stringify([epoch,brief,requirements,options,daily.state().data]);
+    pendingChoice={snapshot,choices};
+    modal(title,body,button('dismiss','返回修改')+choices.map(([text],i)=>
+      button('team-decide',text,'',i===choices.length-1?'primary':'slim',i)).join(''));
+  }
+  function previewRequest(){
+    const box=$('output-preview');if(!box)return;
+    const text=$('team-brief').value,names=$('team-names')?.value||'';
+    const office=DeliveryIntent.office(text,names);
+    const auto=DeliveryIntent.outputs(text);
+    const expected=names.trim()?DeliveryIntent.list(names):auto.names;
+    const kinds=auto.types.filter(t=>expected.filter(n=>n.toLowerCase().endsWith('.'+t)).length<(auto.counts[t]||1))
+      .map(t=>t.toUpperCase()+(auto.counts[t]?' × '+auto.counts[t]:''));
+    const files=[...expected,...kinds],parts=[];
+    if(office.choices.length)parts.push('需要确认格式　暂不能直接生成 '+office.choices.map(c=>c.label).join('、')+'。可改用'+[...new Set(office.choices.map(c=>c.desc))].join('和')+'。');
+    else if(files.length)parts.push('将核对　'+files.join('、'));
+    const config=daily.config(options);
+    if(!config.direct&&config.limit>0&&config.limit<7)parts.push('完整协作至少 7 轮。可以只生成分工计划，或调整上限。');
+    box.hidden=!parts.length;
+    box.classList.toggle('warning',!!office.choices.length||!config.direct&&config.limit<7);
+    box.textContent=parts.join('　');
+  }
+  function preflight(key,submit,agreed){
+    const office=DeliveryIntent.office(brief,requirements.names);
+    if(office.choices.length){
+      const names=office.choices.map(c=>c.label).join('、');
+      promptChoice('请选择可交付的文件格式',
+        '<p>当前不能直接生成 '+esc(names)+' 文件。可以改为以下格式，先确认再开始。</p>'+
+        '<div class="choice-list">'+office.choices.map(c=>'<p><b>'+esc(c.label)+'</b>　→　'+esc(c.desc)+'（.'+c.suffix+'）</p>').join('')+'</div>'+
+        '<p>需要交付　'+esc(office.nextNames)+'</p><small>此时未发送请求。返回修改会保留原文。改用建议格式后，可再检查文件名。</small>',
+        [['改用建议格式',()=>{
+          if(office.nextBrief.length>10000||office.nextNames.length>1400)throw Error('文字太长，请先精简需求或文件名。');
+          $('team-brief').value=office.nextBrief;
+          $('team-names').value=office.nextNames;
+          $('team-names').closest('details').open=true;
+          remember();previewRequest();daily.typed($('team-brief'));
+          $('team-names').focus();toast('已改为可交付的文件，确认后再开始。');
+        }]]);
+      return true;
+    }
+    const next=extra=>act(key,'',{...agreed,...extra});
+    const partial=daily.partial();
+    const asksAll=/(?:全部|全员|全表|全体|完整|所有人|所有行|所有记录|所有数据|每一行|每位|整份|全名单|整张|全量|每个人|所有名单)/.test(brief)||
+      [...brief.matchAll(/(\d+)\s*(?:人|名|行|条)/g)].some(m=>partial.some(p=>p.total===Number(m[1])));
+    if(partial.length&&!agreed.partial&&asksAll){
+      promptChoice('这次还没有选全',
+        '<p>需求可能需要完整资料，以下内容只选择了一部分。</p><div class="choice-list">'+
+        partial.map(r=>'<p>'+esc(r.name)+'　'+esc(r.text)+'</p>').join('')+'</div>'+
+        '<p>选择全部行只会回到范围预览，仍需你确认列和接收人。也可以明确选择只发已选部分。</p>',
+        [['只发已选部分',()=>next({partial:true})],['选择全部行',()=>daily.selectAll(partial[0].index)]]);
+      return true;
+    }
+    if(submit.mode!=='direct'&&submit.limit<7&&!agreed.planOnly){
+      promptChoice('要先看分工计划吗？',
+        '<p>当前最多 '+submit.limit+' 轮。完整协作至少要 7 轮，包含拆分、两项执行与检查、整合和总验收。实际分工较多或返工时还会增加。</p>'+
+        '<p>只做计划会请求负责人 1 次，可能使用额度。生成计划后暂停，不下发任务。选择「返回修改」还可以改用「直接做」。</p>',
+        [['存为草稿',()=>act('team-draft')],['只做计划 · 1 轮',()=>next({planOnly:true})],
+          ['调整轮数',()=>{$('project-limit').focus();$('project-limit').select();}]]);
+      return true;
+    }
+    const pro=ModelScope.proStages({...submit,planOnly:agreed.planOnly});
+    if(pro.length&&!submit.confirmPro&&!agreed.confirmPro){
+      promptChoice('当前分工会用到 V4 Pro',
+        '<p>当前选择可能在'+esc(ModelScope.caption(pro))+'使用单价较高的 V4 Pro。'+
+        (submit.feeFen==null?'项目未设总金额上限。':'项目 AI 费用上限为 '+(submit.feeFen/100).toFixed(2)+' 元。')+
+        '如不希望使用 Pro，可返回修改 AI 设置。</p>',
+        [['确认使用 Pro 并'+(key==='team-enqueue'?'排队':'开始'),()=>next({confirmPro:true})]]);
+      return true;
+    }
+    if(agreed.confirmPro)submit.confirmPro=true;
+    return false;
+  }
   function showOptions(){
     const box=$('team-options');
     if(!box)return;
@@ -123,7 +213,7 @@ function createTeamBoard({modal,current,events,visible,sync,toast,problem,curren
     const key=JSON.stringify([catalog,options,mode,source().busy,source().channels,source().problem,busy,open]);
     if(key===lastSetup&&box.querySelector('#team-leader'))return;
     lastSetup=key;
-    box.innerHTML=TeamGuide.form(catalog,mode.settings,source(),busy,open,mode);daily.list();
+    box.innerHTML=TeamGuide.form(catalog,mode.settings,source(),busy,open,mode);daily.list();previewRequest();
     const config=box.querySelector('[data-act="team-config"]');
     config.setAttribute('aria-controls','team-advanced');
     config.setAttribute('aria-expanded',String(open));
@@ -144,19 +234,20 @@ function createTeamBoard({modal,current,events,visible,sync,toast,problem,curren
   function checks(j){
     if(!j.criteria&&!j.checks)return '';
     const c=j.criteria||{},report=j.checks,fail=report&&!report.ok;
-    const rules=[...(c.names||[]),...(c.types||[]).filter(t=>!c.names?.some(n=>n.endsWith('.'+t))).map(t=>t.toUpperCase()),
+    const rules=[...(c.names||[]),...(c.types||[]).filter(t=>c.counts?.[t]||!c.names?.some(n=>n.endsWith('.'+t))).map(t=>t.toUpperCase()+(c.counts?.[t]?' × '+c.counts[t]:'')),
       ...(c.columns?.length?['必备列 '+c.columns.join('、')]:[]),...(c.numbers||[]).map(n=>n.label+' = '+n.value)];
     return '<div class="delivery-checks"><div class="buttons">'+
       pill(report?(fail?'程序检查有问题':'程序检查通过'):'等待程序检查',report?(fail?'gold':'green'):'gray')+
       (j.mode==='direct'?pill('未另请 AI 复核'):pill(j.contentPassed?'内容已通过':label(j.reviewer||j.leader)+' 复核',j.contentPassed?'green':'gray'))+
       pill(j.saved?'已保存并读回 '+j.saved.count+' 个文件':'还没保存',j.saved?'green':'gray')+'</div>'+
       (rules.length?'<p>要核对的内容　'+esc(rules.join(' · '))+'</p>':'')+
-      (report?'<details data-open="checks"'+(fail?' open':'')+'><summary>程序检查了什么</summary>'+
+      (report?.notes?.length?'<div class="check-notes"><b>请你确认</b>'+report.notes.map(n=>'<p>'+esc(n)+'</p>').join('')+'</div>':'')+
+      (report?'<details data-open="checks"'+(fail?' open':'')+'><summary>已检查的内容与待修改项</summary>'+
         report.items.map(x=>'<p>'+esc(x.ok?'已核对　'+x.label:'待修改　'+x.detail)+'</p>').join('')+'</details>':'')+
       (j.audit?'<details data-open="segments"><summary>分段复核已通过 '+j.audit.done.length+' / '+j.audit.total+' 段 · '+
         (j.audit.cross?'整体已核对':'等待整体核对')+'</summary>'+j.audit.done.map(p=>'<p><b>'+esc(p.name)+
         '　'+(p.start+1)+'–'+p.end+'</b><br>'+esc(p.report)+'</p>').join('')+'</details>':'')+
-      '<small>请你确认文风和资料真实性。程序只核对列出的条件，不运行生成的代码。</small></div>';
+      '<small>未核实　资料真实性、外部报价与实际执行效果。程序只检查列出的条件，不运行生成的代码。</small></div>';
   }
   const manifest=j=>'<details data-open="request" class="crew-extra"><summary>我的原始需求</summary><p class="team-pre">'+esc(j.brief)+'</p></details>';
   function revisions(id,index){
@@ -205,6 +296,45 @@ function createTeamBoard({modal,current,events,visible,sync,toast,problem,curren
           esc(replies.get(qKey(j.id,q.id))||'')+'</textarea></label>';
       }).join('')+'</div>';
   }
+  function resumeOptions(j){
+    const u=j.usage||{},funds=u.fees||{},last=j.recent?.at(-1);
+    const needed=last?.localStop&&last.allocation?.revision===(j.tuningRevision||0)?last.requiredFee:0;
+    const fee=needed>0&&[funds.left,funds.harnessLeft].some(x=>x!=null&&x<needed);
+    const approx=u.short||0,more=approx&&j.limit+approx<=120?approx:0;
+    const pro=j.proPending||[];
+    return {fee,more,pro,blocked:approx&&!more,channel:u.shortages?.[0]?.driver};
+  }
+  function continueButton(j,answer,inactive){
+    const {fee,more,blocked,pro,channel}=resumeOptions(j);
+    if(channel&&ChannelView.handles(channel)){
+      const ready=source().channels?.[channel]?.ready;
+      return button('channelSetup',(ready?'调整授权 · ':'重新连接 ')+label(channel),'connect','primary slim',channel,busy);
+    }
+    if(fee)return button('team-day-limit','调整费用上限','settings','primary slim',j.id,busy);
+    if(blocked)return '<small>所需轮数超过项目上限 120 轮，请先精简要求或分工。</small>';
+    const action=more?(answer?'补充并调整轮数':'还需 '+more+' 轮 · 调整并继续'):
+      pro.length?'确认模型后继续':answer?'补充并继续':j.audit?.canShorten?'继续分段检查':'继续处理';
+    return button('team-resume',action,'play','primary slim',j.id,busy||!!inactive);
+  }
+  function confirmResume(j,key,agreed){
+    const {more,pro}=resumeOptions(j);
+    if(!more&&!pro.length)return false;
+    if(agreed.resumeAt){
+      if(agreed.resumeAt!==j.updated)throw Error('项目进度或设置已变化，请重新确认。');
+      return false;
+    }
+    const to=j.limit+more;
+    const still=j.feeFen==null?'本项目未设总金额上限':'AI 费用上限仍为 '+(j.feeFen/100).toFixed(2)+' 元';
+    const id=j.id,update=j.updated;
+    promptChoice(more?'确认调整后继续':'确认当前使用的模型',
+      (more?'<p>还需至少 '+more+' 轮。将项目最多轮数从 <b>'+j.limit+'</b> 调整为 <b>'+to+'</b>，仅增加所需轮数。</p>':'')+
+      (pro.length?'<p>这次分工可能在'+esc(ModelScope.caption(pro))+'使用单价较高的 V4 Pro，确认后才会调用。</p>':'')+
+      '<p>'+still+'。不会自动增加金额或工具授权，继续会消耗相应额度。</p>'+
+      (qList(j).length?'<small>返回修改会保留正在填写的答案，不会发送。</small>':''),
+      [[more?'确认增加 '+more+' 轮并继续':'确认使用 Pro 并继续',()=>
+        act(key,id,{resumeAt:update,confirmPro:!!pro.length,extend:more?{from:j.limit,to,updated:update}:undefined})]]);
+    return true;
+  }
   function project(j){
     if(['draft','queued','cancelled'].includes(j.stage))return daily.parked(j,badge);
     const direct=j.mode==='direct';
@@ -214,7 +344,12 @@ function createTeamBoard({modal,current,events,visible,sync,toast,problem,curren
     const total=j.steps.reduce((v,s)=>v+s.passes,0)+j.passes;
     const questions=qList(j);
     const showQuestions=held&&questions.length>0;
-    const shortage=j.usage?.shortages?.length;
+    const dsh=source().channels?.dsh;
+    // An expired native grant can be renewed without losing the open project.
+    // Only offer this path for a prior native session, never a chat handoff.
+    const reconnect=held&&!showQuestions&&!j.contentPassed&&dsh?.mode==='off'&&dsh.installed==='installed'&&
+      j.usage?.shortages?.some(r=>r.driver==='dsh')&&
+      ['DeepSeek Harness · Flash','DeepSeek Harness · V4 Pro'].includes(j.recent?.findLast(t=>t.driver==='dsh'&&t.model)?.model);
     const reviewer=j.reviewer||j.leader;
     const which=direct?'直接做 · 只在本机检查文件':reviewer===j.leader?'负责人分轮检查':label(reviewer)+' 单独复核';
     return '<section class="panel team-current"><div class="between"><div class="row">'+badge(j)+'<b>'+esc(label(j.leader))+' 负责</b>'+
@@ -223,10 +358,11 @@ function createTeamBoard({modal,current,events,visible,sync,toast,problem,curren
       '<div class="crew-track">'+chips(count,['安排分工','执行与检查','整合成果','最后检查','交付'])+'</div>')+
       '<div class="crew-notice'+(held?' held':'')+'">'+
       (showQuestions?questionsFor(j):'<div role="status">'+icon(held?'alert':done?'done':'activity',18)+esc(j.message)+'</div>')+
-      (done||held&&j.contentPassed?'':held?button('team-resume',showQuestions?'补充并继续':j.audit?.canShorten?'继续分段检查':'继续处理','play','primary slim',j.id,busy||!!inactive||!!shortage&&!showQuestions)+
+      (reconnect?button('channelNative','重新连接 Harness','connect','primary slim','dsh',busy||dsh.busy):
+        done||held&&j.contentPassed?'':held?continueButton(j,showQuestions,inactive)+
         (j.audit?.canShorten?button('team-shorten','缩短后重新整合','note','slim',j.id,busy||!!inactive):''):
         button('team-pause','暂停','pause','slim',j.id,busy))+'</div>'+
-      (held&&!j.contentPassed?j.members.filter(id=>ChannelView.handles(id)&&!source().channels?.[id]?.ready&&
+      (held&&!j.contentPassed?j.members.filter(id=>!(reconnect&&id==='dsh')&&ChannelView.handles(id)&&!source().channels?.[id]?.ready&&
         (id===j.leader||id===reviewer||!j.steps.length||j.steps.some(s=>s.owner===id&&s.phase!=='verified')))
         .map(id=>button('channelSetup','重新连接 '+label(id),'connect','link',id)).join(''):'')+
       (held&&j.review?.changes?'<p>总验收意见　'+esc(j.review.changes)+'</p>':'')+
@@ -245,9 +381,9 @@ function createTeamBoard({modal,current,events,visible,sync,toast,problem,curren
       (j.timeline.length?j.timeline.slice().reverse().map(e=>'<div>'+time(e.ts,'time')+'<span>'+esc(e.text)+'</span></div>').join(''):'<p>负责人正在准备计划。</p>')+
       (j.root?button('detail','查看项目总记录','right','link',j.root):'')+'</details>'+
       '<details data-open="sessions"><summary>哪些 AI 参与了这次工作</summary>'+
-      j.recent.slice().reverse().map(t=>'<div>'+time(t.at,'time')+'<span>'+esc(label(t.driver))+' · '+esc(t.model||'正在连接')+
+      j.recent.slice().reverse().map(t=>'<div>'+time(t.at,'time')+'<span>'+esc(label(t.driver))+' · '+esc(t.model||(t.localStop?'本机拦下':'正在连接'))+
         ' · '+esc(t.label)+(t.slot?'（第 '+Number(t.slot)+' 项）':'')+' · '+
-        ({completed:'已结束',failed:'未完成',interrupted:'已中断',running:'进行中'}[t.state]||'')+'</span></div>').join('')+
+        ({completed:'已结束',failed:'未完成',interrupted:'已中断',running:'进行中'}[t.state]||'')+daily.allocation(t)+'</span></div>').join('')+
       '</details></section>';
   }
   function history(items){return daily.history(items,selected,badge);}
@@ -262,14 +398,13 @@ function createTeamBoard({modal,current,events,visible,sync,toast,problem,curren
     }
     $('body').innerHTML=title(j?'项目进度':'自动分工',j?'查看正在做的事、需要补充的资料和最终成果。':'提出一个需求，负责人会分配工作、检查并整合。',
       j?button('team-new','新建项目','plus','primary'):'')+
-      (data.problem?'<div class="caution">'+esc(data.problem)+'</div>':'')+
+      '<div id="team-problem" class="caution"'+(data.problem?'':' hidden')+'>'+esc(data.problem||'')+'</div>'+
       '<div class="team-grid'+(data.projects.length?'':' solo')+'"><div id="team-view">'+(j?project(j):setup())+'</div>'+
       history(data.projects)+'</div>';
     if(!j){expanded=true;showOptions();}
   }
   function update(){
     if(!visible()||last===JSON.stringify(source()))return;
-    if(document.activeElement?.id==='project-search')return;
     if($('team-brief')){
       if(!busy&&!loading)showOptions();
       refreshList();last=JSON.stringify(source());
@@ -279,13 +414,21 @@ function createTeamBoard({modal,current,events,visible,sync,toast,problem,curren
     const j=pick();
     if($('team-reply')&&j&&qList(j).length&&document.activeElement?.dataset?.answer){
       remember();
-      // Channel changes must not destroy a draft or move the typing cursor.
-      return;
+      // Defer just the editor, not the progress list. The feed may be
+      // unchanged on the next poll, so flush deferred edits on focusout.
+      refreshList();return;
     }
     remember();
     const expanded=[...document.querySelectorAll('#team-view details[open]')].map(d=>d.dataset.open);
     const scroll=$('body').scrollTop;
-    mount();
+    const view=$('team-view');
+    if(view&&j&&!j.compact&&document.querySelector('.crew-history')){
+      last=JSON.stringify(source());
+      view.innerHTML=project(j);
+      const problemBox=$('team-problem');
+      if(problemBox){problemBox.hidden=!source().problem;problemBox.textContent=source().problem||'';}
+      refreshList();
+    }else mount();
     for(const el of document.querySelectorAll('#team-view details'))if(expanded.includes(el.dataset.open))el.open=true;
     $('body').scrollTop=scroll;
   }
@@ -330,8 +473,16 @@ function createTeamBoard({modal,current,events,visible,sync,toast,problem,curren
     remember();newProject=!id;selected=id||'';
     mount();$('body').scrollTop=0;
   }
-  async function act(key,id){
+  async function act(key,id,agreed={}){
     if(busy)return;
+    if(key==='team-decide'){
+      const choice=pendingChoice;
+      pendingChoice=null;
+      remember();$('modal').close();
+      if(!choice||choice.snapshot!==JSON.stringify([epoch,brief,requirements,options,daily.state().data]))
+        throw Error('需求或分工已变化，请重新确认。');
+      return choice.choices[Number(id)][1]();
+    }
     if(key.startsWith('team-day-'))return daily.act(key.slice(9),id);
     if(key==='team-new'||key==='team-show')return show(id);
     if(key==='team-filter'){
@@ -378,6 +529,14 @@ function createTeamBoard({modal,current,events,visible,sync,toast,problem,curren
     const creating=['team-start','team-draft','team-enqueue'].includes(key);
     if(creating&&!brief.trim()){$('team-brief').focus();throw Error('先写下想要的成果。');}
     const submit=creating?daily.input(options,key==='team-draft'):null;
+    if(creating&&key!=='team-draft'&&preflight(key,submit,agreed))return;
+    if(creating&&agreed.planOnly)submit.planOnly=true;
+    if(['team-resume','team-shorten'].includes(key)){
+      const j=pick();
+      if(!j||j.id!==id||j.compact)throw Error('项目已切换，请重新打开。');
+      if(qList(j).length&&!qList(j).some(q=>replies.get(qKey(j.id,q.id))?.trim()))throw Error('请先补充至少一个问题的答案。');
+      if(confirmResume(j,key,agreed))return;
+    }
     const mark=epoch,submitted=brief;
     busy=true;
     if($('team-options'))showOptions();
@@ -399,7 +558,7 @@ function createTeamBoard({modal,current,events,visible,sync,toast,problem,curren
         'team-owners':{owners:[...document.querySelectorAll('[data-owner]')].map(e=>e.value)}};
       const result=creating?await window.relay.team(key.slice(5),{...submit,brief,requirements}):
         Object.hasOwn(adjust,key)?await window.relay.team('adjust',{id,...adjust[key]}):
-        await window.relay.team(key==='team-shorten'?'resume':key.slice(5),{id,answers,shorten:key==='team-shorten'});
+        await window.relay.team(key==='team-shorten'?'resume':key.slice(5),{id,answers,confirmPro:!!agreed.confirmPro,extend:agreed.extend,resumeAt:agreed.resumeAt,shorten:key==='team-shorten'});
       if(mark!==epoch||!result)return;
       selected=result.id;newProject=false;
       if(creating){
@@ -427,7 +586,7 @@ function createTeamBoard({modal,current,events,visible,sync,toast,problem,curren
           mount();
           if(key==='team-checkFiles')document.querySelector('.checked-files')?.scrollIntoView({block:'nearest'});
           else $('body').scrollTop=0;
-        }else if(visible())showOptions();
+        }else if(visible()){showOptions();if(currentPage()==='team')update();}
       }
     }
   }
@@ -441,5 +600,14 @@ function createTeamBoard({modal,current,events,visible,sync,toast,problem,curren
     const data=source();
     return (data.problem?'<div class="caution">'+esc(data.problem)+'</div>':'')+setup(true)+'<div id="home-projects"></div>';
   }
-  return {typed:daily.typed,currentId:()=>selected,mount,update,act,change,remember,reset,home,show,showOptions,readiness,updateProgress};
+  document.addEventListener('focusout',event=>{
+    if(event.target.id!=='project-search'&&!event.target.dataset?.answer)return;
+    const mark=epoch;
+    setTimeout(()=>{if(mark===epoch&&currentPage()==='team'&&visible())update();},0);
+  });
+  function typed(el){
+    daily.typed(el);
+    if(['team-brief','team-names','project-limit'].includes(el.id))previewRequest();
+  }
+  return {typed,currentId:()=>selected,mount,update,act,change,remember,reset,home,show,showOptions,readiness,updateProgress};
 }

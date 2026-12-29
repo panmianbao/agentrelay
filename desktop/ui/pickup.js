@@ -6,8 +6,8 @@ const PickupView=(()=>{
   const isOC=a=>a.harness.toLowerCase()==='opencode';
   const explain=(a,auto)=>auto?.channels?.[driver(a)]?.mode==='chat'?'会在接班的聊天中处理，可能消耗当前客户端额度或余额。':
     driver(a)==='qwenwork'?'千问办公会在云端处理，可能消耗账号额度。':
-    driver(a)==='dsh'?'使用 DeepSeek Harness 的 Flash，可能消耗账户余额。':isOC(a)
-    ?'用 OpenCode 桌面版的免费 Flash 模型。额度用完就暂停，不转付费。'
+    driver(a)==='dsh'?'DeepSeek Harness 默认使用 Flash，手选可用 V4 Pro，可能消耗账户余额。':isOC(a)
+    ?'用 OpenCode 桌面版的免费模型。额度用完就暂停，不转付费。'
     :'用本机已登录的 Codex，会消耗 ChatGPT 账号额度。';
   function mode(a,auto,prefer='auto'){
     const usable=auto?.available&&supports(a,auto);
@@ -66,7 +66,10 @@ const PickupView=(()=>{
       button('channelSetup','重新连接','connect','slim',driver(a));
     return '<section class="pickup-status '+status+'" aria-live="polite">'+
       '<div class="between"><strong>'+esc(title)+(p?.round?' · 第 '+p.round+' 轮':'')+'</strong>'+action+'</div>'+
-      '<p>'+esc(text)+'</p>'+tag+'</section>';
+      '<p>'+esc(text)+'</p>'+tag+
+      (p&&['running','queued','waiting','failed','stopped'].includes(status)?
+        button('pickup-ai','AI 设置','settings','link tune-link',id)+
+        (status==='running'&&(p.tuningRevision||0)>(p.allocation?.revision||0)?'<small>下一轮使用新设置</small>':''):'')+'</section>';
   }
   function settings(a,auto){
     if(!supports(a,auto)||!auto?.available)return '';
