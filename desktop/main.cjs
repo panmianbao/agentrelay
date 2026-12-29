@@ -150,7 +150,7 @@ async function manageArchive(action){
   const serial=hub.serial;
   const check=()=>{
     if(serial!==hub.serial||closing||busy||!win||win.isDestroyed())throw Error('连接有变化，请重新选择。');
-    if(team.active||team.starting||team.saving||team.line.waiting.size||pickup.active.size||[...(pickup.context?.jobs.values()||[])].some(j=>j.state==='queued'))
+    if(team.active||team.starting||team.restarting||team.saving||team.line.waiting.size||pickup.active.size||[...(pickup.context?.jobs.values()||[])].some(j=>j.state==='queued'))
       throw Error('请先暂停正在处理的项目，或等自动接单结束后再操作。');
   };
   const choose=async(title,defaultPath,create=false)=>{
