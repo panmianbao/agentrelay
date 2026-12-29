@@ -286,3 +286,15 @@ test('Codex refuses non-ChatGPT auth and runtimes without isolated tool support 
     assert.equal(methods.includes('turn/start'),false);
   }
 });
+
+test('a missing Windows desktop never blocks startup or forces a new shortcut',()=>{
+  const {desktopExe}=require('../desktop/dispatch/opencode.cjs');
+  const home=resolve('fixture'),target=join(home,'OpenCode.exe'),checked=[];
+  const shell={readShortcutLink(link){checked.push(link);return {target};}};
+  assert.equal(desktopExe(shell,undefined,''),null);
+  assert.equal(desktopExe(shell,'not-an-absolute-path',''),null);
+  assert.equal(checked.length,0);
+  assert.equal(desktopExe(shell,undefined,home),target);
+  assert.deepEqual(checked,[join(home,'Microsoft','Windows','Start Menu','Programs','OpenCode.lnk')]);
+  assert.equal(desktopExe({readShortcutLink(){throw Error('missing');}},home,home),null);
+});

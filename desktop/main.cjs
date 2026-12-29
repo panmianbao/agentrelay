@@ -32,6 +32,12 @@ let resume=null, lastDemo=null;
 let walkthrough,exampleJob,exampleAbort;
 const panel=new TrayPanel(createWindow,show);
 
+// Windows profiles may have redirected or missing Desktop/Documents
+// folders. Optional shortcuts and dialog hints cannot block the Hub.
+function optionalFolder(name) {
+  try { return app.getPath(name); } catch { return undefined; }
+}
+
 function publish(channel, value) {
   if (win && !win.isDestroyed() && !win.webContents.isDestroyed()) win.webContents.send(channel, value);
 }
@@ -156,7 +162,7 @@ async function manageArchive(action){
   archiving=true;
   try{
     check();
-    const documents=app.getPath('documents');
+    const documents=optionalFolder('documents');
     const ctx=action!=='restore'?team.require():null;
     if(action==='backup'){
       const dest=await choose('选择备份保存位置，将自动新建文件夹',documents,true);
@@ -197,7 +203,7 @@ async function manageArchive(action){
   }finally{archiving=false;}
 }
 function setupIPC() {
-  pickup=new Pickup({hub,profile,runtime,executable:desktopExe(shell,app.getPath('desktop'))});
+  pickup=new Pickup({hub,profile,runtime,executable:desktopExe(shell,optionalFolder('desktop'))});
   team=new Team({hub,pickup});
   const refresh=()=>{
     mini?.update();
@@ -230,7 +236,7 @@ function setupIPC() {
       if(!job?.product||closing||busy||!win||win.isDestroyed())throw Error('请等内容验收完成。');
       const previous=job.updated;
       const result=await dialog.showOpenDialog(win,{title:'选择一处位置保存副本，原来的文件会保留',
-        defaultPath:app.getPath('documents'),properties:['openDirectory','createDirectory']});
+        defaultPath:optionalFolder('documents'),properties:['openDirectory','createDirectory']});
       if(result.canceled)return null;
       if(archiving||closing||busy||!win||win.isDestroyed()||ctx!==team.require()||ctx.jobs.get(id)!==job||job.updated!==previous)
         throw Error('项目有变化，请重新选择。');
@@ -321,7 +327,7 @@ function setupIPC() {
       const result=walkthrough;
       if(!result||!win||win.isDestroyed())throw Error('请先完成一次离线体验。');
       const d=await dialog.showOpenDialog(win,{title:'选择存放读书会样例副本的位置',
-        defaultPath:app.getPath('documents'),properties:['openDirectory','createDirectory']});
+        defaultPath:optionalFolder('documents'),properties:['openDirectory','createDirectory']});
       if(d.canceled||closing||result!==walkthrough)return null;
       try{return result.save(checkDir(d.filePaths[0]));}
       catch{throw Error('样例保存失败，请换一个可以写入的本机文件夹。');}

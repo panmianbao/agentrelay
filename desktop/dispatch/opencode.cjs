@@ -17,9 +17,10 @@ async function write(file,value){
   await fs.writeFile(temp,JSON.stringify(value),{flag:'wx',mode:0o600});
   await fs.rename(temp,file);
 }
-function desktopExe(shell,desktop){
-  const paths=[join(desktop,'OpenCode.lnk'),
-    join(process.env.APPDATA||desktop,'Microsoft','Windows','Start Menu','Programs','OpenCode.lnk')];
+function desktopExe(shell,desktop,appData=process.env.APPDATA){
+  const paths=[];
+  if(desktop&&isAbsolute(desktop))paths.push(join(desktop,'OpenCode.lnk'));
+  if(appData&&isAbsolute(appData))paths.push(join(appData,'Microsoft','Windows','Start Menu','Programs','OpenCode.lnk'));
   for(const link of paths) {
     try{
       const target=shell.readShortcutLink(link).target;
