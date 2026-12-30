@@ -56,10 +56,9 @@ function natural(text,inputs){
   const numbers=[];
   for(const match of text.matchAll(/(?:验收数字|核对数字|核对算式)\s*[:：]\s*([^，。；;\n]{1,160})/g))
     numbers.push(rule(match[1]));
-  const listed=/(?:交付文件|指定文件|必交文件)\s*[:：]\s*([^。；;\n]{1,1000})/.exec(text);
-  if(listed)for(const value of split(listed[1]))try{names.push(nameOf(value.replace(/^[\x60“"]|[\x60”"]$/g,'')));}catch{}
+  // File names (including “交付文件”) are parsed once for preview and checking.
   return {names:unique(names),types:unique(types),counts:more.counts,columns:columns?split(columns[1]):[],numbers,
-    offline:/离线|无需联网|断网可用|单文件网页/.test(text)};
+    offline:/(?:离线|(?:无需|不必|不用|不依赖)联网|(?:断网|没有网络|没网|不联网|无网络|无网)(?:时|后|状态下)?(?:也|都|仍然|仍)?(?:能|可|要|照样|一样|正常|直接)|单文件网页)/.test(text)};
 }
 function seats(text){
   const chars=text.normalize('NFKC');
@@ -70,13 +69,12 @@ function seats(text){
 }
 
 function contract(job,{allowUnsupported=false}={}){
-  const wanted=DeliveryIntent.office(job.brief,typeof job.requirements?.names==='string'?job.requirements.names:'');
+  const inputs=(job.sources||[]).map(f=>f.name);
+  const wanted=DeliveryIntent.office(job.brief,typeof job.requirements?.names==='string'?job.requirements.names:'',inputs);
   const unsupported=wanted.choices.map(c=>c.label);
   if(unsupported.length&&!allowUnsupported)throw Error('当前不能直接生成 '+unsupported.join('、')+' 文件。可改用可打印网页或 CSV 表格，请先确认交付格式。');
   const explicitRules=explicit(unsupported.length?{...job.requirements,names:''}:job.requirements);
-  const inputs=(job.sources||[]).map(f=>f.name);
   const auto=natural(job.brief,inputs);
-  Object.assign(auto,DeliveryIntent.adjusted(auto,job.ignoredFiles));
   let names=explicitRules.names.length?explicitRules.names:auto.names;
   let columns=explicitRules.columns.length?explicitRules.columns:auto.columns;
   let types=auto.types,counts=auto.counts,conflicts=[];
@@ -84,20 +82,24 @@ function contract(job,{allowUnsupported=false}={}){
   const add=x=>{if(x)indexed.set(x.seats?'#seats':x.label,x);};
   add(seats(job.brief));
   for(const r of [...auto.numbers,...explicitRules.numbers])add(r);
-  for(const change of [...require('./carry.cjs').chosen(job),...(job.changes||[])]){
-    const conflict=DeliveryIntent.office(change.text).choices;
+  function update(change){
+    const conflict=DeliveryIntent.office(change.text,'',inputs).choices;
     const next=natural(change.text,inputs);
-    const replace=/改为|替换为|改成|改交|改名|只交|指定文件|更名/.test(change.text);
-    if(replace&&(next.types.length||next.names.length||conflict.length)){conflicts=[];counts={};}
-    conflicts.push(...conflict.map(c=>c.label));
-    Object.assign(counts,next.counts);
-    if(next.names.length)names=replace?next.names:unique([...names,...next.names]);
-    if(next.types.length||replace&&next.names.length)types=replace?next.types:unique([...types,...next.types]);
+    const revised=DeliveryIntent.revise({names,types,counts},change.text,inputs);
+    const {replace,drops}=revised;
+    if(replace)conflicts=[];
+    conflicts=conflicts.filter(c=>!drops.has(c.key)).concat(conflict);
+    names=revised.names.map(nameOf);types=revised.types;counts=revised.counts;
     if(next.columns.length)columns=replace?next.columns:unique([...columns,...next.columns]);
     add(seats(change.text));
     for(const r of next.numbers)add(r);
   }
-  if(conflicts.length)throw Object.assign(Error('format'),{pause:'更改要求中包含暂不支持的 '+unique(conflicts).join('、')+'。请改用可打印网页或 CSV 表格。'});
+  for(const term of require('./carry.cjs').chosen(job))update(term);
+  // The editor shows the whole approved request. Apply its opt-outs after
+  // carried terms and before any later, explicitly recorded user changes.
+  if(job.ignoredFiles?.length)({names,types,counts}=DeliveryIntent.adjusted({names,types,counts},job.ignoredFiles));
+  for(const change of job.changes||[])update(change);
+  if(conflicts.length)throw Object.assign(Error('format'),{pause:'更改要求中包含暂不支持的 '+unique(conflicts.map(c=>c.label)).join('、')+'。请改用可打印网页或 CSV 表格。'});
   const extra=require('./file-rules.cjs').contract(job,explicit,names,types,columns);
   return {names,types,...extra,...(Object.keys(counts).length?{counts}:{}),columns,numbers:[...indexed.values()],offline:auto.offline,...(unsupported.length?{unsupported}:{})};
 }
@@ -133,14 +135,16 @@ function values(text,r) {
   return out;
 }
 
-function checkProduct(job,product=job.product,{legacy=false}={}){
-  const files=validateFiles(product.files),spec=legacy?job.criteria:contract(job),items=[],sources=[],tables=[],notes=[];
+function checkProduct(job,product=job.product,{legacy=false,saved=false}={}){
+  const files=validateFiles(product.files),spec=legacy||saved?job.criteria:contract(job),items=[],sources=[],tables=[],notes=[];
   const check=(label,ok,detail='')=>items.push({label,ok:!!ok,detail});
   check('收到可识别的交付文件',files.length>0,'没有可交付的文件');
   for(const name of spec.names)check('文件 '+name,files.some(f=>f.name===name),'缺少指定文件 '+name+'，请按原文件名交付');
   for(const type of spec.types){
     const n=spec.counts?.[type]||1,found=files.filter(f=>f.name.toLowerCase().endsWith('.'+type)).length;
-    check(formats[type]+(n>1?' × '+n:''),found>=n,n>1?'需要 '+n+' 份'+formats[type]+'，只收到 '+found+' 份':'缺少'+formats[type]+'（.'+type+'）');
+    if(spec.names.filter(v=>v.toLowerCase().endsWith('.'+type)).length>=n)continue;
+    const label=formats[type]||type.toUpperCase()+' 文件';
+    check(label+(n>1?' × '+n:''),found>=n,n>1?'需要 '+n+' 份'+label+'，只收到 '+found+' 份':'缺少'+label+'（.'+type+'）');
   }
   for(const {name,text} of files){
     const ext=name.split('.').at(-1).toLowerCase();
@@ -222,7 +226,7 @@ function checkProduct(job,product=job.product,{legacy=false}={}){
     check(title,present&&!bad,bad?bad.name+' 写了 '+bad.v+'，应为 '+title:'请在交付文件中明确写出 '+title);
   }
   const errors=items.filter(x=>!x.ok).map(x=>x.detail);
-  return {revision:5,...(finance?{finance}:{}),notes,items:items.map(x=>x.ok?{label:x.label,ok:true}:x),errors,ok:!errors.length,
+  return {revision:6,...(finance?{finance}:{}),notes,items:items.map(x=>x.ok?{label:x.label,ok:true}:x),errors,ok:!errors.length,
     files:files.map(({name,sha256,text})=>({name,sha256,characters:text.length}))};
 }
 module.exports={contract,checkProduct,table,equation,explicit};

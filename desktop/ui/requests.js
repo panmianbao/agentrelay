@@ -6,17 +6,9 @@ const DeliveryIntent=(()=>{
     word:['Word','可打印网页','html','文档'],excel:['Excel','CSV 表格','csv','表格'],
     pdf:['PDF','可打印网页','html','打印稿'],ppt:['PPT','可打印网页','html','演示稿']
   };
-  const ext={doc:'word',docx:'word',docm:'word',xls:'excel',xlsx:'excel',xlsm:'excel',
-    ppt:'ppt',pptx:'ppt',pptm:'ppt',pdf:'pdf',word:'word',excel:'excel',powerpoint:'ppt'};
-  const tokens=/(?<![a-z0-9])(?:word|excel|pptx?|powerpoint|pdf|docx?|xlsx?)\b|\.(?:doc[xm]?|xls[xm]?|ppt[xm]?|pdf)\b/ig;
-  const want=/(?:交付|制作|另存为|写成|保存为|改成|导出|生成|整理为|写一|转成|转为|输出|附上|提供|需要|给我|给出|做成|做一|发我|打印|想要|要一|文件名|必交|创建)/;
-  const skip=/(?:不必|不需要|不要求|不想要|不应|不用|无需|不要|(?<!分)别|不生成|不交付|不输出|禁止|不导出|不提供|不做|不含|不支持|参考|读取|读入|从|根据|基于|使用|已有|现有|导入|输入|模板|附件|例子|例如|原文件|分析|查看|解析|打开|示例|例如|提取|讲解|介绍|学习|教程|如何|怎么|兼容|研究|比较)/;
+  const parser=typeof module!=='undefined'?require('./deliverables.js'):Deliverables;
   const list=s=>s.split(/[\n，,、；;]+/).map(x=>x.trim()).filter(Boolean);
   const unique=l=>[...new Set(l)];
-  function quantity(text){
-    const unit=/(?:^|[^\d])([1-9]|1[0-2]|[一二两三四五六七八九十])\s*[份张个]\s*(?:新的?|独立的?)?\s*$/.exec(text)?.[1];
-    return !unit?1:unit==='两'?2:Number(unit)||'零一二三四五六七八九十'.indexOf(unit);
-  }
   // Only parse the user's instructions. Text in attached files or a model answer
   // is never a spending instruction or a new deliverable.
   // A number limits calls only if both the subject and unit agree. Strip
@@ -107,75 +99,41 @@ const DeliveryIntent=(()=>{
     return [...groups.values()].filter(g=>g.twice.size).map(g=>({...g,covered:g.rows.size,duplicates:g.twice.size,
       caption:g.name+(g.sheet?' · '+g.sheet:'')+' 覆盖 '+g.rows.size+' 行，其中 '+g.twice.size+' 行重复选择'}));
   }
-  function mentionedAsInput(text,pos,token,sourceNames=[]){
-    const before=text.slice(Math.max(0,pos-100),pos).split(/[。！？，,；;\n]/).at(-1);
-    const after=text.slice(pos+token.length,pos+token.length+75).split(/[。！？，,；;\n]/)[0];
-    const prior=before+token;
-    const explicit=/(?:交付|另存为|写成|保存为|输出|导出|命名为|生成|提交|更新后另存|提供|必须给我|制作|转成|转为|改成)(?![^，。；]*上传)[^，。；]{0,25}$/;
-    if(explicit.test(before)&&!/(?:别|不|无需)(?:再)?(?:交付|导出|输出|生成|提供)/.test(before))return false;
-    if(/(?:上传了?|附上了|见附件|作为输入|提供的|给你的|给出的|我发的|参考|根据|读取|导入|按照|原有|收到的|发给你的|以附件|分析|查看|读一下|来自|所附)[^。；\n]{0,65}/.test(prior))return true;
-    if(/^\s*(?:[」》”"]?\s*)(?:里|中|里面|内|是这次|里是|用来|列出的是|为来源|作为(?:原始)?(?:输入|资料|来源|参考)|仅供|已上传|是(?:原始|来源|输入)|是我给的)/.test(after))return true;
-    if(/(?:只(?:需(?:要)?|写|要|给我|交付)|仅(?:需|写|要))\s*(?:写|给我|一份|一段|一条|简短|一则|一个|群|的)*(?:正文|通知|文字|文案|回复|摘要)/.test(text)&&!want.test(before))return true;
-    return sourceNames.some(n=>n&&prior.toLowerCase().endsWith(n.toLowerCase()))&&!want.test(before);
-  }
-  function wanted(text,pos,token,sourceNames=[]){
-    if(mentionedAsInput(text,pos,token,sourceNames))return false;
-    const before=text.slice(Math.max(0,pos-100),pos).split(/[。！？，,；;\n]/).at(-1);
-    const after=text.slice(pos+token.length,pos+token.length+32).split(/[。！？，,；;\n]/)[0];
-    // A mention can describe an input or a format that is explicitly excluded.
-    const tail=before.split(/(?:但是|但|而是|改为|再|之后|然后|只要|只需|只交付)/).at(-1);
-    if(skip.test(tail)){
-      const last=Array.from(tail.matchAll(new RegExp(skip,'g'))).at(-1);
-      if(/^(?:不|无需|别|禁止)/.test(last[0])||!want.test(tail.slice(last.index+last[0].length)))return false;
+  function office(brief='',names='',sources=[]){
+    const required=list(names),groups=new Set(),manual=new Set(),named=new Map(),counts=new Map();
+    function note(key,stem,n){
+      groups.add(key);
+      const suffix=categories[key][2];
+      counts.set(key,Math.max(counts.get(key)||1,n));
+      if(stem)named.set(key,unique([...(named.get(key)||[]),stem+'.'+suffix]));
+      return suffix;
     }
-    if(/^\s*(?:(?:可以|可|能|也能|支持)\s*(?:直接)?(?:打开|读取?|导入|查看|编辑)(?:的|格式)|(?:文件|文档|报告|表格|演示文稿|工作簿|提纲|表)?\s*(?:作为参考|为参考|为例|作为模板|为模板|用作参考|仅作参考|转换?为|转换?成|另存为|导出为))/.test(after))return false;
-    if(/^\s*(?:无需|不必|不要|不用|不需要|不要求|仅作|作为|转为|转成|模板中|中(?:的|读取|提取)|里(?:的|读取|提取)|文件里|(?:文件)?(?:怎么|如何)|操作方法|使用方法|格式教程|教程|公式|函数|技巧|可打开的|能打开的|兼容的|打开的|另存为)/.test(after))return false;
-    if(/(?:把|将|用)\s*[^，。]*$/.test(tail)&&/(?:改为|转为|转成|转换|变成|导出为|写成|整理成)/.test(after))return false;
-    if(/(?:用|以)\s*$/.test(tail)&&/^\s*(?:制作|做|输出|生成|撰写|写一|给出|给我|提交)/.test(after))return true;
-    if(/(?:填写|解释|告诉我|教我|总结|提取|分析|核对|审阅|阅读|检查|读一下|解读|比较|怎么|为何|如何|能否|支持|打开|导入|来自|用)\s*(?:这[份个张]|一个|一份|我的)?\s*$/.test(tail)&&!want.test(tail))return false;
-    return token.startsWith('.')||want.test(tail)||/(?:方案|文件|文档|报告|表格|预算|版本|演示|格式|清单|幻灯片|手册|课件|通知|稿|简报|计划书|明细|表|结果)/.test(after)||
-      /(?:份|个|张|和|或|及|同时|要|来|需|有|加上|\+|、|再|与)\s*$/.test(before)||!tail.trim()||!after.trim();
-  }
-  function office(brief='',names=''){
-    const required=list(names);
-    const groups=new Set(),explicit=new Set(),named=new Map(),counts=new Map();
-    function replace(source,mandatory){
-      return source.replace(tokens,(token,pos)=>{
-        const key=ext[token.replace(/^\./,'').toLowerCase()];
-        if(!key||!mandatory&&!wanted(source,pos,token))return token;
-        if(key!=='ppt'&&!/^\.(?:docm?|xlsm?)$/i.test(token))return token;
-        const [label,desc,suffix]=categories[key];
-        groups.add(key);
-        if(mandatory)explicit.add(key);
-        const count=quantity(source.slice(Math.max(0,pos-18),pos));
-        counts.set(key,Math.max(counts.get(key)||1,count));
-        if(token[0]==='.'){
-          const left=source.slice(0,pos).split(/[\n，,。；;、\s“「《"=：:]/).at(-1)
-            .split(/(?:一份|一张|一个|提交|输出|导出|交付|生成|给我|保存为|命名为|以及|和|与|再做|提供)/).at(-1);
-          if(left)named.set(key,unique([...(named.get(key)||[]),left+'.'+suffix]));
-          return '.'+suffix;
-        }
-        return desc;
-      });
+    // Explicit fields contain literal names. Never treat their stems as prose.
+    const parsed=parser.parse(brief,sources);
+    const converted=required.length?required.map(name=>name.replace(/\.(docm?|xlsm?|ppt[xm]?)$/i,(end,ext)=>{
+      const key=parser.unsupported[ext.toLowerCase()];
+      manual.add(key);return '.'+note(key,'',1);
+    })):parser.summarize(parsed.entries).names;
+    const edits=[];
+    for(const t of parsed.entries){
+      if(!t.kind)continue;
+      const suffix=note(t.kind,t.name?.slice(0,t.at-t.start),t.count);
+      edits.push([t.at,t.end,t.mode==='suffix'?'.'+suffix:categories[t.kind][1]]);
     }
-    let nextNames=replace(names,true);
-    const nextBrief=replace(brief,false);
+    let nextBrief=brief;
+    for(const [start,end,replacement] of edits.reverse())nextBrief=nextBrief.slice(0,start)+replacement+nextBrief.slice(end);
     const choices=Array.from(groups,key=>{
       const [label,desc,suffix,stem]=categories[key];
       return {label,desc,suffix,stem,key};
     });
-    if(choices.length){
-      const converted=required.length?list(nextNames):outputs(brief).names;
-      for(const {key,suffix,stem} of choices){
-        if(explicit.has(key))continue;
-        const files=named.get(key)||[];
-        if(!files.length&&required.some(v=>v.toLowerCase().endsWith('.'+suffix)))continue;
-        for(let n=files.length;n<counts.get(key);n++)files.push(stem+(n?n+1:'')+'.'+suffix);
-        for(const file of files)if(!converted.includes(file))converted.push(file);
-      }
-      nextNames=unique(converted).join('，');
+    for(const {key,suffix,stem} of choices){
+      if(manual.has(key))continue;
+      const files=named.get(key)||[];
+      if(!files.length&&required.some(v=>v.toLowerCase().endsWith('.'+suffix)))continue;
+      for(let n=files.length;n<counts.get(key);n++)files.push(stem+(n?n+1:'')+'.'+suffix);
+      for(const file of files)if(!converted.includes(file))converted.push(file);
     }
-    return {choices,nextBrief,nextNames};
+    return {choices,nextBrief,nextNames:choices.length?unique(converted).join('，'):names};
   }
   // Store only the original file types and the selected alternatives. Deleted
   // draft text and attachment paths must not be kept or sent to providers.
@@ -187,63 +145,68 @@ const DeliveryIntent=(()=>{
       return {key,original,desc,suffix,text:'原要求为'+original+'，已选择改用'+desc+'（.'+suffix+'），不生成原格式。'};
     });
   }
-  function outputs(text='',sourceNames=[]){
-    const names=[],types=[],counts={};
-    const pattern=/(?:^|[^a-zA-Z\d_.:/\\-])([a-zA-Z\d_][a-zA-Z\d_./-]{0,99}\.(?:md|txt|tsv|csv|xlsx|docx|pdf|json|html|css|js|cjs|mjs|jsx|ts|tsx|py|java|go|rs|sql|xml|vue|yaml|yml|toml|c|cpp|h|cs))(?=$|[^a-zA-Z0-9_])/gi;
-    for(const m of text.matchAll(pattern)){
-      const prefix=text.slice(0,m.index+1).split(/[。！？\n；，,]/).at(-1);
-      if(/(?:输入|参考|读取|例子|例如|比如|忽略|不要|不需要|无需|改掉|原文件|根据|基于|分析|导入|使用)[^，。]{0,24}$/.test(prefix)&&
-        !/(?:输出|导出|写为|写|另存为|生成|交付|文件名)[^，。]{0,12}$/.test(prefix))continue;
-      if(!mentionedAsInput(text,m.index+m[0].length-m[1].length,m[1],sourceNames))names.push(m[1]);
-    }
-    const re=/(?:文件名|名称|命名|输出|交付|生成|创建|保存|导出|制作|给我|给出|写成|整理成|整理为|改为|改成|转成|写|提供|附上|网页|文件|做|[，,、和与及\s]|^)(?:为|叫|是|成|到)?[\s:：\x60“「《"]*(?:[一两二三四五12345]?[份张个]|一份名为)?[\s\x60“「《"]*([\u3400-\u9fff][\u3400-\u9fffa-zA-Z\d_./-]{0,90}?\.(?:md|txt|csv|tsv|xlsx|docx|pdf|json|html))(?=$|[^a-zA-Z0-9_])/gi;
-    for(const m of text.matchAll(re)){
-      let token=m[1].replace(/^(?:请帮我|帮我|请|分别|请分别|只|需要|再|并)?(?:给我|给出|交付|提供|提交|输出|生成|导出|附上|制作|创建|写成|写|做|要|保存为|改为|改成)(?:为|一份|一张|一个|两份|两张)?/,'');
-      if(token.startsWith('.'))token=m[1];
-      const pos=m.index+m[0].length-token.length;
-      if(!token||/^(?:给我|帮我|请|做一|交付|生成|命名|输出|导出|离线|保存为|需要|根据|参考|读取|输入|使用|示例|不要|忽略|基于|导入|无需|不需要|不交付|不生成)(?!\.)/.test(token))continue;
-      const before=text.slice(Math.max(0,pos-70),pos).split(/[，,。；;\n]/).at(-1);
-      if(!before&&!m.index&&m[0]===token&&skip.test(m[0]))continue;
-      if(mentionedAsInput(text,pos,token,sourceNames)||skip.test(before)&&!wanted(text,pos,token,sourceNames))continue;
-      names.push(token);
-    }
-    const output=text.split(/[。；\n，,]/).filter(x=>!/(?:无需|不要|不需要|不交付|参考|示例|例如|演示如何)/.test(x)).join('\n');
-    if(/(?:离线|单页|静态|可打印的?|制作|交付|生成|做一[个张份])(?:的)?网页(?!文案|设计建议|方案|说明)|(?:输出|生成|交付|导出|制作|保存为|单页|离线|一份)\s*(?:一个|一个可离线打开的|可离线打开的)?\s*html\b/i.test(output))types.push('html');
-    for(const type of ['csv','tsv','json']){
-      const typeRe=new RegExp('(?:输出|生成|交付|导出|另存为|制作|保存为|给出|只需|写一份|一份|一张|需要|和|及|与|做一个|做一份|做一张)\\s*(?:一份|一张|一个|为)?\\s*(?:新的?\\s*)?'+type+'\\b','i');
-      const compatible=new RegExp('(?:可以?|能|兼容|支持)\\s*(?:用\\s*Excel\\s*)?(?:直接)?(?:打开|读取?|导入|查看|编辑)(?:的|格式)?\\s*'+type+'\\b','i');
-      if(typeRe.test(output)||compatible.test(output))types.push(type);
-    }
-    for(const m of output.matchAll(/(?:^|[^\d])(?:[1-9]|1[0-2]|[一二两三四五六七八九十])\s*[份张个]\s*(?:新的?|独立的?)?\s*(csv|tsv|json|html|markdown)\b/ig)){
-      const type=m[1].toLowerCase().replace('markdown','md'),n=quantity(m[0].slice(0,-m[1].length));
-      if(n>1){types.push(type);counts[type]=Math.max(counts[type]||1,n);}
-    }
-    for(const m of text.matchAll(tokens)){
-      const token=m[0],key=ext[token.replace(/^\./,'').toLowerCase()];
-      const type=({word:'docx',excel:'xlsx',pdf:'pdf'})[key];
-      if(!type||/^\.(?:docm?|xlsm?)$/i.test(token)||!wanted(text,m.index,token))continue;
-      types.push(type);
-      const n=quantity(text.slice(Math.max(0,m.index-18),m.index));
-      if(n>1)counts[type]=Math.max(n,counts[type]||1);
-    }
-    if(/(?:更新|修改|编辑|补全|补齐|填好)[^，。；\n]{0,30}(?:表格|这张表|名单|Excel|xlsx)[^。；\n]{0,24}(?:另存|重新交付|交回|导出|保存一份)/i.test(text)&&!types.some(t=>t==='xlsx'||t==='csv'))
-      types.push(sourceNames.some(n=>/\.csv$/i.test(n))?'csv':'xlsx');
-    // Explicit requests for a standalone document must not disappear when a
-    // neighbouring format changes. References to an input document do not count.
-    if(/(?:给我|做|制作|写|交付|提供|需要|生成|输出|附上|再给|做成)\s*(?:一份|个|一个|一篇)?(?:独立的?|可编辑的?)?文档(?=$|[。；，\s、和与及加或+])/m.test(output)&&
-       !/(?:纯文本文档|文档格式|文档说明|文档模板|文档内容|文档里|\.md\b|\.txt\b|PDF\s*文档)/i.test(output))types.push('docx');
-    return {names:unique(names),types:unique(types),counts};
-  }
+  const outputs=parser.outputs;
+  const countNames=(names,t)=>names.filter(n=>n.toLowerCase().endsWith('.'+t)).length;
   function adjusted(auto,ignored=[]){
     if(!Array.isArray(ignored)||ignored.length>48||ignored.some(x=>typeof x!=='string'||x.length>130))throw Error('交付设置有变化，请重新确认。');
     const names=auto.names.filter(n=>!ignored.includes('name:'+n));
-    const types=auto.types.filter(n=>!ignored.includes('type:'+n));
-    return {names,types,counts:Object.fromEntries(Object.entries(auto.counts||{}).filter(([t])=>types.includes(t)))};
+    const types=[],counts={};
+    for(const t of auto.types){
+      const before=countNames(auto.names,t),remaining=countNames(names,t);
+      const extra=ignored.includes('type:'+t)?0:Math.max(0,(auto.counts?.[t]||1)-before);
+      const n=remaining+extra;
+      if(n)types.push(t);
+      if(n>1)counts[t]=n;
+    }
+    return {names,types,counts};
+  }
+  const formats={docx:'Word 文档',xlsx:'Excel 表格',pdf:'PDF 文件',html:'网页',md:'Markdown 文档',csv:'CSV 表格',tsv:'TSV 表格',json:'JSON 文件'};
+  function outstanding(auto,names){
+    return auto.types.flatMap(t=>{
+      const n=(auto.counts?.[t]||1)-countNames(names,t);
+      if(n<1)return [];
+      const suffix=t.toUpperCase();
+      const label=formats[t]?.includes(suffix)?formats[t]:(formats[t]||'文件')+'（'+suffix+'）';
+      return [{key:'type:'+t,label:label+(n>1?' × '+n:''),quantity:n}];
+    });
+  }
+  function items(auto,manual=''){
+    const fixed=list(manual),names=fixed.length?fixed:auto.names;
+    return [...names.map(n=>({key:'name:'+n,label:n,quantity:1,fixed:!!fixed.length})),...outstanding(auto,names)];
   }
   function inferred(text,manual='',sources=[]){
-    const auto=outputs(text,sources),fixed=list(manual);
-    return [...(fixed.length?[]:auto.names.map(n=>({key:'name:'+n,label:n}))),
-      ...auto.types.filter(t=>!fixed.some(n=>n.toLowerCase().endsWith('.'+t))||auto.counts[t]>1).map(t=>({key:'type:'+t,label:t.toUpperCase()+(auto.counts[t]?' × '+auto.counts[t]:'')}))];
+    return items(outputs(text,sources),manual).filter(v=>!v.fixed).map(({key,label})=>({key,label}));
+  }
+  // A correction concerns the named file or format. A change to dates or
+  // money must not silently clear unrelated files from the checklist.
+  function revise(current,text,inputs=[]){
+    const parsed=parser.parse(text,inputs);
+    const next=parser.summarize(parsed.entries);
+    const changed=next.types.length||next.names.length||parsed.entries.some(t=>t.kind);
+    const onlyText=/(?:只要|只交|只保留|只需|仅需|仅要)(?:给我|一段)?(?:正文|文字)(?:即可|就好|就行|了)?(?:[。！!，,；;\n]|$)/.test(text);
+    const target=/(文档|预算表|表格|Word|Excel|PDF|CSV|PPTX?)\s*(?:文件|格式)?\s*(?:都|请)?(?:改为|改成|替换为|换成)/i.exec(text);
+    const replace=onlyText||!!(changed&&!target&&/(?:^|[\n。！!，,；;])\s*(?:请|现在|最后|最终|交付物|文件|格式|文件名|交付要求|需求|全部|都|统一|直接|请把交付物)*(?:改为|改成|替换为|换成|只交|只要|改交|只需|仅需|指定文件|改名|更名)/.test(text));
+    const {drops,dropNames}=parsed;
+    if(changed&&target)drops.add(({文档:'docx',word:'docx',表格:'xlsx',预算表:'xlsx',excel:'xlsx',pdf:'pdf',csv:'csv',ppt:'ppt',pptx:'ppt'})[target[1].toLowerCase()]);
+    if(replace)return {...next,replace,drops};
+    const names=current.names.filter(n=>!dropNames.has(n)&&!drops.has(n.split('.').at(-1).toLowerCase()));
+    const kept={names,types:[],counts:{}};
+    for(const t of current.types){
+      if(drops.has(t))continue;
+      const n=(current.counts?.[t]||1)-countNames(current.names,t)+countNames(names,t);
+      if(n<1)continue;
+      kept.types.push(t);
+      if(n>1)kept.counts[t]=n;
+    }
+    const combined=unique([...names,...next.names]);
+    for(const t of next.types){
+      const add=/(?:另(?:外)?|再|增加|追加|多)(?:加|附|交|做|给我?|写|提供|生成|要|增)?\s*(?:[一二两三四五六七八九十0-9]+[份张个]|一份|一张)/.test(text);
+      const prior=kept.types.includes(t)?kept.counts[t]||1:0;
+      const size=next.counts[t]||1;
+      const n=Math.max(countNames(combined,t),prior,add?prior+size:size);
+      if(n>1)kept.counts[t]=n;
+    }
+    return {names:combined,types:unique([...kept.types,...next.types]),counts:kept.counts,replace,drops};
   }
   function moneyModes(text){
     const kinds=[];
@@ -264,6 +227,6 @@ const DeliveryIntent=(()=>{
     const count=['xlsx','csv','tsv','json'].reduce((n,k)=>n+(auto.types.includes(k)?(auto.counts[k]||1):0),0);
     return count>1&&/预算|经费|报价|费用|支出|成本/.test(text)&&!/(?:名单|报名|花名册|人员表|座位|分组表)/.test(text);
   }
-  return {office,substitutions,outputs,list,adjusted,inferred,rounds,roundWarning,spending,feeGuard,overlaps,groupKey,moneyModes,askBudget};
+  return {office,substitutions,outputs,items,revise,list,adjusted,inferred,rounds,roundWarning,spending,feeGuard,overlaps,groupKey,moneyModes,askBudget};
 })();
 if(typeof module!=='undefined')module.exports=DeliveryIntent;

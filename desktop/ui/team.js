@@ -245,18 +245,16 @@ function createTeamBoard({modal,current,events,visible,sync,toast,problem,curren
   function previewRequest(){
     const box=$('output-preview');if(!box)return;
     const text=daily.carryText($('team-brief').value),names=$('team-names')?.value||'';
-    const office=DeliveryIntent.office(text,names);
     const state=daily.state().data;
     roleHint(text,state);
     const sources=state.items.map(f=>f.name);
-    const inferred=DeliveryIntent.inferred(text,names,sources);
-    const auto=DeliveryIntent.adjusted(DeliveryIntent.outputs(text,sources),state.ignoredFiles);
-    const expected=names.trim()?DeliveryIntent.list(names):auto.names;
-    const kinds=auto.types.filter(t=>expected.filter(n=>n.toLowerCase().endsWith('.'+t)).length<(auto.counts[t]||1))
-      .map(t=>t.toUpperCase()+(auto.counts[t]?' × '+auto.counts[t]:''));
-    const files=[...expected,...kinds],parts=[];
+    const office=DeliveryIntent.office(text,names,sources);
+    const raw=DeliveryIntent.outputs(text,sources);
+    const inferred=DeliveryIntent.items(raw,names).filter(v=>!v.fixed);
+    const items=DeliveryIntent.items(DeliveryIntent.adjusted(raw,state.ignoredFiles),names);
+    const parts=[];
     if(office.choices.length)parts.push('需要确认格式　暂不能直接生成 '+office.choices.map(c=>c.label).join('、')+'。可改用'+[...new Set(office.choices.map(c=>c.desc))].join('和')+'。');
-    else if(files.length)parts.push('将核对　'+files.join('、'));
+    if(items.length)parts.push('将核对 '+items.reduce((n,v)=>n+v.quantity,0)+' 份成品　'+items.map(v=>v.label).join('、'));
     for(const change of DeliveryIntent.substitutions(state.substitutions))parts.push(change.text);
     const config=daily.config(options);
     quote(config,text);
@@ -269,10 +267,9 @@ function createTeamBoard({modal,current,events,visible,sync,toast,problem,curren
     const caution=DeliveryIntent.feeGuard(text,config.feeFen);
     if(caution)parts.unshift(caution.message);
     if(!config.direct&&config.limit>0&&config.limit<7)parts.push('完整协作至少 7 轮。可以只生成分工计划，或调整上限。');
-    box.hidden=!parts.length;
     box.classList.toggle('warning',rule.unknown||!!caution||!!office.choices.length||!!state.substitutions?.length||!config.direct&&config.limit<7);
     if(state.ignoredFiles?.length)parts.push('已调整自动识别项，手动填写的交付要求仍有效。');
-    box.hidden=!parts.length&&!inferred.length;
+    box.hidden=!parts.length&&!inferred.length&&!sources.length;
     box.innerHTML=(sources.length?'<span>输入资料　'+esc(sources.join('、'))+'</span><br>':'')+esc(parts.join('　'))+
       (inferred.length?button('team-editFiles','调整交付项','settings','link'):'');
   }
@@ -417,13 +414,13 @@ function createTeamBoard({modal,current,events,visible,sync,toast,problem,curren
       }
       submit.duplicateRows=agreed.duplicateRows;
     }
-    const office=DeliveryIntent.office(brief,requirements.names);
+    const office=DeliveryIntent.office(brief,requirements.names,daily.state().data.items.map(f=>f.name));
     if(office.choices.length){
       const names=office.choices.map(c=>c.label).join('、');
       promptChoice('请选择可交付的文件格式',
         '<p>当前不能直接生成 '+esc(names)+' 文件。选择替代后不会收到原格式文件。</p>'+
         '<div class="choice-list">'+office.choices.map(c=>'<p><b>'+esc(c.label)+'</b>　→　'+esc(c.desc)+'（.'+c.suffix+'）</p>').join('')+'</div>'+
-        '<p>需要交付　'+esc(office.nextNames)+'</p><small>此时未发送请求。返回修改会保留原文。改用建议格式后，可再检查文件名。</small>',
+        '<p>需要交付　'+esc(DeliveryIntent.items(DeliveryIntent.outputs(office.nextBrief,daily.state().data.items.map(f=>f.name)),office.nextNames).map(x=>x.label).join('、'))+'</p><small>此时未发送请求。返回修改会保留原文。改用建议格式后，可再检查文件名。</small>',
         [['改用建议格式',()=>{
           if(office.nextBrief.length>10000||office.nextNames.length>1400)throw Error('文字太长，请先精简需求或文件名。');
           const config=daily.state().data;
@@ -582,7 +579,7 @@ function createTeamBoard({modal,current,events,visible,sync,toast,problem,curren
   function checks(j){
     if(!j.checks&&(j.stage==='ended'||!j.criteria))return '';
     const c=j.criteria||{},report=j.checks,fail=report&&!report.ok;
-    const rules=[...(c.names||[]),...(c.types||[]).filter(t=>c.counts?.[t]||!c.names?.some(n=>n.endsWith('.'+t))).map(t=>t.toUpperCase()+(c.counts?.[t]?' × '+c.counts[t]:'')),
+    const rules=[...DeliveryIntent.items({names:c.names||[],types:c.types||[],counts:c.counts}).map(x=>x.label),
       ...(c.columns?.length?[(c.columnScope?.name||c.columnScope?.type?.toUpperCase()||'任一表')+' 必备列 '+c.columns.join('、')]:[]),...(c.numbers||[]).map(n=>n.label+' = '+n.value),
       ...((c.fileRules||[]).map(r=>r.name+'　'+[r.columns?.join('、'),...r.numbers.map(n=>n.label+' = '+n.value),r.sameAs&&'与 '+r.sameAs+' 同稿'].filter(Boolean).join(' · '))),
       ...(c.tableMode?[tableOptions[c.tableMode]+(c.summaryName?' · '+c.summaryName:'')]:[])];
@@ -739,7 +736,7 @@ function createTeamBoard({modal,current,events,visible,sync,toast,problem,curren
       /旅行|旅游|游玩|攻略/.test(j.brief)?'出行前请核实票价、房价和开放时间':'打开成果，核对事实与文意';
     const next=done?(fileState(j)?.ok===false?'检查本机文件变化':j.checks?.notes?.length?'查看待确认项和成品':suggested):
       j.stage==='ended'?'如需接着做，请先恢复进度':j.question?'在下方回答，确认后才会发送':
-      localRemedy(j)?'先修正交付要求并在本机重检，不增加调用':
+      localRemedy(j)?'缺文件可继续补交。识别有误可在本机重检，不增加调用':
       j.contentPassed&&stop?'重新保存已有成果，不用重新生成':
       planning?'核对负责人、资料和费用，再决定是否执行':
       stop?j.attention==='connection'?'重新连接，确认后从中断处继续':
