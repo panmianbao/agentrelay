@@ -14,9 +14,9 @@ const providers={
     skills:'适合在本机处理资料提取、普通文本整理和独立计算。'},
   lmstudio:{name:'LM Studio',local:true,hint:'使用本机已加载的对话模型',missing:'请在 LM Studio 加载对话模型，开启本地服务（端口 1234）。',
     skills:'适合在本机进行归纳、撰写、复核和结构化提取。'},
-  qwenwork:{name:'千问办公',hint:'千问办公 · 使用当前授权的额度',missing:'到「接入工具」连接云端应用，或用聊天接班。',
+  qwenwork:{name:'千问办公',hint:'千问办公 · 使用当前授权的额度',missing:'有已发布的应用可连接云端。也可以把邀请发到千问办公的新聊天里，保持这条聊天接收工作。',
     skills:'适合整理文字资料、拟定方案、起草通知和核对内容。仅根据所给文字工作。'},
-  dsh:{name:'DeepSeek Harness',hint:'DeepSeek Harness · 使用当前授权的额度',missing:'到「接入工具」连接已登录的 Harness，或用聊天接班。',
+  dsh:{name:'DeepSeek Harness',hint:'DeepSeek Harness · 使用当前授权的额度',missing:'可连接已登录的 Harness，也可以把邀请发到新聊天。',
     skills:'适合拆解需求、独立核算、编写代码文本和检查逻辑。仅根据所给文字工作。'}
 };
 const keys=Object.keys(providers);
@@ -119,8 +119,24 @@ function settings(catalog,input={},strict=false){
   }
   return {leader,members,models,reviewer:independent||leader};
 }
+// A disconnected tool can stay in a draft. It is revalidated with the
+// live catalogue on start, never promoted to available by this record.
+function draftSettings(catalog,input){
+  const members=input.members;
+  if(!Array.isArray(members)||!members.includes(input.leader)||members.length>keys.length||
+    members.some(x=>!Object.hasOwn(providers,x))||new Set(members).size!==members.length||
+    input.reviewer&&!members.includes(input.reviewer))throw Error('请核对草稿中的成员。');
+  const models={};
+  for(const id of members)if(providers[id].local){
+    const model=input.models?.[id];
+    if(!model||typeof model!=='string'||model.length>256||/[\r\n\0]/.test(model))
+      throw Error('请为草稿选择本地模型。');
+    models[id]=model;
+  }
+  return {leader:input.leader,reviewer:input.reviewer||input.pendingReviewer||input.leader,members:[...members],models};
+}
 function available(job){
   return Object.fromEntries(job.members.map(id=>[id,{name:providers[id].name,
     model:selected(job,id,'worker').model||job.models[id]||undefined,skills:providers[id].skills,leader:job.leader===id}]));
 }
-module.exports={providers,discover,catalogue,settings,available};
+module.exports={providers,discover,catalogue,settings,draftSettings,available};

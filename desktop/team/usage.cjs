@@ -62,7 +62,7 @@ function checkBudget(job,channels){
 // the inputs. Keep each original brief and check. Never truncate to fit.
 function combinePlan(job){
   const plan=job.plan,units=plan.units;
-  if(job.mode==='direct'||units.length<=2||new Set(units.map(u=>u.owner)).size!==1)return null;
+  if(job.assignment?.worker||job.mode==='direct'||units.length<=2||new Set(units.map(u=>u.owner)).size!==1)return null;
   const split=Math.ceil(units.length/2);
   const grouped=[units.slice(0,split),units.slice(split)].map((items,k)=>{
     const numbered=(u,i)=>'第 '+(i+1+(k?split:0))+' 项「'+u.title+'」';
@@ -92,9 +92,15 @@ function adjust(job,fields,catalog){
   }
   if(!plan||job.mode==='direct')throw Error('无法在保留原要求的同时合并，请保留原分工或调整授权。');
   validatePlan(plan,available(job));
+  require('../ui/work-intent.js').verifyPlan(plan,job.assignment);
+  const steps=plan.units.map(u=>({owner:u.owner,phase:'queued',generation:0,round:0,passes:0}));
+  if(job.strictTeam&&job.members.some(id=>id!==job.leader&&id!==job.reviewer&&!steps.some(s=>s.owner===id)))
+    throw Error('这次要求所选工具都参与，请保留每位指定成员的工作。');
+  try{require('./materials.cjs').reviewRoute({...job,plan,steps});}
+  catch(e){throw Error(e.pause||e.message);}
   job.initialPlan??=job.plan;
   job.plan=plan;
-  job.steps=plan.units.map(u=>({owner:u.owner,phase:'queued',generation:0,round:0,passes:0}));
+  job.steps=steps;
   job.message='已调整为 '+job.steps.length+' 项分工。请核对用量后再继续。';
 }
 module.exports={usage,checkBudget,adjust};

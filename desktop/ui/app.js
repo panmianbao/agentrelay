@@ -187,7 +187,11 @@ let selected='qwenwork';
 const aliases={};
 const alias=k=>aliases[k]??clients[k][1];
 function connectPage() {
-  return title('接入工具','自动分工用于完整项目。只发一项工作时，请先登记接单人。',button('agents','查看成员','users'))+
+  return title('接入工具','检测与连接不会发送你的需求。',jump('home','返回原需求','back','slim'))+
+    '<section class="panel connect-choices"><div class="between"><h2>用我已有的 AI</h2>'+button('team-scan','重新检测','refresh','link')+'</div>'+
+    '<div id="connection-picker" aria-live="polite">正在检查可用的工具…</div>'+
+    '<div class="between"><span>还没准备好账号？可以先用本机示例看完整流程。</span>'+button('try-project','用示例试试','play','slim')+'</div></section>'+
+    '<div class="between"><h3>连接其他工具与高级配置</h3>'+button('agents','查看成员','users')+'</div>'+
     '<div class="client-tabs" aria-label="客户端">'+Object.entries(clients).map(([key,c])=>
       '<button data-act="client" data-value="'+key+'" class="panel client" aria-pressed="'+(key===selected)+'">'+
       icon(c[4],20)+'<span><strong>'+esc(c[0])+'</strong><small id="registered-'+key+'"></small></span></button>').join('')+'</div>'+
@@ -631,6 +635,8 @@ async function click(key,value) {
   if(key.startsWith('pickup-ai'))return pickupTuning.act(key,value);
   if(key.startsWith('team-'))return teams.act(key,value);
   switch(key) {
+    case 'use-tool':
+      teams.chooseTool(value);go('home');$('team-brief')?.focus({preventScroll:true});toast('已保留原需求，请核对后再开始。');return;
     case 'go': return go(value);
     case 'agents': return agentsModal();
     case 'tasks': return go('tasks',value);

@@ -59,25 +59,18 @@ function createDailyBoard({modal,toast,problem,choice,pick,source,show,render,sy
   }
   const buttons=mode=>'<button type="button" aria-pressed="'+(data.mode===mode)+'" data-act="team-day-mode" data-value="'+mode+'">'+
     icon(mode==='direct'?'play':'branch',15)+(mode==='direct'?'直接做':'多人协作')+'</button>';
-  const named=text=>Object.entries({codex:/codex/i,opencode:/open[ -]?code/i,dsh:/deep[ -]?seek|harness|\bdsh\b/i,qwenwork:/千问|qwen/i,ollama:/ollama/i,lmstudio:/lm[ -]?studio/i})
-    .filter(([,pattern])=>pattern.test(text)).map(([id])=>id);
-  function recommended(input){
-    const text=input?.trim()||'';
-    if(named(text).length>1||/(表格|清单|[人名预]数表|名单|[预合计核]算|报销|统计|复核|分工|先.+再|多人|协作|独立|交叉|验收|\.csv|excel|xlsx|检查.*[再并]|同时|多个|一并|网页|方案)/i.test(text))return 'team';
-    return text.length>0&&text.length<270&&/(翻译|润色|改写|改一句|改下|改一下|通知|短句|文案|短信|邮件|校对|简短|压缩|摘要|取名|起名|拟个|改成|简写|缩写|标题|美化|一句话)/.test(text)?'direct':'team';
-  }
   function hint(input){
-    const toolNames=named(input);
-    if(toolNames.length>1&&(!data.strictTeam||data.mode==='direct'||toolNames.some(id=>!ownerList().members.includes(id))))
-      return '提到了多款工具。如需都参加，请在「更多设置」中勾选成员并要求都参与。';
+    if(data.assignment)return '已按你确认的分工安排，断线会停下。';
     if(data.modeManual)return data.mode==='direct'?'已选直接做 · 一位 AI 出成品':'已选协作 · 分工后再检查';
-    return data.mode==='direct'?'短需求建议直接做，预计 1 轮。':input.trim()?'建议分工、检查后再整合。':'按需求推荐，可随时改选。';
+    const advice=WorkIntent.advise(input);
+    if(advice.mode!==data.mode)return '当前设置已保留。'+advice.why;
+    return advice.why;
   }
   function recommend(el){
     const text=el.value;
     const before=data.mode;
-    if(!data.modeManual&&!data.items.length&&!choice()?.pendingReviewer&&!data.strictTeam&&!data.draftId&&!data.edition&&!ai.custom(data.tuning)){
-      data.mode=recommended(text);
+    if(!data.modeManual&&!choice()?.pendingReviewer&&!data.strictTeam&&!data.draftId&&!data.edition&&!ai.custom(data.tuning)){
+      data.mode=WorkIntent.advise(text).mode;
       if(before!==data.mode){
         approvedPro='';
         for(const b of document.querySelectorAll('[data-act="team-day-mode"]'))b.setAttribute('aria-pressed',String(b.dataset.value===data.mode));
@@ -141,10 +134,11 @@ function createDailyBoard({modal,toast,problem,choice,pick,source,show,render,sy
   }
   function input(options,draft=false){
     const opts=effective(options||{members:[]});
+    if(data.assignment)WorkIntent.validate(data.assignment,{...opts,mode:data.mode});
     if(data.mode==='team'&&data.strictTeam&&(!opts?.leader||opts.members.length<2))
       throw Error('请先选择至少两款工具，或取消「需要所选工具都参与」。');
     if(!draft&&data.edition?.items.some(r=>r.status==='pending'))throw Error('请先确认上版资料，选择沿用、替换或本次不用。');
-    const config={ignoredFiles:data.ignoredFiles,edition:data.edition,mode:data.mode,limit:limit(),feeFen:data.feeFen,harnessFen:data.harnessFen,tuning:data.tuning,draftId:data.draftId};
+    const config={assignment:data.assignment,ignoredFiles:data.ignoredFiles,edition:data.edition,mode:data.mode,limit:limit(),feeFen:data.feeFen,harnessFen:data.harnessFen,tuning:data.tuning,draftId:data.draftId};
     if(!opts?.leader&&draft&&!data.items.length)return {...config,unassigned:true};
     if(!opts?.leader)throw Error('请先选一位可用的 AI。');
     if(!Number.isInteger(limit())||limit()<1||limit()>120)throw Error('请把项目轮数上限设为 1 至 120。');
@@ -413,6 +407,7 @@ function createDailyBoard({modal,toast,problem,choice,pick,source,show,render,sy
     if(['pick','pins','inspect'].includes(key)&&!opts.leader)throw Error('请先选择一位负责人。');
     if(key==='mode'){
       data.modeManual=true;
+      if(value==='direct'&&data.assignment)throw Error('请先解除点名分工，再切换到直接做。');
       if(value===data.mode){if($('mode-tip'))$('mode-tip').textContent=hint($('team-brief').value);return;}
       remember();approvedPro='';data.mode=value==='direct'?'direct':'team';render();
       document.querySelector('[data-act="team-day-mode"][aria-pressed="true"]')?.focus({preventScroll:true});return;
@@ -525,7 +520,7 @@ function createDailyBoard({modal,toast,problem,choice,pick,source,show,render,sy
       if(key==='edit'){
         const res=await request('loadDraft',{id});
         if(!current())return;
-        const cfg={...fresh(),modeManual:true,edition:j.edition?structuredClone(j.edition):undefined,items:res.sources,ignoredFiles:j.ignoredFiles,draftId:id,mode:j.mode,feeFen:j.feeFen??null,harnessFen:j.harnessFen??null,
+        const cfg={...fresh(),modeManual:true,assignment:j.assignment,edition:j.edition?structuredClone(j.edition):undefined,items:res.sources,ignoredFiles:j.ignoredFiles,draftId:id,mode:j.mode,feeFen:j.feeFen??null,harnessFen:j.harnessFen??null,
           tuning:j.tuning||fresh().tuning,strictTeam:j.strictTeam};
         for(const r of cfg.edition?.items||[])if(r.status!=='skip'&&!cfg.items.some(f=>f.priorRef===r.ref))r.status='pending';
         cfg[j.mode==='direct'?'directLimit':'limit']=j.limit;
@@ -575,11 +570,15 @@ function createDailyBoard({modal,toast,problem,choice,pick,source,show,render,sy
     }finally{pending=false;}
   }
   return {reset,clear,act,bar,helpers,hint,advanced,lock:()=>{data.modeManual=true;data.manualTeam=true;},restrict:fen=>{data.feeFen=Math.min(data.feeFen??Infinity,fen);approvedPro='';render();},partial,selectAll:(index,all=true)=>recut(index,data.items[index],all),config,input,history,references,parked,budget,list,change,typed,allocation,
+    assign(value){
+      data.assignment=value;data.modeManual=true;data.manualTeam=true;approvedPro='';
+      if(value)data.mode='team';
+    },
     fromTemplate(mode,strict){clear();data.mode=mode;data.modeManual=true;data.strictTeam=!!strict;},
     copy(j){
       clear();data.modeManual=true;
       data.edition={parent:j.id,items:(j.sources||[]).filter(f=>!f.revoked).map(({ref,name,kind,hash,range})=>({ref,name,kind,hash,range,status:'pending'}))};
-      data.mode=j.mode==='direct'?'direct':'team';data.strictTeam=!!j.strictTeam;data.feeFen=j.feeFen??null;
+      data.mode=j.mode==='direct'?'direct':'team';data.strictTeam=!!j.strictTeam;data.assignment=j.assignment;data.feeFen=j.feeFen??null;
       data.harnessFen=j.harnessFen??null; // A new copy starts on automatic, with no paid model preselected.
       data[data.mode==='direct'?'directLimit':'limit']=j.limit??limit();
     },

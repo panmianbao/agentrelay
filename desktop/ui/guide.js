@@ -89,12 +89,15 @@ const TeamGuide=(()=>{
       (absent.length?'<div class="review-alert" role="alert">'+esc(absent.map(name).join('、'))+' 或原来选择的模型暂不可用。已保留选择，未发出需求。请在设置中重新检测或手动改选。</div>':'')+
       (tooFew?'<div class="review-alert" role="alert">请至少选择两款工具，或取消「需要所选工具都参与」。</div>':'')+
       (risks.length?'<div class="review-alert">'+risks.map(c=>esc(c.name+' · '+c.next)).join('<br>')+'</div>':'')+
-      (!ready.length?'<div class="review-alert">未检测到能带队的 AI。可以先免费体验自动分工，也可以连接自己的工具。</div>':'')+
+      (!ready.length?'<div class="review-alert">先写下要做的事。这里会保留需求，连接后由你决定何时开始。</div>':'')+
       '<div id="output-preview" class="output-preview" role="status" hidden></div>'+
       '<div class="crew-actions">'+expected(options,source.channels,!disabled,direct,feeFen,harnessFen,tuning)+
-      (!ready.length?jump('connect','去接入 AI','connect','primary'):
+      '<div class="start-choices">'+
+      (!ready.length?jump('connect','用我已有的 AI','connect','primary'):
         source.busy?button('team-enqueue','加入排队','clock','primary','',disabled||!!source.problem):
-        button('team-start',busy?'请稍候…':direct?'开始直接做':'开始自动分工','play','primary','',disabled||!!source.problem))+'</div>'+
+        button('team-start',busy?'请稍候…':direct?'开始直接做':'开始自动分工','play','primary','',disabled||!!source.problem))+
+      (!direct&&ready.length&&!source.busy?button('team-plan','先看分工 · 1 轮','branch','slim','',disabled||!!source.problem):'')+
+      '</div></div>'+
       (source.busy?'<div class="queue-note">还有项目在处理，排队后将在空闲时自动开始。'+button('team-open','查看进行中的项目','activity','link',source.busy)+'</div>':'')+
       '<div id="team-advanced"'+(expanded?'':' hidden')+'>'+
       '<div class="between"><b>'+(direct?'已选工具':'允许谁参与')+'</b>'+button('team-scan','重新检测','refresh','link','',busy)+'</div>'+
@@ -165,8 +168,9 @@ const TeamGuide=(()=>{
         '<div>'+esc(name(r.driver))+' 至少还需 '+r.needed+' 轮，授权剩 '+r.left+' 轮，差 <b>'+r.short+
         ' 轮</b>。'+(ChannelView.handles(r.driver)?button('channelSetup','调整授权','connect','link',r.driver):'')+'</div>').join('')+
       '<small>'+(needsLink?'连接后再点「继续处理」才会发送任务。这里显示的是授权轮次，不代表账户余额。':'进度已保留。你可以先暂停，授权不会自动增加。')+'</small></div>':'';
-    const adjust=u.editable&&j.mode!=='direct'?'<section class="adjust-plan"><b>派发前调整分工</b><p>只修改这份计划，不会调用 AI。调整后按「继续处理」才会开始。</p>'+
-      j.steps.map((s,i)=>'<label><span>'+(i+1)+' · '+esc(s.title)+'</span><select data-owner="'+i+'" aria-label="第 '+(i+1)+' 项交给谁">'+
+    const adjust=u.editable&&j.mode!=='direct'?'<section class="adjust-plan"><b>派发前调整分工</b><p>改派不调用 AI，确认继续后才会发出任务。还需至少 '+u.needed+' 轮，'+(j.feeFen==null?'未设 AI 金额上限':'项目 AI 上限 '+j.feeFen/100+' 元')+'。</p>'+
+      ((j.sources||[]).filter(f=>!f.revoked).map(f=>'<p>资料　'+esc(f.name)+' → '+esc(f.allow.map(name).join('、'))+'</p>').join('')||'<p>这次没有附加资料。</p>')+
+      j.steps.map((s,i)=>'<label><span>'+(i+1)+' · '+esc(s.title)+'<small>'+esc(s.why||'按计划分工')+'</small></span><select data-owner="'+i+'" aria-label="第 '+(i+1)+' 项交给谁">'+
         j.members.map(id=>'<option value="'+esc(id)+'"'+(s.owner===id?' selected':ChannelView.handles(id)&&!channels?.[id]?.ready?' disabled':'')+'>'+esc(name(id))+'</option>').join('')+
         '</select></label>').join('')+'<div class="buttons">'+
         (u.canCombine?button('team-combine','合并为 2 项','branch','slim',j.id,busy):'')+
@@ -184,7 +188,7 @@ const TeamGuide=(()=>{
     const list=drivers(j);
     if(j.stage==='done'&&j.participation?.length){
       const count=j.participation.filter(p=>p.roles.length).length;
-      return '<section class="tool-receipt"><h3>实际参与 '+count+' 款 · '+(j.mode==='direct'?'直接做，未另请 AI 检查':count===1?'同一工具分轮检查':'总验收由 '+esc(name(j.reviewer))+' 完成')+'</h3>'+
+      return '<section class="tool-receipt">'+(j.assignment?'<p>计划　'+esc(WorkIntent.caption(j.assignment))+'</p>':'')+'<h3>实际参与 '+count+' 款 · '+(j.mode==='direct'?'直接做，未另请 AI 检查':count===1?'同一工具分轮检查':'总验收由 '+esc(name(j.reviewer))+' 完成')+'</h3>'+
         j.participation.map(p=>{
           const models=list.find(t=>t.driver===p.driver)?.models||[];
           return '<div><b>'+esc(name(p.driver))+'</b><span>'+esc(p.roles.length?p.roles.join('、'):'未参与 · '+p.reason)+

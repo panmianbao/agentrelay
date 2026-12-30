@@ -34,6 +34,7 @@ function prepareProject(ctx,fields,options,draftOnly=false){
   const job={version:1,planOnly,strictTeam:mode==='team'&&fields.strictTeam===true,id:draft?.id||newID(),mode,limit,brief,...(settingsOnly?{settingsOnly:true}:{}),requirements,...options,feeFen,
     created:draft?.created||now(),stage:'planning',steps:[],events:[],turns:[],replies:[],tuning,harnessFen,tuningRevision:0,
     root:{generation:0,owner:options.leader,round:0,passes:0}};
+  if(fields.assignment)job.assignment=require('../ui/work-intent.js').validate(fields.assignment,job);
   ctx.materials.choose(ctx,fields,job);
   require('./editions.cjs').applyEdition(ctx,fields,job,draft,draftOnly);
   if(fields.ignoredFiles?.length){

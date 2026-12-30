@@ -50,7 +50,7 @@ async function run({job:j,request,guard,save,log,progress,invoke,budget=()=>{},s
   const decisions=async(role,data,step,slot=0)=>{
     const round=role==='plan'?1:step.round||1;
     const driver=role==='final'?reviewer:leader;
-    if(role==='plan')data={...data,...selected(j,driver,true),...(j.strictTeam?{requiredTools:j.members}:{})};
+    if(role==='plan')data={...data,...selected(j,driver,true),...(j.strictTeam?{requiredTools:j.members}:{}),...(j.assignment?{requestedRoles:j.assignment}:{})};
     const answer=await invoke({driver,role,slot,round,contextSize:JSON.stringify(data).length,task:step?.id?{id:step.id}:undefined,
       tools:valid=>decision(role,data,valid)});
     if(answer.question){
@@ -72,6 +72,11 @@ async function run({job:j,request,guard,save,log,progress,invoke,budget=()=>{},s
     log(name(leader)+' 制定了 '+j.steps.length+' 项分工。');
   }
   try{
+    if(j.assignment){
+      const rules=require('../ui/work-intent.js');
+      try{rules.validate(j.assignment,j);rules.verifyPlan(j.plan,j.assignment);}
+      catch(e){pause(e.message+' 尚未派发，请核对指定分工。');}
+    }
     reviewRoute(j);
     if(j.strictTeam&&j.members.some(id=>id!==leader&&id!==reviewer&&!j.steps.some(s=>s.owner===id)))
       pause('计划遗漏了指定工具，请调整成员分工后继续。');
@@ -244,7 +249,7 @@ async function run({job:j,request,guard,save,log,progress,invoke,budget=()=>{},s
       for(const b of blockers)questions.ask(j,{text:b.text,slot});
       s.phase='waiting';save();return;
     }
-    if(failure&&!j.strictTeam&&!j.sources?.some(f=>!f.revoked)&&canSwap.has(failure.message)&&runAs!==leader&&['assigned','rework'].includes(fresh.task.status)){
+    if(failure&&!j.assignment&&!j.strictTeam&&!j.sources?.some(f=>!f.revoked)&&canSwap.has(failure.message)&&runAs!==leader&&['assigned','rework'].includes(fresh.task.status)){
       const reason=name(runAs)+(['quota','dsh-quota'].includes(failure.message)?' 当前额度不足':
         failure.message==='dsh-rate'?' 暂时被限制请求频率':' 当前无法接单')+
         '，改由 '+name(leader)+' 单独处理。';

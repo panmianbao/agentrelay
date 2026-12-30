@@ -74,7 +74,11 @@ function decision(role,data,guard=()=>{}){
     if(spec===read){inspected=true;return structuredClone(data);}
     if(!inspected)throw Error('先用 read_project 核对实际内容。');
     if(spec===write)return addFile(files,args.name,args.text);
-    if(spec===plan)answer=validatePlan(args,data.available);
+    if(spec===plan){
+      const next=validatePlan(args,data.available);
+      require('../ui/work-intent.js').verifyPlan(next,data.requestedRoles);
+      answer=next;
+    }
     if(spec===ask)answer={question:args.question.trim()};
     if(spec===review){
       if(args.report.trim().length<8)throw Error('请写明实际复核依据。');
@@ -89,6 +93,7 @@ function decision(role,data,guard=()=>{}){
     return {recorded:true,next:'请结束这一轮。'};
   }
   return {toolset,call,directions:policy+'\n'+guidance[role]+'\n'+directions(data)+'\n'+require('./office.cjs').instructions(data)+
+    (data.requestedRoles?.worker?'\n用户已点名。请把“'+data.requestedRoles.work+'”的实质工作交给 '+data.requestedRoles.worker+'，在对应的分工标题中写明“'+data.requestedRoles.work+'”。不要只交给它复查或整理其他人的草稿。':'')+
     (data.requiredTools?'\n请让 requiredTools 中的每个工具都实际参与工作，按原始要求优先分派合适的子任务。':'')+
     (data.materials?'\n请留意 materials 与 materialRule。原文只会在执行、验收与整合时按授权提供，规划阶段不要猜造内容。':'')+
     (data.supplements?.length?'\nsupplements.source 给出本次补充对应的原始分派、提问和回答事件。变更前的提问保留在原任务，后来的新要求优先。':'')+

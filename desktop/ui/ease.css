@@ -1,0 +1,48 @@
+/* Keep the next action and its consequences adjacent, even in compact windows. */
+.team-create .brief-frame #team-brief {padding-bottom:12px}
+.team-create .brief-helper {display:flex;align-items:center;flex-wrap:wrap;padding:0;gap:6px 14px}
+.team-create .brief-helper small.file-types,.team-create .participants small,.team-create .turns-before,.team-create #mode-tip {display:block;font-size:13px;line-height:1.55}
+.team-create .brief-helper small.file-types {flex:1 1 235px}
+.team-create .start-choices {display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;align-items:center;flex:0 1 auto}
+.team-create .crew-actions .start-choices .btn {min-width:0;min-height:40px;padding:9px 15px;font-size:14px;max-width:100%;white-space:normal}
+.team-create .turns-before {flex:1 1 310px;min-width:0}
+.team-create .crew-actions {flex-wrap:wrap}
+.team-create #team-options {min-width:0}
+.team-create .role-prompt:not([hidden]),.roles-confirmed {display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;background:#eef7f5;color:#18594e;padding:10px 14px;border-radius:10px;overflow-wrap:anywhere}
+.role-prompt .btn:last-child {margin-left:auto}
+#team-options .lead-row {flex-wrap:wrap}
+.team-current dl.where-now {display:grid;gap:5px;margin:0;padding:13px 15px;background:#f1f7f6;border-radius:12px;border:1px solid #dbeae6;color:#334e52;min-width:0}
+.where-now div {display:grid;grid-template-columns:5em minmax(0,1fr);gap:8px;line-height:1.5;font-size:14px}
+.where-now dt {color:#456961}
+.where-now dd {margin:0;overflow-wrap:anywhere}
+.where-now div:first-child dd {font-weight:650;color:#146253}
+.team-current .crew-track {margin-block:0;flex-wrap:wrap}
+.plan-map{display:grid;gap:7px;padding:11px 14px;background:#f3f7fb;border-radius:10px}
+.plan-map>div:not(.between){display:grid;gap:10px;grid-template-columns:minmax(115px,22%) 1fr;font-size:14px}
+.plan-map span,.plan-map b,.plan-map p{overflow-wrap:anywhere}
+.plan-map p{font-size:13px;color:#425d72}
+.goto-delivery {display:flex;justify-content:flex-start}
+.team-current:has(.plan-map) .crew-notice.held{background:#f0f6fb;color:#2a5364}
+.team-current:has(.plan-map) .crew-notice.held .btn{margin-left:0}
+.team-result:focus,.adjust-plan:focus {outline:2px solid #268477;outline-offset:-2px}
+.adjust-plan small {display:block;margin:4px 0;font-size:13px;line-height:1.4;text-align:left}
+.connect-choices {display:grid;gap:12px;padding:var(--pad);margin-bottom:18px}
+.connect-choices h2 {font-size:17px}
+.connect-choices p,.connect-choices span {color:var(--soft);font-size:14px;line-height:1.6}
+.connect-choices .link-list>div {display:flex;flex-wrap:wrap;align-items:center;padding-block:8px;gap:6px 15px;border-top:1px solid #e1eceb}
+.link-list strong {min-width:9em}
+.link-list .btn {margin-left:auto}
+.connect-choices summary {cursor:pointer;color:var(--hover)}
+.connect-choices details p {margin:6px 0}
+.team-current .result-alert p {font-size:14px;line-height:1.55;overflow-wrap:anywhere}
+.team-create :focus-visible,.team-current :focus-visible,.connect-choices :focus-visible {outline:3px solid #147a69;outline-offset:3px;scroll-margin:12px}
+@media(max-width:1100px){
+  .team-create .start-choices .btn {font-size:13px}
+  .team-current dl.where-now {padding:10px 12px}
+  .team-create .brief-helper small.file-types {flex:1 0 100%;order:2}
+  .team-create .start-choices {gap:6px}
+  .team-create #team-options .crew-actions {gap:8px}
+  .team-create .turns-before {flex-basis:240px}
+  .team-create .crew-actions .start-choices .btn {padding-inline:12px}
+  .connect-choices .link-list>div span {flex:1 1 180px}
+}

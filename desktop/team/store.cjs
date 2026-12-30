@@ -29,6 +29,7 @@ function check(j){
     (!blank&&!j.members.includes(j.leader))||(j.reviewer&&!j.members.includes(j.reviewer))||!j.members.every(x=>Object.hasOwn(providers,x))||
     !Array.isArray(j.steps)||!Array.isArray(j.events)||!Array.isArray(j.replies)||!Array.isArray(j.turns)||
     !j.brief||typeof j.brief!=='string'||j.brief.length>10000)throw Error('storage');
+  if(j.assignment)require('../ui/work-intent.js').validate(j.assignment,j);
   if(j.unsent!==undefined&&(!Array.isArray(j.unsent)||j.unsent.length>150||j.unsent.some(r=>
     typeof r?.question!=='string'||typeof r.value!=='string'||r.value.length>2000)))throw Error('storage');
   validateSaved(j);
@@ -237,7 +238,7 @@ function summary(j){
     unsent:j.unsent||[],root:j.root.id,review:j.root.review,passes:j.root.passes,question:j.question,questions:groups(j).map(q=>({...q,...require('./editions.cjs').scope(j,q)})),round:j.root.round,
     changes:j.changes||[],drafts:j.drafts?.length||0,reviewer:j.reviewer||j.leader,tools,
     requirements:j.requirements,criteria:j.criteria,checks:j.checks,saved:j.saved,contentPassed:j.root.phase==='verified',
-    settingsOnly:!!j.settingsOnly,ignoredFiles:j.ignoredFiles,canCorrect:!!(j.product&&j.checks&&!j.checks.ok&&['failed','paused'].includes(j.stage)&&!j.question&&!j.changes?.length),
+    assignment:j.assignment,settingsOnly:!!j.settingsOnly,ignoredFiles:j.ignoredFiles,canCorrect:!!(j.product&&j.checks&&!j.checks.ok&&['failed','paused'].includes(j.stage)&&!j.question&&!j.changes?.length),
     feeConflict:require('./fees.cjs').feeConflict(j),duplicateRows:j.duplicateRows,limits:require('./money-rules.cjs').overview(j),
     audit:j.audit?.mode==='parts'?{total:j.audit.count,done:j.audit.done.map(({name,start,end,report})=>({name,start,end,report})),
       cross:j.audit.cross,canShorten:j.root.phase==='reviewing'&&!j.question}:undefined,

@@ -230,7 +230,8 @@ class Team extends EventEmitter{
       const choice=action==='resume'?existing:fields.leader?fields:prefs;
       if(!choice)throw Error('找不到这个项目。');
       const blank=action==='draft'&&fields.unassigned===true;
-      const options=action==='resume'?null:blank?{leader:'',members:[],reviewer:'',models:{}}:settings(catalog,choice,true);
+      const options=action==='resume'?null:blank?{leader:'',members:[],reviewer:'',models:{}}:
+        action==='draft'&&fields.assignment?require('./roster.cjs').draftSettings(catalog,choice):settings(catalog,choice,true);
       if(action==='draft'){
         const draft=prepareProject(ctx,fields,options,true);
         draft.stage='draft';draft.message='已存为草稿，尚未发送。';
@@ -239,7 +240,7 @@ class Team extends EventEmitter{
       if(action==='resume'&&existing.reviewer&&existing.reviewer!==existing.leader&&
         existing.root.phase!=='verified'&&!needsLocal(existing,existing.reviewer,catalog,'final'))
         throw Error('指定的复核工具当前不可用。请先重新连接它，原来的分工与成果仍然保留。');
-      if(action==='resume'&&existing.strictTeam&&existing.root.phase!=='verified'){
+      if(action==='resume'&&(existing.strictTeam||existing.assignment)&&existing.root.phase!=='verified'){
         const missing=existing.members.find(id=>
           (id===existing.leader||!existing.plan||existing.steps.some(s=>s.owner===id&&s.phase!=='verified'))&&
           !needsLocal(existing,id,catalog,id===existing.leader?(existing.plan||existing.mode==='direct'?'merge':'plan'):

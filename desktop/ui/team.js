@@ -9,7 +9,7 @@ function createTeamBoard({modal,current,events,visible,sync,toast,problem,curren
     verified:'已通过',waiting:'等你补充',rework:'退回修改',paused:'已暂停'};
   const holds={fee:['需调整费用','gold'],rounds:['需调整轮数','gold'],connection:['需检查连接','gold'],
     action:['需要处理','red'],parked:['暂时搁置','gray'],answer:['等我回答','gold']};
-  const badge=j=>pill(...(holds[j.attention]||stages[j.stage]||['等候','gray']));
+  const badge=j=>pill(...(j.usage?.editable?['待确认分工','blue']:j.checks?.ok===false&&['paused','failed'].includes(j.stage)?['需修正交付','gold']:holds[j.attention]||stages[j.stage]||['等候','gray']));
   const label=TeamGuide.name;
   const source=()=>current()||{projects:[]};
   const pick=()=>source().projects.find(j=>j.id===selected);
@@ -142,7 +142,8 @@ function createTeamBoard({modal,current,events,visible,sync,toast,problem,curren
     const ready=id=>catalog.some(c=>c.id===id&&c.ready&&(!c.local||c.models.includes(options.models?.[id])));
     // A required member is part of this request. Losing a connection or
     // local model must not turn a two-tool draft into a single-tool run.
-    const locked=daily.config(options).strictTeam;
+    const locked=daily.config(options).strictTeam||daily.state().data.assignment||daily.state().data.manualTeam;
+    if(!locked&&!options.leader&&!options.members.length&&!options.pendingReviewer&&!daily.state().data.draftId)return info.prefs;
     const leader=locked||ready(options.leader)?options.leader:'';
     const members=locked?[...options.members]:options.members.filter(ready);
     const proposed=options.pendingReviewer||options.reviewer;
@@ -174,6 +175,29 @@ function createTeamBoard({modal,current,events,visible,sync,toast,problem,curren
       }
     }
   }
+  function picker(catalog){
+    const el=$('connection-picker');if(!el)return;
+    const ready=catalog.filter(c=>c.ready).sort((a,b)=>Number(b.connected)-Number(a.connected));
+    const html=(ready.length?'<div class="link-list">'+ready.map(c=>
+      '<div><strong>'+esc(c.name)+'</strong><span>'+esc(c.connected?'可以自动处理':'启动时核对连接')+' · '+esc(c.cost)+'</span>'+
+      button('use-tool','用 '+c.name,'right','slim',c.id)+'</div>').join('')+'</div>':
+      '<p>还没有可自动工作的 AI。下方选择你用过的工具，按说明连接。也可启动 Ollama 或 LM Studio，加载模型并开启本机服务，然后重新检测。</p>')+
+      '<details class="protocol"><summary>其他工具如何连接？</summary>'+
+      catalog.filter(c=>!c.ready).map(c=>'<p><b>'+esc(c.name)+'</b>　'+esc(c.next||c.hint)+' '+esc(c.cost)+'</p>').join('')+
+      '<p>仅投到收件箱时，需要回到聊天里请 AI 查收。发邀请让聊天接班后，这条聊天保持在线就能自动接收任务。</p></details>';
+    if(el.dataset.rendered!==html){el.innerHTML=html;el.dataset.rendered=html;}
+  }
+  function chooseTool(id){
+    const tool=catalog?.find(c=>c.id===id&&c.ready);
+    if(!tool)throw Error('连接状态已变化，请重新检测。');
+    const d=daily.state().data;
+    if(d.assignment||d.items.length||d.manualTeam||d.draftId||d.strictTeam||options?.pendingReviewer){
+      if(options?.leader!==id)throw Error('已有分工或附件。请返回需求，在“谁来负责”里手动选择并核对资料权限。');
+      return;
+    }
+    options={leader:id,members:[id],reviewer:id,models:{...(options?.models||{}),...(tool.local?{[id]:tool.models[0]}:{})}};
+    d.manualTeam=true;lastSetup='';
+  }
   function readiness(id){
     const host=$('auto-readiness');
     if(!host)return;
@@ -183,6 +207,7 @@ function createTeamBoard({modal,current,events,visible,sync,toast,problem,curren
       host.textContent='正在确认自动分工状态…';
       scan();return;
     }
+    picker(catalog);
     const c=catalog.find(c=>c.id===host.dataset.driver);
     host.innerHTML=c?TeamGuide.roster(c,true):
       '<div class="panel padded"><h3>通用聊天工具</h3><p>可以用收件箱手动查收，不能在这里带队或自动接单。</p></div>';
@@ -222,6 +247,7 @@ function createTeamBoard({modal,current,events,visible,sync,toast,problem,curren
     const text=$('team-brief').value,names=$('team-names')?.value||'';
     const office=DeliveryIntent.office(text,names);
     const state=daily.state().data;
+    roleHint(text,state);
     const sources=state.items.map(f=>f.name);
     const inferred=DeliveryIntent.inferred(text,names,sources);
     const auto=DeliveryIntent.adjusted(DeliveryIntent.outputs(text,sources),state.ignoredFiles);
@@ -261,7 +287,52 @@ function createTeamBoard({modal,current,events,visible,sync,toast,problem,curren
       [['只要正文',()=>save(true)],[j?'本机重新检查':'确定交付项',()=>save(false)]]);
 
   }
+  function roleHint(text,state){
+    const el=$('role-prompt');if(!el)return;
+    const requested=WorkIntent.roles(text),chosen=state.assignment;
+    const changed=chosen&&requested&&WorkIntent.caption(chosen)!==WorkIntent.caption(requested);
+    const label=chosen?'已确认　'+WorkIntent.caption(chosen):requested?'建议分工　'+WorkIntent.caption(requested):'';
+    const html=label?'<b>'+esc(label)+'</b>'+
+      (chosen?button('team-unassign','解除点名分工','close','link'):'')+
+      (changed?'<span>需求中还写了 '+esc(WorkIntent.caption(requested))+'，请重新核对。</span>':'')+
+      (requested&&(!chosen||changed)?button('team-assign','应用分工','users','slim'):''):'';
+    el.hidden=!html;
+    if(html!==el.innerHTML)el.innerHTML=html;
+  }
+  function confirmRoles(){
+    remember();
+    const a=WorkIntent.roles(brief);
+    if(!a||!catalog)throw Error('请先写明谁起草、谁复核。');
+    const primary=WorkIntent.participants(a);
+    const leader=a.leader||options?.leader||a.worker||a.reviewer;
+    const reviewer=a.reviewer||leader;
+    const members=[...new Set([...primary,leader,reviewer,...(daily.state().data.strictTeam?options?.members||[]:[])])];
+    const unavailable=members.filter(id=>!catalog.some(c=>c.id===id&&c.ready));
+    const scope=daily.state().data.items;
+    const apply=()=>{
+      options={leader,reviewer,members,models:{...options?.models}};
+      daily.assign(a);lastSetup='';expanded=false;
+      for(const el of document.querySelectorAll('[data-act="team-day-mode"]'))el.setAttribute('aria-pressed',String(el.dataset.value==='team'));
+      if($('project-limit'))$('project-limit').value=daily.config(options).limit;
+      showOptions();
+      $('role-prompt')?.scrollIntoView({block:'nearest'});
+    };
+    promptChoice('确认这次分工','<p>负责人　'+esc(label(leader))+'</p>'+
+      (a.worker?'<p>'+esc(a.work)+'　'+esc(label(a.worker))+'</p>':'')+
+      '<p>最终复核　'+esc(label(reviewer))+'</p>'+
+      '<p>本次成员　'+esc(members.map(label).join('、'))+'</p>'+
+      (members.length===1?'<p>同一工具分轮处理，无法提供独立的第二款工具。</p>':'')+
+      (scope.length?'<p>保留资料的原接收范围，需另行确认新成员的权限。</p>':'')+
+      (unavailable.length?'<p>待连接　'+esc(unavailable.map(label).join('、'))+'。连接前只可保留分工，不会派发。</p>':'')+
+      '<p>会切换为多人协作，不改变费用上限。确认分工不会自动开始。</p>',[['确认并应用',apply]]);
+  }
   function preflight(key,submit,agreed){
+    const suggestion=WorkIntent.roles(brief);
+    if(suggestion&&WorkIntent.caption(submit.assignment)!==WorkIntent.caption(suggestion)&&!agreed.skipRoles){
+      promptChoice('核对点名分工','<p>需求中写了 '+esc(WorkIntent.caption(suggestion))+'。当前设置未采用这组分工。</p>',
+        [['仅按当前设置执行',()=>act(key,'',{...agreed,skipRoles:true})],['应用分工',confirmRoles]]);
+      return true;
+    }
     const guard=DeliveryIntent.feeGuard(brief,submit.feeFen);
     if(guard){
       promptChoice('先确认 AI 费用上限','<p>'+esc(guard.message)+'</p><p>套餐内仍会占用额度。0 元会拦住可能扣余额或无法估价的连接。文字不会开启付费权限。</p>',[
@@ -361,9 +432,9 @@ function createTeamBoard({modal,current,events,visible,sync,toast,problem,curren
     return '<section class="panel team-create'+(home?' composer':'')+'"><div class="between"><div class="intro-line">'+
       (home?'<h1>替我完成一个需求</h1>':'<h2>替我完成一个需求</h2>')+'<small class="key-note">Ctrl + N 写需求</small>'+
       '</div>'+
-      (home?'<div class="buttons">'+button('try-project','免费体验','play','try-offline')+button('new','发给指定的 AI','right','link')+'</div>':'')+'</div>'+daily.bar(brief)+
-      '<div class="brief-frame"><textarea rows="3" maxlength="10000" id="team-brief" aria-label="项目需求" aria-keyshortcuts="Control+N" aria-describedby="team-estimate" placeholder="例如，帮我安排读书会的座位，做一份入场通知和人数表。">'+esc(brief)+'</textarea>'+daily.helpers()+'</div><div id="chosen-materials" hidden></div>'+
-      '<div id="team-options"></div><div id="project-more" hidden>'+daily.advanced()+
+      (home?'<div class="buttons">'+button('try-project','用示例试试','play','try-offline')+button('new','发给指定的 AI','right','link')+'</div>':'')+'</div>'+daily.bar(brief)+
+      '<div class="brief-frame"><textarea rows="3" maxlength="10000" id="team-brief" aria-label="项目需求" aria-keyshortcuts="Control+N" aria-describedby="team-estimate" placeholder="例如，帮我安排读书会的座位，做一份入场通知和人数表。">'+esc(brief)+'</textarea></div><div id="role-prompt" class="role-prompt" role="status" hidden></div><div id="chosen-materials" hidden></div>'+
+      '<div id="team-options"></div>'+daily.helpers()+'<div id="project-more" hidden>'+daily.advanced()+
       '<small>上限只用于此项目。调低轮数可能让协作提前暂停。</small>'+
       '<details class="crew-extra requirements"'+(Object.values(requirements).some(Boolean)?' open':'')+'><summary>指定交付要求（可选）</summary>'+
       '<p>只填需要的项目。'+(daily.mode()==='direct'?'程序检查文件和指定的数字。':'程序会先核对，再由 AI 检查内容。')+'可交付 Word（.docx）、Excel（.xlsx）、PDF、CSV、网页和文本。请自行确认文风与资料真实性。</p>'+
@@ -460,9 +531,10 @@ function createTeamBoard({modal,current,events,visible,sync,toast,problem,curren
     }
     if(fee)return button('team-day-limit','调整费用上限','settings','primary slim',j.id,busy);
     if(blocked)return '<small>所需轮数超过项目上限 120 轮，请先精简要求或分工。</small>';
-    const action=more?(answer?'补充并调整轮数':'还需 '+more+' 轮 · 调整并继续'):
+    const canFix=localRemedy(j);
+    const action=canFix&&more?'改用 AI 重做 · 增加 '+more+' 轮':more?(answer?'补充并调整轮数':'还需 '+more+' 轮 · 调整并继续'):
       pro.length?'确认模型后继续':answer?'补充并继续':j.audit?.canShorten?'继续分段检查':'继续处理';
-    return button('team-resume',action,'play','primary slim',j.id,busy||!!inactive);
+    return button('team-resume',action,'play',canFix?'link':'primary slim',j.id,busy||!!inactive);
   }
   function confirmResume(j,key,agreed){
     const {more,pro}=resumeOptions(j);
@@ -489,18 +561,57 @@ function createTeamBoard({modal,current,events,visible,sync,toast,problem,curren
     const record=checksById.get(j.id);
     return record?.updated===j.updated?record:undefined;
   }
+  function localRemedy(j){
+    return !!(j.canCorrect&&DeliveryIntent.inferred(j.brief,j.requirements?.names,(j.sources||[]).map(x=>x.name)).length&&
+      j.checks?.errors?.some(t=>/缺少指定文件|缺少.*（\.|只收到/.test(t)));
+  }
   function attention(j){
     const check=fileState(j),errors=j.checks?.errors||[],notes=j.checks?.notes||[];
     const changed=check?.files?.filter(f=>f.status!=='intact')||[];
     const reasons=[...changed.map(f=>f.name+({missing:' 已移动或缺失',changed:' 已被修改',unsafe:' 目前无法核实'}[f.status]||' 需要核实')),...errors,...notes];
     if(!reasons.length||!['done','paused','failed','waiting'].includes(j.stage))return '';
-    const canEdit=j.canCorrect&&DeliveryIntent.inferred(j.brief,j.requirements?.names,(j.sources||[]).map(x=>x.name)).length&&errors.some(t=>/缺少指定文件|缺少.*（\.|只收到/.test(t));
+    const canEdit=localRemedy(j);
     const verb=errors.length?'交付条件未满足 · 需修正':changed.length?'本机文件有变化':j.saved?'文件已保存':'尚未保存';
     return '<aside class="result-alert" role="status"><b>'+esc(verb)+(errors.length?'':' · 还有 '+reasons.length+' 项请确认')+'</b>'+
       '<p>'+esc(reasons[0])+'</p>'+(canEdit?button('team-editFiles','交付要求有误 · 本机重检','settings','primary slim',j.id):'')+
       (changed.length?button('team-viewFile','查看有变化的文件','files','slim',j.result.files.indexOf(changed[0].name)):
         notes.length||errors.length?button('team-risks','查看全部核对结果','shield','slim',j.id):'')+
       '<small>'+esc(j.checks?.ok?'本机核对已完成':'本机核对待修正')+' · '+esc(j.mode==='direct'?'未另请 AI 复核':j.contentPassed?'AI 已复核':'等待 AI 复核')+' · 事实内容由你确认</small></aside>';
+  }
+  function progressCard(j){
+    const done=j.stage==='done',stop=['paused','failed','waiting'].includes(j.stage);
+    const verified=j.steps.filter(s=>s.phase==='verified').length;
+    const planning=j.usage?.editable;
+    const last=j.recent?.at(-1);
+    const from=last?.driver?label(last.driver):label(j.leader);
+    const names=j.participation?.filter(x=>x.roles.length).map(x=>label(x.driver))||[];
+    const state=done?(fileState(j)?.ok===false?'此前已保存，当前文件有变化':'文件已保存'):j.stage==='ended'?'已结束':j.question?'等你补充信息':
+      localRemedy(j)?'交付要求有待核对':planning?'分工计划已生成，尚未派发':
+      stop?({fee:'受费用上限限制',connection:'连接中断',rounds:'轮数不足',parked:'已暂停'})[j.attention]||'已停下，等待处理':
+      from+' · '+stages[j.stage]?.[0];
+    const remaining=j.usage?.needed;
+    const next=done?(fileState(j)?.ok===false?'检查本机文件变化':j.checks?.notes?.length?'查看待确认项和成品':'打开成果，核对事实与文意'):
+      j.stage==='ended'?'如需接着做，请先恢复进度':j.question?'在下方回答，确认后才会发送':
+      localRemedy(j)?'先修正交付要求并在本机重检，不增加调用':
+      j.contentPassed&&stop?'重新保存已有成果，不用重新生成':
+      planning?'核对负责人、资料和费用，再决定是否执行':
+      stop?j.attention==='connection'?'重新连接，确认后从中断处继续':
+        j.attention==='fee'?'先核实工具和额度，调整后自行继续':
+        '核对下方原因，再决定是否继续'+(remaining?'（预计至少 '+remaining+' 轮）':''):
+      '暂时不用操作，需要补充时会停下';
+    const kept=done?(j.result.files.length+' 份文件'+(j.mode==='direct'?'，本机已检查':'，已完成复核')):
+      j.contentPassed?'内容已通过验收':planning?j.steps.length+' 项分工，已保存在本机':
+      j.steps.length?verified+' / '+j.steps.length+' 项通过，已有记录保留':j.product||j.checks?'已有原稿，未覆盖磁盘文件':'需求已保留';
+    const row=(key,value)=>'<div><dt>'+key+'</dt><dd>'+esc(value)+'</dd></div>';
+    return '<dl class="where-now">'+row('现在',state)+row('下一步',next)+row('已有结果',kept+(names.length?' · 已参与 '+names.join('、'):''))+'</dl>'+
+      (done?'<div class="goto-delivery">'+button('team-delivery','查看成果和文件','files','primary slim',j.id)+'</div>':'');
+  }
+  function pendingPlan(j){
+    return '<section class="plan-map"><div class="between"><strong>分工预览</strong>'+
+      button('team-planDetails','查看理由和调整分工','users','link',j.id)+'</div>'+
+      j.steps.map((s,i)=>'<div><b>'+esc(label(s.owner))+'</b><span>'+esc(i+1)+'　'+esc(s.title)+'</span></div>').join('')+
+      '<p>复核　'+esc(label(j.reviewer||j.leader))+'　·　预计再用至少 '+j.usage.needed+' 轮　·　'+(j.feeFen==null?'未设 AI 费用上限':'AI 费用上限 '+esc(j.feeFen/100)+' 元')+'</p>'+
+      ((j.sources||[]).some(f=>!f.revoked)?j.sources.filter(f=>!f.revoked).map(f=>'<p>'+esc(f.name)+' → '+esc(f.allow.map(label).join('、'))+'</p>').join(''):'<p>这次没有附加资料。</p>')+'</section>';
   }
   function project(j){
     if(['draft','queued','cancelled'].includes(j.stage))return daily.parked(j,badge);
@@ -519,12 +630,14 @@ function createTeamBoard({modal,current,events,visible,sync,toast,problem,curren
       ['DeepSeek Harness · Flash','DeepSeek Harness · V4 Pro'].includes(j.recent?.findLast(t=>t.driver==='dsh'&&t.model)?.model);
     const reviewer=j.reviewer||j.leader;
     const which=direct?'直接做 · 只在本机检查文件':reviewer===j.leader?'负责人分轮检查':label(reviewer)+' 单独复核';
-    return '<section class="panel team-current">'+attention(j)+'<div class="between"><div class="row">'+badge(j)+'<b>'+esc(label(j.leader))+' 负责</b>'+
+    return '<section class="panel team-current">'+attention(j)+progressCard(j)+'<div class="between"><div class="row">'+badge(j)+'<b>'+esc(label(j.leader))+' 负责</b>'+
       '<small>第 '+esc(j.editionNo||1)+' 版 · '+esc(which)+'</small></div><small>'+time(j.updated)+' 更新</small></div><h2>'+esc(j.title)+'</h2>'+
-      (ended?'<p>结束时已通过 '+n+' / '+j.steps.length+' 项分工。'+esc(j.endedFrom?.message||'')+'</p>':direct?'<div class="crew-track direct">'+chips(done?3:j.checks?.ok?2:j.checks?1:0,['制作成果','本机检查','保存文件'])+'</div>':
+      (j.assignment&&!j.usage?.editable?'<p class="roles-confirmed">约定分工　'+esc(WorkIntent.caption(j.assignment))+'</p>':'')+
+      (j.usage?.editable?pendingPlan(j):ended?'<p>结束时已通过 '+n+' / '+j.steps.length+' 项分工。'+esc(j.endedFrom?.message||'')+'</p>':direct?'<div class="crew-track direct">'+chips(done?3:j.checks?.ok?2:j.checks?1:0,['制作成果','本机检查','保存文件'])+'</div>':
       '<div class="crew-track">'+chips(count,['安排分工','执行与检查','整合成果','最后检查','交付'])+'</div>')+
       '<div class="crew-notice'+(held?' held':'')+'">'+
-      (showQuestions?questionsFor(j):'<div role="status">'+icon(held?'alert':done?'done':'activity',18)+esc(ProjectCosts.message(j))+'</div>')+
+      (showQuestions?questionsFor(j):j.usage?.editable&&j.attention==='parked'?'<div>确认后才会派发。也可以结束并保留计划。</div>':
+        '<div role="status">'+icon(held?'alert':done?'done':'activity',18)+esc(ProjectCosts.message(j))+'</div>')+
       (ended?button('team-day-reopen','恢复进度，不自动发送','back','slim',j.id,busy):reconnect?button('channelNative','重新连接 Harness','connect','primary slim','dsh',busy||dsh.busy):
         done||held&&j.contentPassed?'':held?continueButton(j,showQuestions,inactive)+
         (j.audit?.canShorten?button('team-shorten','缩短后重新整合','note','slim',j.id,busy||!!inactive):''):
@@ -608,11 +721,18 @@ function createTeamBoard({modal,current,events,visible,sync,toast,problem,curren
     }
     if(!options||busy)return;
     const id=el.dataset.teamId,model=el.dataset.teamModel;
+    const assigned=daily.state().data.assignment;
+    if(assigned&&(id&&WorkIntent.participants(assigned).includes(id)&&!el.checked||
+        el.id==='team-reviewer'&&assigned.reviewer&&el.value!==assigned.reviewer||
+        el.id==='team-leader'&&assigned.leader&&el.value!==assigned.leader)){
+      lastSetup='';showOptions();toast('此人已被点名。要换人，请先解除点名分工。');return;
+    }
     if(id||model||el.id==='team-reviewer'||el.id==='team-leader')daily.lock();
     if(el.id==='team-leader'){
       const local=catalog.find(c=>c.id===el.value)?.local;
-      if(local&&!catalog.find(c=>c.id===owner())?.local)options.members=[];
-      if(options.reviewer===options.leader&&!options.pendingReviewer)options.reviewer=el.value;
+      if(local&&!assigned&&!catalog.find(c=>c.id===owner())?.local)options.members=[];
+      if(assigned?.reviewer){options.reviewer=assigned.reviewer;delete options.pendingReviewer;}
+      else if(options.reviewer===options.leader&&!options.pendingReviewer)options.reviewer=el.value;
       else if(options.reviewer===el.value&&options.leader!==el.value){
         options.pendingReviewer=el.value;
         options.reviewer='';
@@ -654,7 +774,19 @@ function createTeamBoard({modal,current,events,visible,sync,toast,problem,curren
       return choice.choices[Number(id)][1]();
     }
     if(key.startsWith('team-template-'))return templates.act(key.slice(14),id);
+    if(key==='team-assign')return confirmRoles();
+    if(key==='team-unassign'){daily.assign(undefined);lastSetup='';showOptions();toast('已解除点名要求，可以自行选择分工。');return;}
+    if(key==='team-plan'){
+      if(daily.mode()!=='team'||source().busy)throw Error('当前不能生成新分工，请先检查项目和工作方式。');
+      return act('team-start','',{planOnly:true});
+    }
     if(key==='team-editFiles')return editOutput(id?pick():null);
+    if(key==='team-delivery'||key==='team-planDetails'){
+      if(id!==pick()?.id)throw Error('项目已切换，请重新打开。');
+      const node=document.querySelector(key==='team-delivery'?'.team-result':'.adjust-plan');
+      if(node){node.tabIndex=-1;node.focus({preventScroll:true});node.scrollIntoView({block:'start'});}
+      return;
+    }
     if(key==='team-risks'){
       const block=document.querySelector('.delivery-checks');
       if(block){const details=block.querySelector('details');if(details)details.open=true;block.tabIndex=-1;block.focus();block.scrollIntoView({block:'center'});}
@@ -819,5 +951,5 @@ function createTeamBoard({modal,current,events,visible,sync,toast,problem,curren
     }
     return pending;
   }
-  return {typed,closePatch,scan,readyFor:id=>catalog?.some(c=>c.id===id&&c.ready),currentId:()=>selected,mount,update,act,change,remember,reset,home,show,showOptions,readiness,updateProgress};
+  return {typed,chooseTool,closePatch,scan,readyFor:id=>catalog?.some(c=>c.id===id&&c.ready),currentId:()=>selected,mount,update,act,change,remember,reset,home,show,showOptions,readiness,updateProgress};
 }
