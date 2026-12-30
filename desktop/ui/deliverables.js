@@ -1,0 +1,207 @@
+'use strict';
+// One parser for the preflight list and the local checker. This is deliberately
+// limited to the user's words and display names. No provider calls or file I/O.
+const Deliverables=(()=>{
+  const formats={word:'docx',docx:'docx',excel:'xlsx',xlsx:'xlsx',pdf:'pdf',
+    markdown:'md',html:'html',json:'json',csv:'csv',tsv:'tsv',网页:'html'};
+  const unsupported={ppt:'ppt',pptx:'ppt',pptm:'ppt',powerpoint:'ppt',doc:'word',docm:'word',xls:'excel',xlsm:'excel'};
+  const suffix=/\.(doc[xm]?|xls[xm]?|ppt[xm]?|pdf|md|txt|tsv|csv|json|html|css|js|cjs|mjs|jsx|ts|tsx|py|java|go|rs|sql|xml|vue|yaml|yml|toml|c|cpp|h|cs)(?![a-z0-9_])/ig;
+  const terms=/(?<![a-z0-9_.])(?:word|excel|docx|xlsx|pptx?|powerpoint|pdf|html|json|csv|tsv|markdown)\b|文档|(?:预算(?:费用)?|费用|开支|报价|成本|报销|价格|支出|经费|收支|支出费用)(?:明细|清单|汇总)?表(?:格)?|明细表(?:格)?|行程表|工作簿|电子表格|表格|网页/ig;
+  const quantity=/(?:^|[^\d])([1-9]|1[0-2]|十一|十二|[一二两三四五六七八九十])\s*(?:[份张篇套]|个(?!人|孩子|房间|朋友|同事)|本(?!书店))/g;
+  const input=/输入|上传|我有|用过|已发|收到|原文件|附件|提取|读入|读取|查看|参考|原有|现有|已有|分析|根据|基于|按照|导入|来自|所附|我(?:已|刚)?(?:发|提供[的了]|给你)|提供的|给出的|给你的|示例|例子|举例|例如|比如|模板中|总结|解读|比较|核对|检查|审阅|打开|解析|阅读|查阅|从(?![^，。；]{0,14}(?:出发|旅游|旅行|去往|到达|飞往|前往))|把|将|使用|兼容|讲解|介绍|研究|学习|教我|告诉我|解释|如何|怎么|支持/g;
+  const instruction=/交付(?:文件|物)?|提供(?![的了])|随附|附上|附(?!件)|给我|给出|另附|另存(?:为)?|写(?:成|为)?|保存(?:为|到)?|修改为|改成|改为|替换为|换成|导出(?:为)?|生成|整理成|整理为|转(?:换)?[成为]|输出|提交|需要|制作|发我|打印|想要|我要|只要|只需|要一|做(?:成)?|文件名|必交(?:文件)?|指定文件|创建|命名(?:为)?|叫做|更名为/g;
+  const negative=/不必|不需要|不要求|不想要|不应|不用|无需|不要|请勿|切勿|避免|勿|不再|不单独|不另外|不另|不准|不许|(?<!分)别|不(?:生成|交付|输出|导出|提供|做|含|支持)|禁止|取消|去掉|忽略|排除|省去|无需再/g;
+  const positive=/^(?:请|我|你|再|也|另外|另外再|还有|同时|并且|并|另|单独|额外|另外再给我)?\s*(?:请|要|给|想要|交|来|生成|发|附|做|写|带上|制作|提供|需要|只需)/;
+  const connected=/(?:以及|并且|另外|另附|并附|同时|和|与|及|或|加上|再(?:做|附|给|交|写)|[+＋、&])/;
+  const sentence=/[，,。！!？?；;\n]/;
+  const unique=items=>[...new Set(items)];
+  const last=(s,re)=>[...s.matchAll(re)].at(-1);
+  function units(prefix){
+    // “两个文件：行程.docx 和 预算.xlsx” describes the whole list.
+    // Only count a quantity attached to this item.
+    const local=prefix.split(/[:：]|(?:份|个|套)(?:成品|交付物|文件)(?:分别是|分别为|包括|为|是)?/).at(-1);
+    const value=last(local,quantity)?.[1];
+    return !value?1:value==='两'?2:Number(value)||['零','一','二','三','四','五','六','七','八','九','十','十一','十二'].indexOf(value);
+  }
+  // Recognize the extension first. Keep quoted names opaque and prefer a
+  // complete name over splitting it at an ordinary 和 (和平、我和你).
+  function stemStart(left,hasPrevious){
+    let stem=/[\p{L}\p{M}0-9_./-]+$/u.exec(left)?.[0]||'';
+    if(!stem)return left.length;
+    const offset=left.length-stem.length;
+    const marker=last(stem,/(?:文件名(?:为|叫|是)?|命名为|名为|叫做|另存为|保存为|导出为|输出为|整理成|整理为|更名为|改名为|转(?:换)?[成为]|写成|写为|改为|改成|交付(?:文件)?|输出|生成|给我|制作|提交|创建|导出|提供[了的]?|另附|附上|查看|上传[了的]?|我发的|收到的?|读取|来自|参考|根据)(?=.)/g);
+    if(marker)stem=stem.slice(marker.index+marker[0].length);
+    const split=last(stem,/(?:文档|表格?|网页|文件|清单|攻略|明细|Word|Excel|PDF|PPTX?|CSV|JSON|HTML)(?:以及|和|与|及|另加|并附)(?=.)|(?:以及|和|与|及)(?=[一两二三四五六七八九十1-9][份张个])/gi);
+    if(split)stem=stem.slice(split.index+split[0].length);
+    else if(!marker&&(
+      hasPrevious&&/^[\s」』》”"'\x60]*$/.test(left.slice(0,offset))||
+      /(?:文档|表格?|文件|清单|攻略|明细|网页|Word|Excel|PDF|CSV|HTML|PPTX?)\s+$/i.test(left.slice(0,offset))))
+      stem=stem.replace(/^(?:以及|还有|并附上|和|与|及|再加|加上)(?=.)/,'');
+    // An imperative is a prefix, never part of the user's file name.
+    for(let i=0;i<5;i++){
+      const rest=stem.replace(/^(?:请帮我|帮我|请分别|分别|请|再给|给出|给我|做成|只要|只交|不需要|不要求|不要|不必|不想要|不单独|勿|避免|还有|别|需要|想要|我要|我有|收到了|收到|已上传|写|做|要|不用|无需|根据|基于|参考|依照|按|读取|导入|上传|原始|提供的|附件|使用|分析|把|将|输入|输出|作为|新的|交付|一份名为|[一两二三四五六七八九十1-9][份张个])(?=.)/,'');
+      if(rest===stem)break;
+      stem=rest;
+    }
+    return left.length-stem.length;
+  }
+  function tokens(text,sources){
+    const found=[],masked=text.split('');
+    let edge=0;
+    for(const m of text.matchAll(suffix)){
+      const at=m.index,end=at+m[0].length;
+      const left=text.slice(Math.max(edge,at-160),at);
+      const quote={'”':'“','」':'「','』':'『','》':'《','"':'"',"'":"'",'\x60':'\x60'}[text[end]];
+      const open=quote?left.lastIndexOf(quote):-1;
+      const quoted=open>=0&&!/[\r\n]/.test(left.slice(open+1));
+      let start=at-left.length+(quoted?open+1:stemStart(left,!!edge));
+      if(!quoted){
+        const known=sources.find(s=>s&&text.slice(Math.max(0,end-s.length),end).toLowerCase()===s.toLowerCase()&&
+          (start>=end-s.length||/[\s，,、:：]/.test(text[end-s.length-1]||'')));
+        if(known)start=end-known.length;
+      }
+      const name=start===at?'':text.slice(start,end);
+      const invalid=(!quoted&&(/^(?:[./-]|.*\/\.)/.test(name)||/[:/\\]/.test(text[start-1]||'')&&!/[：:]\s*$/.test(text.slice(Math.max(0,start-2),start))||/^https?:/i.test(name)));
+      const ext=m[1].toLowerCase();
+      if(!invalid)found.push({start,end,at,ext,name,mode:'suffix',kind:unsupported[ext]});
+      masked.fill(' ',start,end);
+      edge=end;
+    }
+    for(const m of masked.join('').matchAll(terms)){
+      const term=m[0].toLowerCase(),type=formats[term];
+      const ext=type||({文档:'docx',网页:'html'})[term]||'xlsx';
+      found.push({start:m.index,end:m.index+m[0].length,at:m.index,ext,kind:unsupported[term],term,
+        mode:term==='文档'||term==='网页'||!type&&!unsupported[term]?'plain':'format'});
+    }
+    return found.sort((a,b)=>a.start-b.start);
+  }
+  function classify(t,before,after,inherited,known){
+    const output=last(before,instruction),source=last(before,input),exclude=last(before,negative);
+    const suffix=after.replace(/^[」』》”"'\x60\s]*/,'');
+    const neg=exclude&&(!output||exclude.index>=output.index||
+      /^(?:再|还|也|额外|单独|专门|另外|继续|给我|帮我|去|另|新|为我|任何|生成|做|写|提供|输出|导出|交付|制作|附上|保存|发我|\s)*$/.test(before.slice(exclude.index+exclude[0].length,output.index)));
+    if(neg&&/^(?:文件|文档|表格)?(?:模板|教程|示例)/.test(suffix))return 'skip';
+    if(neg||/^(?:也)?(?:不必|不需要|不要求|不用|无需|不要|取消|去掉)(?:了|交付|提供|生成|做|另给|再做|$)/.test(suffix))return 'exclude';
+    const force=output&&(!source||output.index>=source.index);
+    if(/^(?:(?:文档|模板|文件|表格|报告|稿|表|课件)?\s*(?:里|中|内|是我给|(?:只|都|仅)?是(?:例子|示例|输入|附件|参考)|仅供参考|作为(?:原始)?(?:输入|资料|来源|参考|模板)|是(?:原始|来源|输入)|仅(?:供|作)|已上传|为参考|用作参考|为例|为模板|用来|提取|转(?:换)?[成为]|另存为|导出为|改成|改为|替换为|换成|整理成|整理为)|(?:可以?|能|兼容|支持|也能)\s*(?:直接)?(?:打开|读取?|导入|查看|编辑)(?:的|格式)|教程|操作方法|使用方法|公式|函数|技巧|怎么|如何)/.test(suffix))return 'input';
+    if(t.mode==='format'&&/(?:可以?|能|兼容|支持)\s*(?:直接|离线)?(?:打开|读取?|导入|查看|编辑)(?:的|格式)?\s*$/.test(before))return 'output';
+    if(t.mode==='format'&&/(?:用|以)\s*(?:Microsoft\s*)?$/i.test(before)&&/^(?:制作|做|输出|生成|撰写|写|给出|给我|提交)/.test(suffix))return 'output';
+    if((source&&!force)||(!force&&known))return 'input';
+    if(/(?:如何|怎么|教我|讲解|介绍|研究|学习|示例|比如|例如|告诉我|解释)[^，。；]{0,42}$/.test(before)&&!/(?:再|另外|之后|然后|并)给我/.test(before))return 'input';
+    if(/(?:填写|读一下|用|参考|分析|检查|来自|能否|是否支持|解读|使用|比较|总结|按照)\s*(?:这[份个张]|一个|一份|我的)?\s*$/.test(before)&&!force&&
+      !(/(?:用|以)\s*(?:Microsoft\s*)?$/i.test(before)&&/^(?:制作|做|输出|生成|撰写|写|给出|给我|提交)/.test(suffix)))return 'input';
+    if(!force&&(inherited==='input'||inherited==='exclude'))return inherited;
+    if(t.mode==='suffix')return 'output';
+    if(t.mode==='format'){
+      if(t.ext==='html'&&/网页(?:设计|文案|方案|说明)/.test(after))return 'skip';
+      return force||inherited==='output'||!before.trim()||!suffix||
+        /(?:份|个|张|和|与|要|需|加上|附带|兼容|打开的|能读的|生成的|可编辑的|[+＋、])\s*$/.test(before)||
+        /^(?:方案|文件|文档|报告|表格|预算|版本|版|演示|格式|清单|幻灯片|手册|课件|通知|稿|简报|计划书|明细|表|结果|做|生成)/.test(suffix)?'output':'skip';
+    }
+    if(/^(?:的?(?:格式|说明|内容|模板中|提取|操作|示例|教程|排版建议|设计建议|文案|方案|参考|怎么|如何)|放在|列在|写在|嵌入)/.test(suffix))return 'skip';
+    if(/(?:在|加入|包含|插入|写入|显示|列入|附在|放入|放在|嵌入|内含|含有|附有|含|文中|里面|正文里?|文内|回复里|下方|里面用|用|以|通过|直接用)\s*(?:一张|一份|一个|简单的?|如下|下面的?)?\s*$/.test(before)&&
+      !/单独|另外|另附|另给/.test(before))return 'skip';
+    if(t.ext==='html')return /(?:离线|单页|单文件|可打印|静态)(?:的)?$/.test(before)||force||inherited==='output'?'output':'skip';
+    if(t.ext==='docx'){
+      if(/纯文本|文本$|markdown\s*$|pdf\s*$/i.test(before))return 'skip';
+      return force||inherited==='output'||last(before,quantity)||!before.trim()||/^(?:和|与|及|$)/.test(suffix)&&positive.test(before)?'output':'skip';
+    }
+    const editable=/(?:可|能|方便|支持|可以|允许|便于|随时|自行|手动).{0,9}(?:改价|改(?:单)?价|调价|编辑|修改|调整|改动|更改|填写|改金额)|自动(?:算|计算|合计)|带公式|可调整/.test(before+suffix.slice(0,12));
+    const standalone=/(?:单独|另做|另给|另交|另附|另外|独立|电子|新建|导出|下载|保存|交付)/.test(before);
+    if(/^(?:在正文|放到|直接写|直接列|展示|显示|形式|呈现|列出|列明|表示|就放|放进|即可在)/.test(suffix))return 'skip';
+    if(t.term==='行程表'&&!editable&&!standalone)return 'skip';
+    if(t.term==='表格'&&!editable&&!standalone&&!(force&&last(before,quantity)))return 'skip';
+    return editable||standalone||force||inherited==='output'||last(before,quantity)||t.term==='电子表格'||t.term==='工作簿'?'output':'skip';
+  }
+  function parse(text='',sources=[]){
+    const files=tokens(text,sources),entries=[],drops=new Set(),dropNames=new Set();
+    let previous;
+    for(const t of files){
+      const gap=text.slice(Math.max(previous?.end||0,t.start-140),t.start);
+      const before=gap.split(sentence).at(-1);
+      const after=text.slice(t.end,t.end+75).split(sentence)[0];
+      const follows=previous&&(!sentence.test(gap)&&connected.test(gap)||
+        ['input','exclude'].includes(previous.role)&&/^[\s,，」』》”"'\x60“「《]+$/.test(gap)&&!last(before,quantity));
+      const separator=/[，,。！!？?；;\n、+＋&]/.test(gap)||follows;
+      const carry=follows?previous.role:undefined;
+      const known=t.name&&sources.some(n=>n&&n.toLowerCase()===t.name.toLowerCase());
+      t.role=classify(t,before,after,carry,known);
+      if(previous?.role==='skip'&&previous.mode==='plain'&&t.term==='文档'&&!sentence.test(gap)&&/的/.test(before))
+        t.role=classify(t,text.slice(Math.max(0,t.start-120),t.start).split(sentence).at(-1),after,carry,known);
+      if(previous?.term==='文档'&&t.mode==='plain'&&t.ext==='xlsx'&&/^(?:里|中|内)/.test(before)&&!/另外|单独|另附/.test(before))t.role='skip';
+      t.count=t.name?1:units(before);
+      // A second description of the same object ("Word 文档", "PDF 文档",
+      // "CSV 预算表") must not ask for another file or change its format.
+      const adjacent=previous&&!separator&&!/(?:再做|另做|另附|另给|单独|另外|再给|另存|生成|导出|交付|转换?成|整理成|转为|写成|输出)/.test(gap);
+      if(t.count===1&&t.name&&previous?.mode==='plain'&&adjacent&&previous.ext===t.ext)t.count=previous.count;
+      if(adjacent&&t.mode==='plain'&&previous.mode!=='plain'&&t.role!=='exclude'){
+        t.role=previous.role==='output'?'alias':previous.role;
+        if(t.role==='alias')continue;
+      }
+      if(t.role==='exclude'){
+        if(t.name)dropNames.add(t.name);
+        if(follows&&previous.role==='output'&&/^[\s」』》”"'\x60]*(?:全|都|均)?(?:不需要|不用|不要|无需)/.test(after)){
+          for(let k=entries.length-1;k>=0;k--){
+            const prior=entries[k];drops.add(prior.kind||prior.ext);entries.pop();
+            if(!prior.separate)break;
+          }
+        }
+        const replace=t.term==='表格'?['xlsx','tsv','csv']:t.term==='文档'?['docx']:[t.kind||t.ext];
+        for(const key of replace){
+          if(!t.name)drops.add(key);
+          for(let i=entries.length-1;i>=0;i--){
+            if((t.name?entries[i].name===t.name:(entries[i].kind||entries[i].ext)===key))entries.splice(i,1);
+          }
+        }
+      }
+      if(t.role==='output'){
+        const key=t.kind||t.ext;
+        drops.delete(key);
+        if(t.name)dropNames.delete(t.name);
+        const alias=entries.at(-1);
+        const same=alias&&(alias.kind||alias.ext)===key;
+        // One object may be named explicitly after a type, or have its
+        // format specified after a generic noun.
+        if(same&&!alias.name&&t.name&&(!separator||/名为|文件名|叫做|名称/.test(before)))entries.pop();
+        else if(adjacent&&alias&&alias===previous&&alias.mode==='plain'&&t.mode==='format'&&
+          (same||alias.ext==='docx'&&['pdf','md'].includes(t.ext)||alias.ext==='xlsx'&&['csv','tsv'].includes(t.ext))){
+          entries.pop();t.count=Math.max(t.count,alias.count);
+        }
+        t.separate=!!(follows||/另[给做交附外]|再(?:给|做|写|附)|还有|[、+＋]/.test(gap)||last(before,quantity)&&separator);
+        entries.push(t);
+      }
+      previous=t;
+    }
+    if(/(?:更新|修改|编辑|补全|补齐|填好)[^，。；\n]{0,30}(?:表格|这张表|名单|Excel|xlsx)[^。；\n]{0,24}(?:另存|重新交付|交回|导出|保存一份)/i.test(text)&&
+      !entries.some(t=>/^(?:xlsx|csv|tsv)$/.test(t.ext))&&!/不(?:用|必|要|需(?:要)?)\s*(?:另存|交回|导出|保存)/.test(text)){
+      const ext=sources.some(n=>/\.csv$/i.test(n))?'csv':'xlsx';
+      if(!drops.has(ext))entries.push({ext,count:1});
+    }
+    if(/(?:只要|只交|只保留|只需|仅需|仅要)(?:给我|一段)?(?:正文|文字)(?:即可|就好|就行|了)?[。！!，,；;\s]*$/.test(text))entries.length=0;
+    return {entries,drops,dropNames};
+  }
+  function summarize(entries){
+    const names=[],types=[],counts={},sizes=new Map(),named=new Map();
+    for(const t of entries){
+      if(t.kind)continue;
+      const type=t.ext;
+      if(t.name){
+        if(names.includes(t.name))continue;
+        names.push(t.name);
+        named.set(type,(named.get(type)||0)+1);
+        if(!['docx','xlsx','pdf'].includes(type))continue;
+      }
+      types.push(type);
+      const n=sizes.get(type)||0;
+      sizes.set(type,t.separate&&n&&(t.count>1||n===1||!t.name)?n+t.count:Math.max(n,t.count));
+    }
+    for(const [type,size] of sizes){
+      const n=Math.max(size,named.get(type)||0);
+      if(n>1)counts[type]=n;
+    }
+    return {names,types:unique(types),counts};
+  }
+  function outputs(text,sources){return summarize(parse(text,sources).entries);}
+  return {parse,outputs,summarize,unsupported};
+})();
+if(typeof module!=='undefined')module.exports=Deliverables;
