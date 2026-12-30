@@ -59,7 +59,7 @@ function validatePlan(args,roster) {
   });
   return structuredClone(args);
 }
-function decision(role,data,guard=()=>{}){
+function decision(role,data,guard=()=>{},protectShared=()=>{}){
   const toolset={plan:[read,plan,ask],review:[read,review,ask],merge:[read,write,merge,ask],final:[read,review,ask]}[role];
   if(!toolset)throw Error('未知协作阶段。');
   const files=[];
@@ -73,6 +73,7 @@ function decision(role,data,guard=()=>{}){
     if(answer)throw Error('本轮已记录决定，请结束。');
     if(spec===read){inspected=true;return structuredClone(data);}
     if(!inspected)throw Error('先用 read_project 核对实际内容。');
+    protectShared(name,args);
     if(spec===write)return addFile(files,args.name,args.text);
     if(spec===plan){
       const next=validatePlan(args,data.available);

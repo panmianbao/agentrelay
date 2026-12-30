@@ -3,7 +3,7 @@
 // own cost estimates to loosen a user limit. Chinese units are parsed as words.
 const categories=[
  ['餐费',/餐饮|早餐|午餐|晚餐|餐食|餐费|吃喝|餐点|饮食|午饭|晚饭|餐券|饮料|水果|小吃|零食|茶歇|饮水|矿泉水|餐钱|聚餐|盒饭|用餐|饭费/],
- ['交通',/交通|出行|包车|大巴|车费|车租|油费|车票|路费|停车|打车/],
+ ['交通',/交通|出行|包车|大巴|车费|车租|油费|车票|路费|停车|打车|公交|高铁|地铁|车资|租车/],
  ['住宿',/住宿|房费|酒店/],['场地',/场地|门票|场租/],['物料',/物料|道具|器材|物资/],
  ['保险',/保险|保费/],['奖品',/奖品|礼物|礼品/],['备用',/预备|备用|机动|应急/]
 ];
@@ -12,8 +12,22 @@ const bound=/上限|限额|不得超|不能超|不许超|不应超|不可超|不
 const model=/(?:AI|接口|调用|模型|推理|Token|DeepSeek|Harness|Codex|OpenCode|千问|API)\s*(?:的|总|使用|调用|额外|本次|项目|推理|模型|费用|消耗|花费|金额|费|成本|预算|开支|额度|余额|最多|上限|不超过|限额)/i;
 const unit=/人均|每人|每位|单人|每组|每份|单价|每次|每桌|单项/;
 const normal=s=>String(s||'').normalize('NFKC').replace(/\s+/g,'').replace(/(\d),(?=\d{3}(?:\D|$))/g,'$1').replace(/人民币|RMB|CNY|¥/ig,'');
-const patterns=/\d+(?:\.\d+)?(?:万|千|[wWkK])?|[零一二两三四五六七八九十百千万]+/g;
+// A composite amount must be consumed in one token. Never fall back to
+// the first digit group of an incomplete shorthand such as "1万5".
+const patterns=/\d+(?:\.\d+)?(?:[万千百十](?:\d+[千百十])*\d*|[wWkK])?|[零一二两三四五六七八九十百千万]+/g;
 function yuan(input){
+  if(/^\d+[万千百十]\d/.test(input)){
+    const match=/^(\d+)(万|千|百|十)(.*)$/.exec(input);
+    const scale={万:10000,千:1000,百:100,十:10};
+    let last=scale[match[2]],total=Number(match[1])*last;
+    for(const part of match[3].matchAll(/(\d+)([千百十]?)/g)){
+      const factor=scale[part[2]]||1;
+      if(factor>=last||Number(part[1])*factor>=last)return null;
+      if(factor===1&&part[1].length!==String(last).length-1)return null;
+      total+=Number(part[1])*factor;last=factor;
+    }
+    return Number.isSafeInteger(total*100)?total*100:null;
+  }
   if(/^\d+(?:\.\d{1,2})?[万千]?$/.test(input)){
     const x=parseFloat(input);
     const v=Math.round(x*100)*(input.endsWith('万')?10000:input.endsWith('千')?1000:1);
@@ -31,6 +45,18 @@ function yuan(input){
   const n=(total+piece+digit)*100;
   return Number.isSafeInteger(n)?n:null;
 }
+const replaceAmount=/(?:改成|改为|改到|调整为|调整至|替换为|更正为|改至|降至|上调到|下调到|提高至|修改为|变更为)/;
+const nonMoney=/^(?:个|位|组|人(?!民币)|名|天|次|轮|月|日(?!元)|时|点|张|件|队|份|页|列|行|%|分钟|字|词|项|条|段|章|部|款式|家|场|辆|小时|秒|周|岁|年|公里|米|台|号|席|桌|张|[：:])/;
+const identifier=/(?:电话|手机|联系方式|联系号码|编号|序号|单号|日期|截止时间|日期时间|版本号|邮编|工号|页码|号码|预算单号|身份证)(?:号码|为|是|上限|最多|不超过|[:=])*$/;
+function subject(scope){
+  const matches=categories.filter(([,rx])=>rx.test(scope)).map(([name])=>name);
+  // A named group is a subtotal. Keep unrelated items out and count any
+  // row matching two names just once. The order of the names is immaterial.
+  if(matches.length>1&&/(?:合计|共计|总计|一共|共用|总(?:金额|花费|费用|支出|成本|预算|开销|额)|加起来|加在一起|合起来|合并)/.test(scope)&&
+     !/(?:全场|整场|全程|总体|整体|活动总|总预算含|含有|包括|包含|涵盖|含交通|含餐饮)/.test(scope))return matches.join('＋');
+  if(/总预算|总体|预算总额|经费总额|总经费|总额|总成本|活动总费用|整场|全场/.test(scope))return '总额';
+  return matches[0]||'总额';
+}
 function entries(j){
   const out=[{text:j.brief,source:'原需求'},...require('./carry.cjs').chosen(j).map(t=>({text:t.text,source:'沿用条件'}))],changes=j.changes||[],replies=j.replies||[];
   for(let i=0;i<=changes.length;i++){
@@ -39,8 +65,8 @@ function entries(j){
       let text=r.answer;
       if(!text)continue;
       if(/^(?:约|最多|不超过|上限|控制在|人民币|¥)?[\d.,零一二两三四五六七八九十百千万wk]+元?(?:以内)?[。！]?$/.test(normal(text))&&cost.test(r.text||'')&&!model.test(r.text)){
-        const cat=categories.find(([,rx])=>rx.test(r.text))?.[0];
-        text=(cat||'总预算')+(bound.test(r.text)?'上限':'')+text;
+        const name=subject(r.text);
+        text=(name==='总额'?'总预算':name+(name.includes('＋')?'合计':''))+(bound.test(r.text)?'上限':'')+text;
       }
       out.push({text,source:'补充回答'});
     }
@@ -56,26 +82,31 @@ function rules(job){
       for(const match of clause.matchAll(patterns)){
         const raw=match[0],pos=match.index,end=pos+raw.length;
         const left=clause.slice(last,pos),right=clause.slice(end);
-        if(/^(?:个|位|组|人|名|天|次|轮|月|日|时|点|张|件|队|份|页|列|行|%|万名|分钟|[：:])/.test(right)){last=end;continue;}
+        if(nonMoney.test(right)||identifier.test(left)||
+           /^\d{8,}$/.test(raw)&&!/^(?:元|块)/.test(right)||
+           /^\d{4}$/.test(raw)&&/^[-/.]\d{1,2}[-/.]\d{1,2}/.test(right)){
+          last=end;continue;
+        }
         if(!/^\d/.test(raw)&&!/^(?:元|块|以内|以下|左右|封顶|$)/.test(right))continue;
         const scope=left.split(/(?:其中|另外|另有|并且)/).at(-1),suffix=right.match(/^(?:元|块)?(?:以内|之内|以下|封顶|左右|上下|为上限)?/)?.[0]||'';
         const qualified=scope+raw+suffix;
         last=end;
         if(/可以(?:提高|调整|增加)|能否|能不能|是否(?:可以|允许)/.test(scope)||model.test(scope)||unit.test(scope)||/每人|每份|\/人/.test(right.slice(0,4)))continue;
-        const full=/总预算|总体|预算总额|经费总额|总经费|总额|总成本/.test(scope);
-        const cat=!full&&categories.find(([,rx])=>rx.test(scope))?.[0];
-        const hard=bound.test(qualified)||/^(?:严禁|不能|不得|不可|请勿|不要|不许)超/.test(clauses[n+1]||'');
+        const name=subject(scope),cat=name!=='总额';
+        const replace=replaceAmount.test(scope)&&!/(?:建议|暂估|大概|约|尝试|如果|假如|可否|是否|考虑|希望能|可能)/.test(scope);
+        const hard=bound.test(qualified)||/^(?:严禁|不能|不得|不可|请勿|不要|不许)超/.test(clauses[n+1]||'')||
+          !!(replace&&(parts[name]||unresolved[name]?.hard));
         if(!cost.test(scope)&&!(hard&&/[元万千块wW]/.test(raw+suffix))&&!(cat&&/^元/.test(right)))continue;
         if(!cost.test(scope)&&!hard&&!cat)continue;
         if(!/[\d万千十百]/.test(raw)&&!/^元/.test(right))continue;
         if(/(?:版本|第|表格|核对|格式|方案|任务|项目编号|[.])$/.test(scope)||/^(?:[.]\d|[年岁]|[a-zA-Z])/.test(right))continue;
-        const name=cat||'总额',value=yuan(raw);
+        const value=yuan(raw);
         const row={name,value,hard,source,phrase:qualified.slice(-64)};
         records.push(row);
         if(value===null||/美元|港币|欧元|美金|日元/.test(right.slice(0,5))){
           if(hard||!cat)unresolved[name]=row;
         }else if(hard){
-          if(!parts[name]||parts[name].value>=value||source!=='原需求'||/调整为|改为|更正|已确认|后续更正/.test(scope))parts[name]=row;
+          if(!parts[name]||parts[name].value>=value||source!=='原需求'||replace||/已确认|后续更正/.test(scope))parts[name]=row;
           delete unresolved[name];
         }else soft[name]=row;
       }
@@ -97,7 +128,7 @@ function verifyLimits(j){
   }
 }
 function itemsFor(sheets,tables,category){
-  const categoryRule=categories.find(c=>c[0]===category)?.[1];
+  const wanted=categories.filter(([name])=>category.split('＋').includes(name));
   const values=[];
   for(const s of sheets){
     const table=tables.find(t=>t.name===s.name);
@@ -106,8 +137,9 @@ function itemsFor(sheets,tables,category){
     for(const [i,row] of table.rows.entries()){
       if(i===s.totalRow)continue;
       const title=label<0?row.find((v,k)=>k!==s.col&&v):row[label];
-      if(categoryRule?.test(title||'')||categoryRule?.test(s.name)&&!categories.some(([,rx])=>rx.test(title||'')))
-        values.push({name:table.name,line:i+2,amount:row[s.col]});
+      const source=categories.some(([,rx])=>rx.test(title||''))?title:s.name;
+      const matched=wanted.filter(([,rx])=>rx.test(source)).map(([key])=>key);
+      if(matched.length)values.push({name:table.name,line:i+2,amount:row[s.col],matched});
     }
   }
   return values;

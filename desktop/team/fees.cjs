@@ -64,7 +64,7 @@ function editFee(job,fen){
   if(fen!==null&&fen*forFen<spent+held)throw Error('上限不能低于已估算和预留的合计金额 '+yuan(spent+held)+' 元。');
   return fen;
 }
-// ChatGPT is never treated as a zero-price API key. When capped, require
+// ChatGPT is never treated as a zero-price API key. All projects require
 // an individual account with subscription quota and no extra credits.
 function checkAccount(snapshot){
   const s=snapshot,windows=[s?.primary,s?.secondary].filter(Boolean);
@@ -83,7 +83,7 @@ function feeConflict(job,answers=[]){
 function meter(job,turn,{mode,save,guard}){
   const conflict=feeConflict(job);
   if(conflict)throw stop(conflict.message);
-  const capped=job.feeFen!=null||turn.driver==='dsh'&&job.harnessFen!=null;
+  const capped=job.feeFen!=null||turn.driver==='dsh'&&job.harnessFen!=null||turn.driver==='codex';
   const native=turn.driver==='dsh'&&mode==='native';
   const unknown=turn.driver==='qwenwork'||turn.driver==='dsh'&&!native;
   const model=turn.allocation?.model??flash;
@@ -91,7 +91,7 @@ function meter(job,turn,{mode,save,guard}){
   const kind=model===pro?'pro':'flash',rate=rates[kind];
   if(totals(job).over)throw stop('上次返回的用量超出本机预留范围。已停止新请求，请先核对服务商账单和计价设置。');
   if(capped&&unknown)throw stop('此连接无法在发送前确定最高费用。已暂停，未发送这轮请求。请使用原生 Harness、套餐内 Codex、免费 OpenCode 或本地模型。');
-  if(!native)turn.fee={kind:unknown||turn.driver==='codex'&&!capped?'unknown':'included'};
+  if(!native)turn.fee={kind:unknown?'unknown':'included'};
   function reserve(prompt){
     guard();
     if(!native||turn.fee)throw Error('storage');

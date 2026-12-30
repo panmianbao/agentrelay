@@ -97,6 +97,8 @@ function audit(job,tables,sources,product,check,note){
         note(scope+'未找到可单独核算的'+part.name+'，请确认'+part.source+'上限 '+fmt(part.value)+'。');
         continue;
       }
+      const missing=part.name.split('＋').filter(k=>!items.some(x=>x.matched.includes(k)));
+      if(missing.length)note(scope+'未找到可单独核算的'+missing.join('、')+'，请确认是否已计入'+part.name+'的共同上限。');
       const sum=items.reduce((n,x)=>n+fen(x.amount),0);
       if(!Number.isSafeInteger(sum)){note(scope+part.name+'合计超出可安全计算的范围，请人工核对。');continue;}
       check(scope+part.name+'合计 '+fmt(sum)+'，'+part.source+'上限 '+fmt(part.value),sum<=part.value,

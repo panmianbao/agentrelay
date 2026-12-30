@@ -25,6 +25,14 @@ const ModelScope=(()=>{
       return true;
     });
   }
+  // Only channels that can debit a balance without an enforceable cap.
+  // Project Codex must pass its subscription-only check even when uncapped.
+  function unbounded(opts,id){
+    return opts.feeFen==null&&(id==='qwenwork'||id==='dsh'&&opts.harnessFen==null);
+  }
+  function uncapped(opts){
+    return (opts.members||[]).filter(id=>unbounded(opts,id)&&remaining(opts,id).length);
+  }
   function proStages(opts,prefs=opts?.tuning){
     const rules=prefs?.tools?.dsh;
     if(!rules)return [];
@@ -32,6 +40,6 @@ const ModelScope=(()=>{
   }
   const caption=roles=>roles.map(k=>names[k]).join('、');
   const key=(opts,prefs)=>JSON.stringify([opts.mode,opts.leader,opts.reviewer,opts.members,proStages(opts,prefs)]);
-  return {pro,stages,remaining,proStages,caption,key};
+  return {pro,stages,remaining,unbounded,uncapped,proStages,caption,key};
 })();
 if(typeof module!=='undefined')module.exports=ModelScope;

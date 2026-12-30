@@ -89,7 +89,7 @@ async function setup(t,answer=reply,transports={}){
   const connect=(driver,mode='native',limit=12)=>pickup.act('connectChannel',{driver,mode,limit,consent:true,
     ...(driver==='qwenwork'&&mode==='native'?{appId,token}:{})});
   const run=async(leader,participants=['qwenwork','dsh'])=>{
-    const {id}=await team.act('start',{brief:'整理读书日座位与通知',leader,members:participants});
+    const {id}=await team.act('start',{brief:'整理读书日座位与通知',leader,members:participants,confirmUncapped:true});
     await team.active?.promise;
     return team.ctx.jobs.get(id);
   };
@@ -138,7 +138,7 @@ for(const driver of ['dsh','qwenwork']){
     if(driver==='dsh'){
       assert.equal(j.stage,'failed');assert.equal(j.audit.done.length,1);
       s.team.attach();
-      await s.team.act('resume',{id:j.id});await s.team.active?.promise;
+      await s.team.act('resume',{id:j.id,confirmUncapped:true});await s.team.active?.promise;
     }
     const finished=s.team.ctx.jobs.get(j.id);
     assert.equal(finished.stage,'done',finished.message);
@@ -505,7 +505,7 @@ test('pausing a QwenWork project cancels only this turn and never submits a late
     return json({turn_id:first_turn_id,session_id,status:'running'});
   }});
   await s.connect('qwenwork');
-  const {id}=await s.team.act('start',{leader:'qwenwork',brief:'不重发'});
+  const {id}=await s.team.act('start',{leader:'qwenwork',brief:'不重发',confirmUncapped:true});
   await eventually(()=>started);
   await s.team.act('pause',{id});await s.team.active?.promise;
   assert.equal(s.team.ctx.jobs.get(id).stage,'paused');
@@ -576,7 +576,7 @@ test('truncation stops without spending another turn or reassigning the task, re
   s.pickup.channels.disconnect('dsh');await s.connect('dsh');
   assert.equal(called,1);assert.equal(reloaded.stage,'failed');
   assert.equal(s.pickup.channels.status().dsh.remaining,12);
-  await s.team.act('resume',{id:j.id});await s.team.active?.promise;
+  await s.team.act('resume',{id:j.id,confirmUncapped:true});await s.team.active?.promise;
   assert.equal(reloaded.stage,'done',reloaded.message);
   assert.equal(reloaded.steps[0].id,id);assert.equal(called,2);
   assert.equal(reloaded.turns.filter(t=>t.role==='plan').length,1);
@@ -657,7 +657,7 @@ for(const action of ['reconnect','combine','reassign']){
     assert.equal(stat.needed,12);
     assert.deepEqual(stat.byDriver.map(x=>[x.driver,x.needed,x.left]).sort(),action==='reassign'?[['dsh',12,11],['qwenwork',0,12]]:[['dsh',12,11]]);
     assert.equal(s.pickup.channels.status().dsh.remaining,11);
-    await s.team.act('resume',{id:j.id});await s.team.active?.promise;
+    await s.team.act('resume',{id:j.id,confirmUncapped:true});await s.team.active?.promise;
     assert.equal(s.history.length,1);
     assert.equal(s.pickup.channels.status().dsh.remaining,11);
     await assert.rejects(s.team.act('adjust',{id:j.id,owners:['codex','dsh','dsh','dsh','dsh']}),/参与|成员/);
@@ -676,7 +676,7 @@ for(const action of ['reconnect','combine','reassign']){
     assert.equal(s.history.length,1);
     assert.equal(teamSummary(s,j).usage.shortages.length,0);
     s.team.attach();
-    await s.team.act('resume',{id:j.id});await s.team.active?.promise;
+    await s.team.act('resume',{id:j.id,confirmUncapped:true});await s.team.active?.promise;
     const done=s.team.ctx.jobs.get(j.id);
     assert.equal(done.stage,'done',done.message);
     assert.equal(s.history.filter(x=>x.view.available).length,1);
@@ -697,7 +697,7 @@ test('a segmented review checks its full allowance before sending any section',t
   });
   await s.connect('dsh','native',12);
   await s.connect('qwenwork','native',3);
-  const {id}=await s.team.act('start',{brief:'读书会',leader:'dsh',members:['dsh','qwenwork'],reviewer:'qwenwork'});
+  const {id}=await s.team.act('start',{brief:'读书会',leader:'dsh',members:['dsh','qwenwork'],reviewer:'qwenwork',confirmUncapped:true});
   await s.team.active?.promise;
   const j=s.team.ctx.jobs.get(id);
   assert.equal(j.stage,'paused',j.message);
@@ -1006,4 +1006,53 @@ test('changing Pro to Flash after a price stop needs a separate resume and never
   assert.equal(before.stage,'done',before.message);
   assert.equal(before.turns.at(-1).allocation.model,'deepseek-flash');
   assert.equal(before.harnessFen,10);assert.equal(s.pickup.channels.status().dsh.remaining,2);
+});
+
+test('F08 a connected channel cannot silently start or queue an uncapped project',timeout,async t=>{
+  const s=await setup(t);
+  await s.connect('dsh');
+  const fields={brief:'直接给出一份通知',leader:'dsh',members:['dsh'],mode:'direct'};
+  for(const action of ['start','enqueue'])
+    await assert.rejects(s.team.act(action,{...fields,confirmUncapped:'true',confirmPro:true}),/未设金额上限/);
+  const {id}=await s.team.act('draft',{...fields,confirmUncapped:true});
+  await assert.rejects(s.team.act('start',{...fields,draftId:id}),/未设金额上限/);
+  assert.equal(s.history.length,0);assert.equal(s.pickup.channels.status().dsh.remaining,12);
+  await s.team.act('start',{...fields,draftId:id,confirmUncapped:true});await s.team.active?.promise;
+  assert.equal(s.team.ctx.jobs.get(id).stage,'done');
+  assert.doesNotMatch(JSON.stringify(s.team.ctx.jobs.get(id)),/confirmUncapped/);
+  await assert.rejects(s.team.act('start',fields),/未设金额上限/);
+  assert.equal(s.history.length,1);
+});
+test('F08 removing a cap, reloading or increasing rounds need fresh consent',timeout,async t=>{
+  const s=await setup(t,(id,text)=>parse(text).available?plan('dsh','dsh'):reply(id,text));
+  await s.connect('dsh');
+  const {id}=await s.team.act('start',{brief:'AI 最多 3 轮，整理活动通知',leader:'dsh',members:['dsh'],limit:40,planOnly:true,feeFen:0});
+  await s.team.active?.promise;
+  assert.equal(s.team.ctx.jobs.get(id).limit,3);
+  await s.team.act('setLimit',{id,limit:3,feeFen:null});
+  await assert.rejects(s.team.act('resume',{id}),/未设金额上限/);
+  assert.equal(s.history.length,0);
+  await s.team.act('resume',{id,confirmUncapped:true});await s.team.active?.promise;
+  assert.equal(s.history.length,1);
+  assert.equal(s.team.ctx.jobs.get(id).stage,'paused');
+  await s.team.act('setLimit',{id,limit:10});
+  await assert.rejects(s.team.act('resume',{id}),/未设金额上限/);
+  s.team.attach();
+  await assert.rejects(s.team.act('resume',{id}),/未设金额上限/);
+  assert.equal(s.history.length,1);
+});
+test('F09 enqueue and separate fee settings cannot bypass typed round counts',timeout,async t=>{
+  const s=await setup(t,(id,text)=>parse(text).available?plan('dsh','dsh'):reply(id,text));
+  await s.connect('dsh');
+  const fields={brief:'AI 最多 3 轮，请安排三轮游戏',leader:'dsh',members:['dsh'],limit:40};
+  for(const action of ['start','enqueue'])for(const feeFen of [null,0,100]){
+    await assert.rejects(s.team.act(action,{...fields,feeFen,confirmUncapped:true}),/至少需要 7 轮/);
+  }
+  assert.equal(s.history.length,0);assert.equal(s.team.ctx.jobs.size,0);
+  const {id}=await s.team.act('start',{...fields,brief:'AI 最多 1 轮',planOnly:true,confirmUncapped:true});
+  await s.team.active?.promise;
+  const job=s.team.ctx.jobs.get(id);
+  assert.equal(job.stage,'paused',job.message);assert.equal(job.limit,1);assert.equal(s.history.length,1);
+  await s.team.act('resume',{id});await s.team.active?.promise;
+  assert.equal(s.history.length,1);
 });

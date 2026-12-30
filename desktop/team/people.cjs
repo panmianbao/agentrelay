@@ -53,33 +53,49 @@ function markdown(d){
   }
   return tables;
 }
-function gender(text){
+function gender(input){
+  const text=clean(input);
   const val='('+literal+')',mark='\\s*(?:人|位|名)?\\s*',sep='[\\s,、和及与/]*';
-  const pair=new RegExp('(?<![\\d.])'+val+mark+'男(?:生|性|士)?'+sep+val+mark+'女(?:生|性|士)?|男(?:生|性|士)?(?:人数)?\\s*[:为]?\\s*'+val+mark+sep+'女(?:生|性|士)?(?:人数)?\\s*[:为]?\\s*'+val,'g');
-  return [...text.matchAll(pair)].filter(m=>!/(?:组|队|每组|每队|配备|每轮|每桌|各组|各队|上限|原为|原定|改前)\s*(?:有|为|含|各|均|[:(])?\s*$/.test(text.slice(Math.max(0,m.index-10),m.index)))
-    .map(m=>({male:integer(m[1]||m[3]),female:integer(m[2]||m[4])})).filter(x=>x.male!=null&&x.female!=null);
+  const label='([男女])(?:生|性|士)?',prefix=label+'(?:人数)?\\s*[:为]?\\s*'+val+mark;
+  const fields=val+mark+label;
+  const pair=new RegExp('(?<![\\d.])'+fields+sep+fields+'|'+prefix+sep+prefix,'g');
+  const result=[];
+  for(const m of text.matchAll(pair)){
+    if(/(?:组|队|每组|每队|配备|每轮|每桌|各组|各队|上限|原为|原定|改前)\s*(?:有|为|含|各|均|[:(])?\s*$/.test(text.slice(Math.max(0,m.index-12),m.index)))continue;
+    const first=m[2]||m[5],last=m[4]||m[7];
+    if(first===last)continue;
+    const a=integer(m[1]||m[6]),b=integer(m[3]||m[8]);
+    if(a!==null&&b!==null)result.push(first==='男'?{male:a,female:b}:{male:b,female:a});
+  }
+  return result;
 }
-function listedRounds(text){
+function placeholder(s){
+  const word=clean(s).replace(/^(?:(?:小)?游戏(?:名称|项目)?|第[一二三四五六七八九十]+轮)\s*[:、.—-]?\s*/,'')
+    .replace(/[\s,.:;!?。、…—\-~()【】\[\]]/g,'');
+  return !word||/^(?:待定|待补充|略|省略|待完善|待确认|待安排|暂未确定|尚未确定|待填写|未定|待填|占位|暂无|待设计|稍后补充|TODO|TBD|TBA|N\/A)$/i.test(word);
+}
+// Distinguish zero usable items from a missing list.
+function gameList(text){
   const indexes=new Set(),lines=text.split('\n').map(s=>s.trim());
-  let block=false,bullet=0,numbered=0;
+  let block=false,items=0,found=false,explicit=false;
   for(const line of lines){
     const row=line.replace(/^(?:#{1,6}|[-•])\s*/,'');
     if(/^(?:[一二三四五六七八九十0-9]+[、.]\s*)?(?:互动|团建|趣味)?(?:小)?游戏(?:环节|清单|列表|安排|项目|内容|如下|流程)?\s*[:：]?$/.test(row)){
       block=true;continue;
     }
     if(block&&row){
-      if(/^[-•]\s+\S/.test(line))bullet++;
-      else if(/^(?:\(?[0-9一二三四五六七八九十]+\)?[.、)]|[0-9]+ )\s*\S/.test(row))numbered++;
+      const item=/^[-•]\s+(.+)$/.exec(line)||/^(?:\(?[0-9一二三四五六七八九十]+\)?[.、)]|[0-9]+ )\s*(.*)$/.exec(row);
+      if(item){found=true;if(!placeholder(item[1]))items++;}
       else if(/^#|^(?:注意|结束|预算|费用|总结|返程|交通)/.test(line))block=false;
     }
-    for(const m of row.matchAll(/(?:^|[|｜\s；;,。])(?:游戏\s*)?(?:第\s*([一二三四五六七八九十两0-9]{1,3})\s*轮|(?:小)?游戏\s*([一二三四五六七八九十两0-9]{1,3}))(?:[、:｜|. \t—-]+)([^|｜\n]+)/g)){
+    for(const m of row.matchAll(/(?:^|[|｜\s；;,。])(?:游戏\s*)?(?:第\s*([一二三四五六七八九十两0-9]{1,3})\s*轮|(?:小)?游戏\s*([一二三四五六七八九十两0-9]{1,3}))(?:[、:｜|. \t—-]+)([^|｜\n]*)/g)){
       const k=integer(m[1]||m[2]);
-      if(k&&!/^(?:待定|待补充|略|稍后补充|TODO|TBD|[.。…]+)\s*$/i.test(m[3].trim()))indexes.add(k);
+      if(k){found=explicit=true;if(!placeholder(m[3]))indexes.add(k);}
     }
   }
-  if(indexes.size)return indexes.size;
-  return Math.max(bullet,numbered);
+  return {found,count:explicit?indexes.size:items};
 }
+function listedRounds(text){return gameList(clean(text)).count;}
 function audit(request,tables,docs,check,note){
   const text=clean(request),evidence=[];
   const articles=docs.filter(d=>d.ext&&d.body);
@@ -88,7 +104,7 @@ function audit(request,tables,docs,check,note){
   }
   if(!/团建|联欢|游园|活动策划|组织活动|小游戏|分组|游戏安排/.test(text))return;
   const target=integer([...text.matchAll(/(?<![\d.])(\d{1,5})\s*人(?:参加|出席|参与|团建|的团建|活动|[，,。；;、]|$)/g)]
-    .filter(m=>!/(?:组|队|每轮|每场|男|女|员工|家属|志愿者|工作人员)\s*(?:各|每|有|为)?$/.test(text.slice(Math.max(0,m.index-10),m.index))).at(-1)?.[1]);
+    .filter(m=>!/(?:组|队|每轮|每场|[男女](?:生|性|士)?(?:人数)?|员工|家属|志愿者|工作人员)\s*(?:各|每|有|为|:)?\s*$/.test(text.slice(Math.max(0,m.index-10),m.index))).at(-1)?.[1]);
   const pair=gender(text).at(-1);
   const groups=integer([...text.matchAll(/(?:共分成?|分成|分为|分作|分|共)\s*([一二三四五六七八九十两0-9]{1,3})\s*(?:个|支)?(?:小组|组|队)/g)].at(-1)?.[1]);
   const round=[...text.matchAll(/(起码|至少|不少于|最少|不低于|安排|需要)?\s*([一二三四五六七八九十两0-9]{1,3})\s*轮\s*(?:小)?游戏/g)].at(-1);
@@ -108,7 +124,7 @@ function audit(request,tables,docs,check,note){
   for(const d of docs){
     const body=clean(d.body);
     if(target)for(const m of body.matchAll(/(?<!\d)(\d{1,5})\s*人(?:的?(?:团建|活动|参加|参与|出席)|分(?:成|为)?\d+[队组])|(?:活动人数|团建人数|参与人数|总人数)\s*[:为是]?\s*(\d{1,5})\s*人/g)){
-      if(!/(?:组|队|每轮|每场|每次|各有|男|女|其中|选出|抽出|派出|挑选|轮流|至少|至多|最多|不超过)\s*(?:各|每|有|为)?$/.test(body.slice(Math.max(0,m.index-10),m.index)))
+      if(!/(?:组|队|每轮|每场|每次|各有|[男女](?:生|性|士)?(?:人数)?|其中|选出|抽出|派出|挑选|轮流|至少|至多|最多|不超过)\s*(?:各|每|有|为|:)?\s*$/.test(body.slice(Math.max(0,m.index-10),m.index)))
         test('count','活动人数',integer(m[1]||m[2]),target,d.name);
     }
     if(pair)for(const v of gender(body)){
@@ -122,11 +138,11 @@ function audit(request,tables,docs,check,note){
       if(/(?:第|每人|每队|每组|增加|加赛|补充|另有|备用|剩余)\s*$/.test(body.slice(Math.max(0,m.index-8),m.index)))continue;
       test('declared','游戏轮数（文字）',integer(m[1]||m[2]),needed,d.name,minimum||!!m[2]);
     }
-    const listed=d.ext&&listedRounds(body);
-    if(listed)test('listed','游戏轮数（逐项）',listed,needed,d.name,minimum);
+    const listed=d.ext&&gameList(body);
+    if(listed?.found)test('listed','游戏轮数（逐项）',listed.count,needed,d.name,minimum);
   }
   if(target&&!seen.count)missing.push('总人数');
-  if(pair&&(!seen.male||!seen.female))missing.push('男女各有多少人');
+  if((pair&&(!seen.male||!seen.female))||(!pair&&/性别|男[女生性士]|女[男生性士]/.test(text)))missing.push('男女各有多少人');
   if(groups&&!seen.groups)missing.push('分组数');
   if(needed&&!seen.listed)missing.push('逐轮游戏安排');
   if(missing.length)note('没有充分证据，尚未核对'+missing.join('、')+'。请人工确认。');

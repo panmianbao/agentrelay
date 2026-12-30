@@ -45,6 +45,7 @@ async function run({job:j,request,guard,save,log,progress,invoke,budget=()=>{},s
   j.criteria=contract(j);
   const replies=()=>supplements?supplements(j):j.replies.map(({text,answer,slot})=>({question:text,answer,slot}));
   const direct=j.mode==='direct';
+  const protectShared=require('./shared-guard.cjs').protectShared(j);
   const base=(slot=0)=>({...(direct?{mode:'direct'}:{}),requirement:require('./carry.cjs').request(j),supplements:replies(),criteria:j.criteria,
     changes:changesFor(j,slot).map(({id,slot,author,text,affects})=>({id,slot,author,text,affects}))});
   const decisions=async(role,data,step,slot=0)=>{
@@ -52,7 +53,7 @@ async function run({job:j,request,guard,save,log,progress,invoke,budget=()=>{},s
     const driver=role==='final'?reviewer:leader;
     if(role==='plan')data={...data,...selected(j,driver,true),...(j.strictTeam?{requiredTools:j.members}:{}),...(j.assignment?{requestedRoles:j.assignment}:{})};
     const answer=await invoke({driver,role,slot,round,contextSize:JSON.stringify(data).length,task:step?.id?{id:step.id}:undefined,
-      tools:valid=>decision(role,data,valid)});
+      tools:valid=>decision(role,data,valid,protectShared)});
     if(answer.question){
       questions.ask(j,{text:answer.question,slot:0});
       questions.checkpoint(j);
@@ -231,6 +232,7 @@ async function run({job:j,request,guard,save,log,progress,invoke,budget=()=>{},s
         contextSize:JSON.stringify([h.task,h.entries,selected(j,runAs,false,slot)]).length,tools:valid=>{
         const workerCall=taskTools({task:h.task,request,guard:valid});
         return {call:async(name,args)=>{
+          protectShared(name,args);
           const value=await workerCall(name,args);
           valid();
           if(name==='read_task_memory'&&!args?.before)return {...value,...selected(j,runAs,false,slot)};

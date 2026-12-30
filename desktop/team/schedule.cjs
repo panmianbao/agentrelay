@@ -18,9 +18,6 @@ function prepareProject(ctx,fields,options,draftOnly=false){
     throw Error('需要所选工具都参与时，请至少选择两款工具。');
   const limit=limitFor(fields.limit??(mode==='direct'?1:40));
   const planOnly=mode==='team'&&!draftOnly&&fields.planOnly===true;
-  // One planning call, two independent units with a review each, a merge and a final review.
-  if(mode==='team'&&!draftOnly&&limit<7&&!planOnly)
-    throw Error('完整协作至少需要 7 轮。请提高上限、改为直接做，或明确选择只做计划。');
   const settingsOnly=draftOnly&&fields.settingsOnly===true&&typeof fields.brief==='string'&&!fields.brief.trim();
   if(typeof fields.brief!=='string'||!fields.brief.trim()&&!settingsOnly||fields.brief.length>10000||fields.brief.includes('\0'))
     throw Error('请用 1 到 10000 个字描述想要的成果。');
@@ -51,6 +48,10 @@ function prepareProject(ctx,fields,options,draftOnly=false){
     if(!['once','keep'].includes(fields.duplicateRows))throw Error(overlap[0].caption+'。请选择只发一次、保留重复或修改范围。');
     job.duplicateRows=fields.duplicateRows;
   }
+  require('./rounds.cjs').apply(job,{draft:draftOnly});
+  // Plan, two independent units with a review each, merge and final review.
+  if(mode==='team'&&!draftOnly&&job.limit<7&&!planOnly)
+    throw Error('完整协作至少需要 7 轮。请提高上限、改为直接做，或明确选择只做计划。');
   const conflict=require('./fees.cjs').feeConflict(job);
   if(conflict&&!draftOnly)throw Error(conflict.message);
   if(!draftOnly)require('./money-rules.cjs').verifyLimits(job);
@@ -109,6 +110,12 @@ class Line {
       const feeFen=editFee(j,Object.hasOwn(fields,'feeFen')?fields.feeFen:j.feeFen??null);
       const harnessFen=editFee(j,Object.hasOwn(fields,'harnessFen')?fields.harnessFen:j.harnessFen??null);
       const changed=feeFen!==(j.feeFen??null)||harnessFen!==(j.harnessFen??null);
+      const next={...j,feeFen,harnessFen,limit:n};
+      const uncapped=require('../ui/model-scope.js').uncapped(next);
+      if(j.stage==='queued'&&uncapped.length&&(changed||n>j.limit))
+        throw Error('排队时不能扩大未设金额上限的授权。请保留金额上限，或先暂停项目再确认。');
+      if(changed)require('./pro-consent.cjs').revoke(j);
+      if(n!==j.limit)require('./rounds.cjs').reviewed(j);
       j.limit=n;j.feeFen=feeFen;j.harnessFen=harnessFen;
       const message='当前项目上限为 '+n+' 轮，'+(feeFen===null?'未设总金额上限':'AI 费用最多 '+(feeFen/100).toFixed(2)+' 元')+
         (harnessFen===null?'':'，其中 Harness 最多 '+(harnessFen/100).toFixed(2)+' 元')+'。工具本身的剩余额度不变。';

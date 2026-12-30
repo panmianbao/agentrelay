@@ -19,8 +19,47 @@ const DeliveryIntent=(()=>{
   }
   // Only parse the user's instructions. Text in attached files or a model answer
   // is never a spending instruction or a new deliverable.
+  // A number limits calls only if both the subject and unit agree. Strip
+  // the matched span before the legacy currency parser sees a bare number.
+  const digits='零一二三四五六七八九';
+  function roundNumber(raw){
+    const s=raw.replace(/两/g,'二');
+    if(/^\d{1,3}$/.test(s))return Number(s);
+    if(!/^(?:一百(?:零?[一二三四五六七八九]|[一二]?十[一二三四五六七八九]?)?|[一二三四五六七八九]?十[一二三四五六七八九]?|[一二三四五六七八九])$/.test(s))return NaN;
+    const rest=s.replace(/^一百零?/,'');
+    const [a,b]=rest.split('十');
+    return (s.startsWith('一百')?100:0)+(b===undefined?(a?digits.indexOf(a):0):(a?digits.indexOf(a):1)*10+(b?digits.indexOf(b):0));
+  }
+  function roundTerms(input=''){
+    const limits=[];
+    let unknown=false;
+    const scope='(?:AI|模型|调用AI|调用模型|项目|接口|API|Harness|DeepSeek|Codex|OpenCode|千问)';
+    const action='(?:调用|工作|运行|执行|请求|对话|处理|使用|协作|消耗|进行|用|跑|做)';
+    const bound='(?:最多|至多|上限|限制在|控制在|限于|限用|限|不得超过|不能超过|不要超过|不超过|不多于|不高于|只允许|只能|≤|<=)';
+    const number='[+-]?[0-9零一二两三四五六七八九十百几.到至~～-]+';
+    const subject=scope+'(?:的|本次|总共|合计|总|共)?'+action+'?(?:的)?(?:轮数|次数|轮次)?';
+    const prefix='(?:'+subject+bound+'(?:为|是|设为|设置为|[:=])?'+action+'?|'+bound+action+'?'+scope+'(?:工作|调用)?|'+subject+'(?='+number+'(?:轮|次)(?:以内|之内|以下)))';
+    const re=new RegExp('('+prefix+')('+number+')(轮|次)?(?:以内|之内|以下)?','gi');
+    const text=String(input).normalize('NFKC').replace(/[^\S\n]/g,'').replace(re,(full,head,n,unit,pos,all)=>{
+      const tail=all.slice(pos+full.length,pos+full.length+14);
+      const labelled=/次数|轮数|轮次/.test(head);
+      if(!unit&&!labelled)return full;
+      if(/^(?:的)?(?:小?游戏|比赛|活动|抽奖|互动|面试|投票|竞赛|培训|问答游戏|演练|团建|分组)/.test(tail))return ' ';
+      if(!unit&&/^(?:元|块|¥|人民币)/.test(tail))return full;
+      const count=roundNumber(n);
+      if(!Number.isInteger(count)||count<1||count>120)unknown=true;
+      else limits.push(count);
+      return /^项目/.test(head)?' ':'AI';
+    });
+    return {limits,unknown,text:text.replace(/AI(?:且|并且|并|同时|,)(?=费用|花费|成本|扣费|开销)/gi,'AI')};
+  }
+  function rounds(input){
+    const {limits,unknown}=roundTerms(input);
+    return {max:limits.length?Math.min(...limits):null,unknown};
+  }
+  const roundWarning='AI 轮数上限请用 1 到 120 的整数，例如“AI 最多 8 轮”。尚未发送。';
   function spending(input=''){
-    const parts=String(input).normalize('NFKC').replace(/(\d),(?=\d{3}(?:\D|$))/g,'$1').split(/[。!?！？；;\n,]+/);
+    const parts=roundTerms(input).text.replace(/(\d),(?=\d{3}(?:\D|$))/g,'$1').split(/[。!?！？；;\n,]+/);
     let max=null,unknown=false;
     for(const raw of parts){
       const s=raw.replace(/\s/g,'');
@@ -29,6 +68,10 @@ const DeliveryIntent=(()=>{
       if(/(?:只用|仅用|用)?0元(?:AI|模型|接口)|(?:AI|模型|调用)(?:费|费用|预算)?(?:不得|不能|不许|不可|不要)?(?:超出|超过|高于)?0元/i.test(s)||no.test(s)&&(scope.test(s)||!/团建|活动|交通|公园|场地|门票|餐费|旅游|出行|住宿|游戏/.test(s))||/(?:别扣费|不要扣费|不扣费|不用付费模型|不使用付费模型)|^(?:免费|不花钱|只用免费|只要免费|免费模型|只用免费版)$/.test(s)){max=0;continue;}
       if(!scope.test(s))continue;
       const m=/(?:AI|模型|调用|推理|API|接口|token|Harness|DeepSeek|Codex|OpenCode|千问)(?:的|总|额外|本次|使用|调用|项目|合计|费用|费|用量|花费|成本|预算|金额|开销|最多|限额|上限|不超过|不能超过|控制在|不得超过|不能超过|限于|最多花|最多用|最多扣|是|为|设置|设|[:=≤]|人民币|¥){1,18}(\d+(?:\.\d+)?|零)(?![\d.万千wW])(?:元|块|人民币)?/i.exec(s);
+      if(m&&/^(?:美(?:元|金|分)|英镑|欧元|港(?:元|币)|日(?:元|币)|韩元|新台币|台币|澳元|加元|分(?:钱)?|角(?:钱)?|毛(?:钱)?|(?:USD|GBP|EUR|JPY|HKD|TWD|CAD|AUD|KRW)\b|[$€£])/i.test(s.slice(m.index+m[0].length))){
+        unknown=true;continue;
+      }
+      if(m&&/^(?:个?(?:字|行|项|条|人|组|份|token|小时|分钟|文件|表格|任务)|轮|次|页|天|秒)/i.test(s.slice(m.index+m[0].length)))continue;
       if(m&&/预算|费|成本|上限|最多|限额|控制在|不超过|不能超过|不得超过|花费|开销|金额|≤/.test(m[0])){
         if(m[1]==='零'||Number(m[1])===0)max=0;
         else if(!/^\d{1,6}(?:\.\d{1,2})?$/.test(m[1]))unknown=true;
@@ -39,7 +82,7 @@ const DeliveryIntent=(()=>{
   }
   function feeGuard(input,feeFen){
     const rule=spending(input);
-    if(rule.unknown)return {message:'没有读懂文字里的 AI 费用上限。请用数字明确金额并核对设置，尚未发送。'};
+    if(rule.unknown)return {message:'没有读懂文字里的 AI 费用上限。请用数字和人民币元明确金额并核对设置，尚未发送。'};
     if(rule.max!=null&&(feeFen==null||feeFen>rule.max))return {...rule,message:'需求限制 AI 费用最多 '+rule.max/100+' 元，当前设置'+(feeFen==null?'未设上限':'为 '+feeFen/100+' 元')+'。请先核对，尚未发送。'};
     return null;
   }
@@ -207,6 +250,6 @@ const DeliveryIntent=(()=>{
     const count=['xlsx','csv','tsv','json'].reduce((n,k)=>n+(auto.types.includes(k)?(auto.counts[k]||1):0),0);
     return count>1&&/预算|经费|报价|费用|支出|成本/.test(text)&&!/(?:名单|报名|花名册|人员表|座位|分组表)/.test(text);
   }
-  return {office,outputs,list,adjusted,inferred,spending,feeGuard,overlaps,groupKey,moneyModes,askBudget};
+  return {office,outputs,list,adjusted,inferred,rounds,roundWarning,spending,feeGuard,overlaps,groupKey,moneyModes,askBudget};
 })();
 if(typeof module!=='undefined')module.exports=DeliveryIntent;

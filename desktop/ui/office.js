@@ -45,7 +45,7 @@ function fileReader({pick,modal,epoch,save,refreshFiles}){
       (impact.documents.length?'<p>请对照以下验收原稿检查金额、单价和人均费用。手改的文件请另行核对。</p>':'')+
       impact.documents.map(doc=>'<div class="impact-excerpt"><strong>'+esc(doc.name)+'</strong>'+
         (doc.hits.length?doc.hits.map(x=>'<p>原稿第 '+x.line+' 行　'+esc(x.text)+'</p>').join(''):'<p>没有可靠定位到旧金额。请检查摘要、分项和合计。</p>')+'</div>').join('')+
-      (impact.digest?'<p>只用原表和改过的数量、单价重建一份 Excel，使用原稿样式。保留原文件和修改稿，不改文稿，不调用 AI。</p>'+
+      (impact.digest?'<p><strong>新表使用系统原稿样式。</strong>只带入你改过的数量、单价，不保留手改的字体、颜色、列宽或批注。原文件和手改稿都保留，不改文稿，不调用 AI。</p>'+
         '<div id="calc-action" data-digest="'+esc(impact.digest)+'">'+button('team-viewCalc','另存复算草稿','archive','slim')+'</div>':'')+
       '<small>如需 AI 重写文稿，可另建一版。开始前请核对接收人、轮数和费用上限。</small></section>';
   }
@@ -80,7 +80,7 @@ function fileReader({pick,modal,epoch,save,refreshFiles}){
       try{
         const saved=await window.relay.team('saveCalculation',{...fields,digest:action.dataset.digest});
         if(saved&&$('file-review')===el){
-          action.textContent='已另存并读回复算草稿　'+saved.filename+'。其他文件未改动。';
+          action.textContent='已另存并读回复算草稿　'+saved.filename+'。使用系统原稿样式，手改格式仍保留在修改稿中。';
           action.setAttribute('role','status');
         }
       }finally{delete action.dataset.saving;}

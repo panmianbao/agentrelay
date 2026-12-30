@@ -102,7 +102,7 @@ class Team extends EventEmitter{
     if(ctx&&Array.isArray(data.tasks))ctx.completed(data.tasks);
     const channels=data.auto?.channels||this.pickup.channels?.status();
     const projects=ctx?[...ctx.jobs.values()].sort((a,b)=>b.updated.localeCompare(a.updated)).map(job=>overview&&job.id!==project?overview(job):({
-      ...(overview&&[job.root,...job.steps].some(s=>s.passes>0)?{proof:ctx.evidence(job.id)}:{}),...summary(job),proPending:proConsent.required(job),usage:usage(job,channels),adjusted:!!job.initialPlan,supplements:ctx.supplements(job),
+      ...(overview&&[job.root,...job.steps].some(s=>s.passes>0)?{proof:ctx.evidence(job.id)}:{}),...summary(job),proPending:proConsent.required(job),uncappedNeeded:proConsent.pending(job),usage:usage(job,channels),adjusted:!!job.initialPlan,supplements:ctx.supplements(job),
       location:job.stage==='done'||job.root.phase==='verified'?ctx.dest.folder(job,this.output):undefined
     })):[];
     return {...data,team:{projects,summaryCount:ctx?.prefs?.digests?.length||0,busy:this.active?.job.id,channels:data.auto?.channels,problem:!ctx||ctx.broken?messages.storage:
@@ -266,7 +266,7 @@ class Team extends EventEmitter{
       let job,applyAnswers;
       if(creating){
         job=prepareProject(ctx,fields,options);
-        proConsent.authorize(job,fields.confirmPro===true,{reset:true});
+        proConsent.confirm(job,fields,{reset:true});
         if(job.mode!=='direct')ctx.preferences(options);
         if(action==='enqueue'){
           ctx.jobs.set(job.id,job);
@@ -280,7 +280,9 @@ class Team extends EventEmitter{
         }
         if(fields.resumeAt&&fields.resumeAt!==job.updated)throw Error('项目设置已变化，请重新确认。');
         applyAnswers=questions.answers(job,fields);
-        const conflict=require('./fees.cjs').feeConflict(job,[fields.answer,...Object.values(fields.answers||{})]);
+        const replies=[fields.answer,...Object.values(fields.answers||{})];
+        require('./rounds.cjs').checkReply(job,replies,fields.extend);
+        const conflict=require('./fees.cjs').feeConflict(job,replies);
         if(conflict)throw Error(conflict.message);
         if(fields.extend!==undefined){
           const {from,to,updated}=fields.extend||{},remaining=usage(job,this.pickup.channels?.status());
@@ -289,17 +291,18 @@ class Team extends EventEmitter{
             throw Error('可用轮数或项目已变化，请核对后再继续。');
           const apply=applyAnswers;
           applyAnswers=()=>{
-            apply();job.limit=to;
+            apply();job.limit=to;require('./rounds.cjs').reviewed(job);
             job.events.push({ts:now(),slot:0,text:'已确认项目上限从 '+from+' 轮增加至 '+to+' 轮，金额上限和工具授权保持不变。'});
           };
         }
-        proConsent.authorize(job,fields.confirmPro===true);
+        proConsent.confirm(job,fields);
       }
       try{
         this.pickup.channels?.reserveProject(job.id,stamps);
         if(creating)ctx.jobs.set(job.id,job);
         else{
           applyAnswers();
+          require('./rounds.cjs').apply(job,{running:true});
           delete job.budgetHold;delete job.hold;
           if(fields.shorten===true)job.shorten=true;
           job.stage=job.plan?'working':'planning';
@@ -340,6 +343,7 @@ class Team extends EventEmitter{
       guard();job.stage=stage;job.message=message;save();
     };
     const invoke=opts=>{
+      require('./rounds.cjs').apply(job,{running:true});
       require('./money-rules.cjs').verifyLimits(job);
       if(run.localOnly)throw Object.assign(Error('changed'),{pause:'要求已有新变化，本次只做本机检查。请确认后再继续。'});
       return this.invoke(run,opts,guard,save);
@@ -373,6 +377,7 @@ class Team extends EventEmitter{
     guard();
     if(job.limit!=null&&usage(job).used>=job.limit)
       throw Object.assign(Error('budget'),{pause:'已达到本项目轮数上限。请核对用量后再继续。'});
+    proConsent.guardCost(job,driver);
     const mode=p.channels?.get?.(driver)?.mode;
     const policy=allocation({job,task,driver,role,slot,round,contextSize,mode});
     p.reserved.add(driver);

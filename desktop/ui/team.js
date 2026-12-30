@@ -259,11 +259,17 @@ function createTeamBoard({modal,current,events,visible,sync,toast,problem,curren
     else if(files.length)parts.push('将核对　'+files.join('、'));
     const config=daily.config(options);
     quote(config,text);
+    const rule=DeliveryIntent.rounds(text);
+    if(rule.unknown)parts.unshift(DeliveryIntent.roundWarning);
+    else if(rule.max!=null){
+      config.limit=Math.min(config.limit,rule.max);
+      parts.unshift('需求最多 '+rule.max+' 轮，按需求与设置中较低的上限执行，实际最多 '+config.limit+' 轮。');
+    }
     const caution=DeliveryIntent.feeGuard(text,config.feeFen);
     if(caution)parts.unshift(caution.message);
     if(!config.direct&&config.limit>0&&config.limit<7)parts.push('完整协作至少 7 轮。可以只生成分工计划，或调整上限。');
     box.hidden=!parts.length;
-    box.classList.toggle('warning',!!caution||!!office.choices.length||!config.direct&&config.limit<7);
+    box.classList.toggle('warning',rule.unknown||!!caution||!!office.choices.length||!config.direct&&config.limit<7);
     if(state.ignoredFiles?.length)parts.push('已调整自动识别项，手动填写的交付要求仍有效。');
     box.hidden=!parts.length&&!inferred.length;
     box.innerHTML=(sources.length?'<span>输入资料　'+esc(sources.join('、'))+'</span><br>':'')+esc(parts.join('　'))+
@@ -388,7 +394,11 @@ function createTeamBoard({modal,current,events,visible,sync,toast,problem,curren
         [['仅按当前设置执行',()=>act(key,'',{...agreed,skipRoles:true})],['应用分工',confirmRoles]]);
       return true;
     }
-    const guard=DeliveryIntent.feeGuard(daily.carryText(brief),submit.feeFen);
+    const text=daily.carryText(brief);
+    const rule=DeliveryIntent.rounds(text);
+    if(rule.unknown)throw Error(DeliveryIntent.roundWarning);
+    if(rule.max!=null)submit.limit=Math.min(submit.limit,rule.max);
+    const guard=DeliveryIntent.feeGuard(text,submit.feeFen);
     if(guard){
       promptChoice('先确认 AI 费用上限','<p>'+esc(guard.message)+'</p><p>套餐内仍会占用额度。0 元会拦住可能扣余额或无法估价的连接。文字不会开启付费权限。</p>',[
         ['仅存草稿',()=>act('team-draft')],['核对设置',()=>daily.act('fees')],
@@ -446,19 +456,39 @@ function createTeamBoard({modal,current,events,visible,sync,toast,problem,curren
     if(submit.mode!=='direct'&&submit.limit<7&&!agreed.planOnly){
       promptChoice('要先看分工计划吗？',
         '<p>当前最多 '+submit.limit+' 轮。完整协作至少要 7 轮，包含拆分、两项执行与检查、整合和总验收。实际分工较多或返工时还会增加。</p>'+
-        '<p>只做计划会请求负责人 1 次，可能使用额度。生成计划后暂停，不下发任务。选择「返回修改」还可以改用「直接做」。</p>',
+        '<p>只做计划会请求负责人 1 次，可能使用额度。生成计划后暂停，不下发任务。'+
+        (rule.max!=null&&rule.max<7?'要增加轮数，请同时修改需求里的限制。':'')+
+        (submit.assignment?'改为直接做前，请先解除点名分工。':'改为直接做只会切换模式，核对后再开始。')+'</p>',
         [['存为草稿',()=>act('team-draft')],['只做计划 · 1 轮',()=>next({planOnly:true})],
-          ['调整轮数',()=>{$('project-limit').focus();$('project-limit').select();}]]);
+          ...(!submit.assignment?[['改为直接做',()=>daily.act('mode','direct')]]:[]),
+          ['调整轮数',()=>{
+            if(rule.max!=null&&rule.max<7){$('team-brief').focus();return;}
+            expanded=true;showOptions();$('project-limit').focus();$('project-limit').select();
+          }]]);
       return true;
     }
-    const stopped=ProjectCosts.affected(submit,source().channels);
+    const scoped={...submit,planOnly:!!agreed.planOnly};
+    const stopped=ProjectCosts.affected(scoped.planOnly?{...scoped,members:[scoped.leader]}:scoped,source().channels);
     if(stopped.length&&agreed.costScope!==stopped.join('|')){
       promptChoice('这些成员会在发送前暂停',
         '<p><b>'+esc(stopped.join('、'))+'</b></p><p>受当前金额上限限制，这些成员不能发出请求。其他成员仍可能先工作并消耗额度。你可以返回修改成员或上限。</p>',
         [['保留上限并继续',()=>next({costScope:stopped.join('|')})]]);
       return true;
     }
-    const pro=ModelScope.proStages({...submit,planOnly:agreed.planOnly});
+    const pro=ModelScope.proStages(scoped),unbounded=ModelScope.uncapped(scoped);
+    if(unbounded.length&&!agreed.confirmUncapped){
+      const when=key==='team-enqueue'?'排队':'开始';
+      promptChoice('本项目未设 AI 费用上限',
+        '<p><b>'+esc(unbounded.map(label).join('、'))+'</b> 可能扣费，项目最多 '+submit.limit+' 轮。轮数不能限定金额。'+
+        (scoped.planOnly?'这次只请求负责人 1 轮，生成计划后暂停。':'')+'</p>'+
+        (pro.length?'<p>同时确认在'+esc(ModelScope.caption(pro))+'使用单价较高的 V4 Pro。</p>':'')+
+        '<p>确认只对本项目当前授权有效。设为 0 元会阻止可能扣余额或无法估价的请求，修改后不会自动开始。</p>',
+        [['确认不设金额上限'+(pro.length?'并使用 Pro':'')+'并'+when,()=>next({confirmUncapped:true,confirmPro:!!pro.length})],
+          ['按 0 元限制',()=>{daily.restrict(0);previewRequest();toast('已设 0 元。请核对参与者后再开始。');}],
+          ['设置费用上限',()=>daily.act('fees')]]);
+      return true;
+    }
+    if(unbounded.length&&agreed.confirmUncapped)submit.confirmUncapped=true;
     if(pro.length&&!submit.confirmPro&&!agreed.confirmPro){
       promptChoice('当前分工会用到 V4 Pro',
         '<p>当前选择可能在'+esc(ModelScope.caption(pro))+'使用单价较高的 V4 Pro。'+
@@ -606,7 +636,8 @@ function createTeamBoard({modal,current,events,visible,sync,toast,problem,curren
   function confirmResume(j,key,agreed){
     const {more,pro}=resumeOptions(j);
     const stopped=ProjectCosts.affected(j,source().channels);
-    if(!more&&!pro.length&&!stopped.length)return false;
+    const unbounded=more?ModelScope.uncapped(j):j.uncappedNeeded||[];
+    if(!more&&!pro.length&&!stopped.length&&!unbounded.length)return false;
     if(agreed.resumeAt){
       if(agreed.resumeAt!==j.updated)throw Error('项目进度或设置已变化，请重新确认。');
       return false;
@@ -614,14 +645,17 @@ function createTeamBoard({modal,current,events,visible,sync,toast,problem,curren
     const to=j.limit+more;
     const still=j.feeFen==null?'本项目未设总金额上限':'AI 费用上限仍为 '+(j.feeFen/100).toFixed(2)+' 元';
     const id=j.id,update=j.updated;
-    promptChoice(more?'确认调整后继续':'确认当前使用的模型',
+    promptChoice(unbounded.length?'本项目未设 AI 费用上限':more?'确认调整后继续':'确认当前使用的模型',
+      (unbounded.length?'<p><b>'+esc(unbounded.map(label).join('、'))+'</b> 可能扣费。本项目最多 '+to+' 轮，轮数不能限定金额。可返回设置 0 元或其他金额上限。</p>':'')+
       (more?'<p>还需至少 '+more+' 轮。将项目最多轮数从 <b>'+j.limit+'</b> 调整为 <b>'+to+'</b>，仅增加所需轮数。</p>':'')+
       (pro.length?'<p>这次分工可能在'+esc(ModelScope.caption(pro))+'使用单价较高的 V4 Pro，确认后才会调用。</p>':'')+
       (stopped.length?'<p>当前金额限制会让 '+esc(stopped.join('、'))+' 在发送前暂停。其他成员仍可能先使用额度。</p>':'')+
       '<p>'+still+'。不会自动增加金额或工具授权，继续会消耗相应额度。</p>'+
       (qList(j).length?'<small>返回修改会保留正在填写的答案，不会发送。</small>':''),
-      [[more?'确认增加 '+more+' 轮并继续':pro.length?'确认使用 Pro 并继续':'保留上限并继续',()=>
-        act(key,id,{resumeAt:update,confirmPro:!!pro.length,extend:more?{from:j.limit,to,updated:update}:undefined})]]);
+      [...(unbounded.length?[['设置费用上限',()=>daily.act('limit',j.id)]]:[]),
+        [unbounded.length?'确认不设金额上限'+(more?'并增加 '+more+' 轮':'')+'并继续':
+          more?'确认增加 '+more+' 轮并继续':pro.length?'确认使用 Pro 并继续':'保留上限并继续',()=>
+          act(key,id,{resumeAt:update,confirmPro:!!pro.length,confirmUncapped:!!unbounded.length,extend:more?{from:j.limit,to,updated:update}:undefined})]]);
     return true;
   }
   function fileState(j){
@@ -952,7 +986,7 @@ function createTeamBoard({modal,current,events,visible,sync,toast,problem,curren
         'team-owners':{owners:[...document.querySelectorAll('[data-owner]')].map(e=>e.value)}};
       const result=creating?await window.relay.team(key.slice(5),{...submit,brief,requirements}):
         Object.hasOwn(adjust,key)?await window.relay.team('adjust',{id,...adjust[key]}):
-        await window.relay.team(key==='team-shorten'?'resume':key.slice(5),{id,answers,confirmPro:!!agreed.confirmPro,extend:agreed.extend,resumeAt:agreed.resumeAt,shorten:key==='team-shorten'});
+        await window.relay.team(key==='team-shorten'?'resume':key.slice(5),{id,answers,confirmPro:!!agreed.confirmPro,confirmUncapped:!!agreed.confirmUncapped,extend:agreed.extend,resumeAt:agreed.resumeAt,shorten:key==='team-shorten'});
       if(mark!==epoch||!result)return;
       selected=result.id;newProject=false;
       if(creating){
