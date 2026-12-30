@@ -26,12 +26,37 @@ function fileReader({pick,modal,epoch,save,refreshFiles}){
     }).join('')+'</article>';
   }
   const show=v=>v===undefined?'<em>无此项</em>':v===''?'<em>空白</em>':esc(v);
+  function spreadsheetNotes(d){
+    const f=d.formulas,impact=d.impact;
+    if(!f)return '';
+    const messages={lost:'原公式已移除，可能失去联动',added:'新增公式',changed:'公式或引用范围有变化'};
+    const detail='<p class="file-note">'+esc(f.coverage)+'</p>'+
+      (f.partial?'<p class="caution">'+esc(f.warning)+'</p>':!f.count?'<p>可见单元格的公式未变化。</p>':
+       '<div class="check-notes"><b>公式变化 '+f.count+' 处 · 移除 '+f.lost+' · 更改 '+f.changed+' · 新增 '+f.added+'</b>'+
+       '<p>数值相同也可能失去自动计算能力。未运行表内公式。</p>'+
+       f.changes.map(x=>'<p>'+esc(x.place+'　'+messages[x.kind]+(x.from||x.to?'（'+(x.from||'单格')+' → '+(x.to||'单格')+'）':''))+'</p>').join('')+
+       (f.count>f.changes.length?'<p>只列出前 '+f.changes.length+' 处。</p>':'')+'</div>');
+    if(!impact)return detail;
+    return detail+'<section class="impact-note"><b>哪些内容可能需要同步</b>'+
+      (impact.why?'<p>'+esc(impact.why)+'</p>':'')+
+      (impact.totalLine?'<p><strong>'+esc(impact.totalLine)+'</strong></p>'+impact.lines.map(s=>'<p>'+esc(s)+'</p>').join('')+
+        (impact.count>impact.lines.length?'<p>仅列前 '+impact.lines.length+' 行，合计已计入全部明细。</p>':''):'')+
+      (impact.warning?'<p class="caution">'+esc(impact.warning)+'</p>':'')+
+      (impact.documents.length?'<p>请对照以下验收原稿检查金额、单价和人均费用。手改的文件请另行核对。</p>':'')+
+      impact.documents.map(doc=>'<div class="impact-excerpt"><strong>'+esc(doc.name)+'</strong>'+
+        (doc.hits.length?doc.hits.map(x=>'<p>原稿第 '+x.line+' 行　'+esc(x.text)+'</p>').join(''):'<p>没有可靠定位到旧金额。请检查摘要、分项和合计。</p>')+'</div>').join('')+
+      (impact.digest?'<p>只用原表和改过的数量、单价重建一份 Excel，使用原稿样式。保留原文件和修改稿，不改文稿，不调用 AI。</p>'+
+        '<div id="calc-action" data-digest="'+esc(impact.digest)+'">'+button('team-viewCalc','另存复算草稿','archive','slim')+'</div>':'')+
+      '<small>如需 AI 重写文稿，可另建一版。开始前请核对接收人、轮数和费用上限。</small></section>';
+  }
   function changes(res){
     const d=res.diff,old=res.mode==='parent';
     if(!d)return '<p class="caution">未找到同名原稿，请选择上版要对照的文件。</p>';
     if(d.after)return '<p>文件校验值已变化，未解析手改 PDF 内容。</p>';
-    if(!d.count)return '<p>没有发现可比较的文字或数据变化。排版和文件属性仍可能不同。</p>';
-    return '<p>按'+(d.tabular?'单元格位置':'行号')+'对照，共有 '+d.count+' 处不同。'+
+    const more=spreadsheetNotes(d)+(d.uncached?'<p class="file-note">'+d.uncached+' 个公式没有保存结果，未计入数值变化。</p>':'');
+    if(!d.count&&d.uncached)return more+'<p>其余可读数值没有变化。</p>';
+    if(!d.count)return more+(d.formulas?.count?'<p>显示数值没有变化。</p>':'<p>没有发现可比较的文字或数据变化。排版和文件属性仍可能不同。</p>');
+    return more+'<p>按'+(d.tabular?'单元格位置':'行号')+'对照，共有 '+d.count+' 处不同。'+
       (d.deltas.length<d.count?'这里只列出前 '+d.deltas.length+' 处。':'')+'增删整行后，后面的内容也可能移动。</p>'+
       '<div class="review-grid" tabindex="0" role="region" aria-label="修改对照"><table class="differences"><thead><tr><th>位置</th><th>'+
       (old?'第 '+res.prior+' 版':'验收原稿')+'</th><th>'+(old?'第 '+res.number+' 版':'我的修改')+'</th></tr></thead><tbody>'+
@@ -48,6 +73,19 @@ function fileReader({pick,modal,epoch,save,refreshFiles}){
     const mode=direct?'verified':key==='team-viewMode'?value:el.dataset.mode;
     const fields={id:j.id,index,updated:j.updated,mode,copy};
     if(!direct&&$('file-prior'))fields.previous=Number($('file-prior').value);
+    if(key==='team-viewCalc'){
+      const action=$('calc-action');
+      if(!action||action.dataset.saving||mode!=='disk'||copy!==Number(el.dataset.copy))throw Error('请重新查看这份文件的修改。');
+      action.dataset.saving='1';
+      try{
+        const saved=await window.relay.team('saveCalculation',{...fields,digest:action.dataset.digest});
+        if(saved&&$('file-review')===el){
+          action.textContent='已另存并读回复算草稿　'+saved.filename+'。其他文件未改动。';
+          action.setAttribute('role','status');
+        }
+      }finally{delete action.dataset.saving;}
+      return;
+    }
     if(key==='team-viewFolder')return window.relay.team('browseFolder',fields);
     if(key==='team-viewSave'){$('modal').close();return save(j.id);}
     const current=++ticket,stamp=epoch();
@@ -62,7 +100,7 @@ function fileReader({pick,modal,epoch,save,refreshFiles}){
       (res.added.length?'<p>新增　'+res.added.map(esc).join('、')+'</p>':'')+(res.removed.length?'<p>上版有、本版未交付　'+res.removed.map(esc).join('、')+'</p>':''):'';
     const copies=res.copies.length?'<div class="review-controls"><label>要核对的本机位置<select id="file-copy"><option value="-1">最近保存</option>'+
       res.copies.map((t,i)=>'<option value="'+i+'"'+(res.copy===i?' selected':'')+'>之前保存　'+esc(time(t,'long'))+'</option>').join('')+'</select></label>'+option('verified','检查这一份')+'</div>':'';
-    modal(res.name,'<div id="file-review" data-id="'+esc(j.id)+'" data-updated="'+esc(j.updated)+'" data-index="'+index+'" data-mode="'+esc(mode)+'">'+
+    modal(res.name,'<div id="file-review" data-id="'+esc(j.id)+'" data-updated="'+esc(j.updated)+'" data-index="'+index+'" data-copy="'+res.copy+'" data-mode="'+esc(mode)+'">'+
       '<div class="buttons">'+option('verified','验收原稿')+(parents?option('parent','对比上一版'):'')+
       (['intact','changed'].includes(res.state)?option('disk','查看我的修改'):'')+'</div>'+
       copies+'<p class="file-status">第 '+res.number+' 版　'+esc(states[res.state])+'</p>'+

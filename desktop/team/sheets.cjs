@@ -39,7 +39,8 @@ function workbook(bytes){
 function readSheet(xml,shared,view){
   const hiddenCols=new Set(),rows=[],sourceRows=[],used=new Set();
   let row,cell,rowId=0,col=-1,skip=false,hiddenRows=0,formulas=0,cells=0,expanded=0,dates=false;
-  const masks=[];
+  const masks=[],signatures=new Map();
+  let incomplete=false,errors=false;
   scan(xml,{
     open(n,a,stack){
       if(n==='sheetFormatPr'&&hidden(a.zeroHeight))error('该表默认隐藏行。请只将需要的可见区域复制为普通工作表后再导入。');
@@ -62,13 +63,36 @@ function readSheet(xml,shared,view){
         col=k;if(skip||hiddenCols.has(k))return;
         cell={type:a.t||'n',raw:'',formula:false,style:a.s};
       }
-      if(cell&&n==='f')cell.formula=true;
+      if(cell&&n==='f'){
+        if(cell.formula||stack.at(-1)!=='c')incomplete=true;
+        cell.formula=true;
+        if(view){
+          cell.expression='';
+          cell.kind=a.t||'normal';
+          cell.group=a.si||'';
+          cell.range=/^\$?[A-Z]{1,3}\$?\d{1,7}(?::\$?[A-Z]{1,3}\$?\d{1,7})?$/.test(a.ref||'')?a.ref:'';
+          if(a.ref&&!cell.range||!['normal','array','shared','dataTable'].includes(cell.kind))incomplete=true;
+        }
+      }
     },
     text(s,stack){
+      if(view&&cell?.formula&&stack.at(-1)==='f'){
+        if(cell.expression.length+s.length>32767)incomplete=true;
+        else cell.expression+=s;
+      }
       if(cell&&(stack.at(-1)==='v'||(stack.at(-1)==='t'&&stack.includes('is')&&!stack.includes('rPh'))))cell.raw+=s;
     },
     close(n){
       if(n==='c'&&cell){
+        if(view&&cell.formula){
+          if(!cell.expression.trim()&&!['shared','dataTable'].includes(cell.kind))incomplete=true;
+          const hash=require('node:crypto').createHash('sha256').update(JSON.stringify([cell.kind,cell.group,cell.range,cell.expression])).digest('hex');
+          // Never expose or evaluate formulas, hyperlinks or external references.
+          // Display only an A1 range from a simple SUM, never arbitrary formula text.
+          const simple=/\bSUM\(\s*(\$?[A-Z]{1,3}\$?\d{1,7}:\$?[A-Z]{1,3}\$?\d{1,7})\s*\)/i.exec(cell.expression);
+          signatures.set(column(col)+rowId,{hash,range:cell.range||simple?.[1]||'',uncached:!cell.raw});
+        }
+        if(cell.type==='e')errors=true;
         let {type,raw,formula,style}=cell;cell=null;
         const blocked=formula||type==='e';
         if(type==='s'&&!blocked){
@@ -101,7 +125,7 @@ function readSheet(xml,shared,view){
   if(hiddenRows||hiddenCols.size)warnings.push('已排除隐藏行和隐藏列。');
   if(formulas)warnings.push(view?'公式显示文件中保存的结果，未重新计算，可能已过期。':'公式和错误值不能发送。请取消对应行列，或复制并粘贴为数值后再导入。');
   if(dates&&!view)warnings.push('数字使用单元格原值。日期、带前导零的编号请先改为文本，再核对预览。');
-  if(view)return {values,sourceRows,fields,warnings};
+  if(view)return {values,sourceRows,fields,warnings,signatures,incomplete:incomplete||!!hiddenRows||!!hiddenCols.size,errors};
   const columns=values.shift().map(x=>x.trim()),mask=masks.shift();
   if(!values.length||columns.some((x,i)=>!x||x.length>128||mask[i])||new Set(columns).size!==columns.length)
     error('请用第一行非空数据作表头，每列填写唯一的普通名称，下方至少有一行数据。可换另一张工作表。');

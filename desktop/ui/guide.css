@@ -30,6 +30,15 @@
 .team-create .requirements summary{cursor:pointer;color:var(--soft);font-weight:500}
 .requirements[open]{display:grid;gap:12px}
 .requirements[open] summary{color:var(--accent)}
+.file-requirement{min-width:0;border:1px solid var(--line,#d4dfdf);border-radius:10px;padding:10px 14px;margin:12px 0}
+.file-requirement legend{font-weight:650;color:var(--accent);overflow-wrap:anywhere;max-width:100%}
+.file-requirement label{display:grid;gap:6px;margin:8px 0}
+#rule-note{overflow-wrap:anywhere}
+#summary-wrap[hidden]{display:none}
+.impact-note{padding:14px;border-radius:12px;margin-block:12px;line-height:1.6;background:var(--pale,#edf6f3);overflow-wrap:anywhere}
+.impact-note p{margin-block:6px}
+.impact-excerpt{padding:8px 12px;border-left:3px solid var(--accent);margin-block:8px}
+.impact-note small{display:block;margin-top:8px}
 .review-alert,.allowance-alert,.checked-files.warn{background:#fff3df;color:#7b4b21;font-size:13.5px;padding:11px 14px;border-radius:10px}
 #team-advanced{display:grid;grid-template-columns:minmax(0,1fr);gap:11px;border-top:1px solid var(--line);padding-top:12px}
 #team-advanced .buttons,.manual-access{flex-wrap:wrap}

@@ -108,4 +108,4 @@ function spreadsheet(name,text){
     'xl/worksheets/sheet1.xml':sheet,'xl/styles.xml':styles
   });
 }
-module.exports={planGrid,formatTable,spreadsheet};
+module.exports={planGrid,formatTable,spreadsheet,extended};

@@ -82,59 +82,64 @@ function printedTotals(source){
   }
   return totals;
 }
-// Restrict automatic head-count/game checks to explicit event language.
-// Do not interpret team sizes, meals, insurance lines or seat counts as totals.
-function eventChecks(text,docs,check,note){
-  if(!/(?:团建|联欢|游园|活动策划|组织活动)/.test(text))return;
-  const normalized=plain(text);
-  const sizes=[...normalized.matchAll(/(?:暂定|共计|共|人数(?:为|是)?|面向|预计|按|组织|安排)?\s*(\d{1,5})\s*人(?:参加|出席|参与|团建|的团建|活动|[，,。；;、]|$)/g)]
-    .filter(m=>!/(?:组|队|每轮|每场|男|女|员工|家属|志愿者|工作人员)\s*(?:各|每|有|为)?$/.test(normalized.slice(Math.max(0,m.index-9),m.index)));
-  const target=Number(sizes.at(-1)?.[1]);
-  const rounds=[...normalized.matchAll(/(?:起码|至少|不少于|最少|不低于|安排|需要)?\s*(\d{1,2})\s*轮\s*(?:小)?游戏/g)].at(-1);
-  const exact=rounds&&!/起码|至少|不少于|最少|不低于/.test(rounds[0]);
-  if(target){
-    const bad=docs.find(d=>{
-      const body=plain(d.body);
-      return [...body.matchAll(/(?<!\d)(\d{1,5})\s*人(?:的?(?:团建|活动|参加|参与|出席)|分成\d+队)|(?:活动人数|团建人数|参与人数|总人数)\s*[:为是]?\s*(\d{1,5})\s*人/g)].some(m=>
-        Number(m[1]||m[2])!==target&&!/(?:组|队|每轮|每场|每次|各有|男|女|其中|选出|抽出|派出|挑选|轮流|至少|至多|最多|不超过)\s*(?:各|每|有|为)?$/.test(body.slice(Math.max(0,m.index-10),m.index)));
-    });
-    if(bad)check('活动人数',false,bad.name+' 的活动人数与要求的 '+target+' 人不一致');
-  }
-  if(rounds){
-    const value=+rounds[1];
-    const bad=docs.find(d=>{
-      const body=plain(d.body);
-      return [...body.matchAll(/(?<![\d第])(\d{1,2})\s*轮\s*(?:小)?游戏|(?:只|仅|共计?|总共)\s*(?:安排|有)?\s*(\d{1,2})\s*个\s*(?:小)?游戏/g)].some(m=>{
-        const n=Number(m[1]||m[2]);
-        if(/(?:第|每人|每队|每组|增加|加赛|补充|另有|备用|剩余)\s*$/.test(body.slice(Math.max(0,m.index-8),m.index)))return false;
-        return m[2]||!exact?n<value:n!==value;
-      });
-    });
-    if(bad)check('游戏轮数',false,bad.name+' 的游戏轮数不符合要求，请按'+(exact?'':'至少')+value+' 轮安排');
-  }
-  if(target||rounds)note('请确认实际参加人数、游戏内容与场地安排。程序只能对照明确写出的数字。');
-}
 function audit(job,tables,sources,product,check,note){
-  const request=[job.brief,...(job.changes||[]).map(x=>x.text)].join('\n');
+  const request=money.entries(job).map(x=>x.text).join('\n');
   const limits=money.rules(job),target=limits.total;
   for(const r of limits.unknown)check('核对'+r.name+'上限',false,r.source+'的“'+r.phrase+'”未能识别。请用明确的人民币数字补充'+r.name+'，例如总预算不超过 10000 元。');
   const docs=[...sources.filter(f=>['md','txt','html','pdf','docx'].includes(f.ext)),{name:'成果摘要',body:product.summary},{name:'交付正文',body:product.document}];
-  eventChecks(request,docs,check,note);
-  const sheets=tables.map(t=>examine(t,check,note)).filter(Boolean);
-  for(const part of limits.parts){
-    const items=money.itemsFor(sheets,tables,part.name);
-    if(!items.length){
-      note('未找到可单独核算的'+part.name+'，请确认'+part.source+'上限 '+fmt(part.value)+'。');
-      continue;
+  require('./people.cjs').audit(request,tables,docs,check,note);
+  const uncertain=[];
+  const sheets=tables.map(t=>examine(t,check,msg=>{uncertain.push(t.name);note(msg);})).filter(Boolean);
+  function checkParts(chosen,scope=''){
+    for(const part of limits.parts){
+      const items=money.itemsFor(chosen,tables,part.name);
+      if(!items.length){
+        note(scope+'未找到可单独核算的'+part.name+'，请确认'+part.source+'上限 '+fmt(part.value)+'。');
+        continue;
+      }
+      const sum=items.reduce((n,x)=>n+fen(x.amount),0);
+      if(!Number.isSafeInteger(sum)){note(scope+part.name+'合计超出可安全计算的范围，请人工核对。');continue;}
+      check(scope+part.name+'合计 '+fmt(sum)+'，'+part.source+'上限 '+fmt(part.value),sum<=part.value,
+        scope+part.name+'合计 '+fmt(sum)+'，超过上限 '+fmt(part.value)+'，超出 '+diff(sum,part.value)+'（'+part.source+'）。请调整'+part.name+'明细');
     }
-    const sum=items.reduce((n,x)=>n+fen(x.amount),0);
-    check(part.name+'合计 '+fmt(sum)+'，'+part.source+'上限 '+fmt(part.value),sum<=part.value,
-      part.name+'合计 '+fmt(sum)+'，超过上限 '+fmt(part.value)+'，超出 '+diff(sum,part.value)+'（'+part.source+'）。请调整'+part.name+'明细');
+  }
+  const {mode,summaryName}=require('./file-rules.cjs').relation(job);
+  let sheet=sheets[0];
+  if(uncertain.length){
+    note('待确认 · '+uncertain.join('、')+' 未计入。'+(sheets.length?'已单独复算 '+sheets.map(s=>s.name).join('、')+'。':'')+'未核对跨表金额及总上限。');
+    return;
+  }
+  if(mode==='summary'&&sheets.length<2){
+    note('待确认 · 一总多明细需要一份汇总表和至少一份明细表，暂未核对跨表金额。');return;
   }
   if(sheets.length>1){
-    note('有多份金额表，已分别复算。请确认表与表的关系及总预算。');return;
-  }
-  const sheet=sheets[0];
+    if(!mode){
+      note('待确认 · 有多份金额表，仅分别复算。请确认是共同计入、互为备选还是一总多明细，尚未核对跨表金额及上限。');return;
+    }
+    if(mode==='alternative'){
+      for(const s of sheets){
+        checkParts([s],s.name+' · ');
+        if(target?.hard)check(s.name+' · 方案单独核对上限 '+fmt(target.value),s.sum<=target.value,
+          s.name+' 合计 '+fmt(s.sum)+'，高于上限 '+fmt(target.value)+'，超出 '+diff(s.sum,target.value));
+        else if(target)note(s.name+' 作为备选，合计 '+fmt(s.sum)+'，请对照目标 '+fmt(target.value)+'。');
+      }
+      note('各方案互为备选，未相加。请核对正文中的金额对应哪一份方案。');return;
+    }
+    const candidates=sheets.filter(s=>summaryName?s.name===summaryName:/汇总|总表|总预算|总清单/.test(s.name));
+    if(mode==='summary'&&candidates.length!==1){
+      note('待确认 · 无法唯一识别汇总表，未合并金额。请指定汇总文件名并核对明细。');return;
+    }
+    const main=mode==='summary'?candidates[0]:null;
+    const detail=sheets.filter(s=>s!==main);
+    const sum=detail.reduce((n,s)=>n+s.sum,0);
+    if(!Number.isSafeInteger(sum)){note('跨表合计金额过大，请人工核对。');return;}
+    const breakdown=detail.map(s=>s.name+' '+fmt(s.sum)).join(' ＋ ');
+    if(main)check(main.name+' 与 '+detail.length+' 份明细相符，汇总表不重复计入',sum===main.sum,
+      main.name+' 合计 '+fmt(main.sum)+'，'+breakdown+'＝'+fmt(sum)+'，相差 '+diff(sum,main.sum));
+    else check('共同计入　'+breakdown+'＝'+fmt(sum),true);
+    checkParts(detail);
+    sheet={name:main?.name||'共同计入',sum};
+  }else checkParts(sheets);
   if(!sheet&&!target)return;
   const printed=docs.flatMap(printedTotals);
   const actuals=printed.filter(v=>!(v.label==='总预算'&&v.value===target?.value&&sheet&&sheet.sum!==v.value));
@@ -152,9 +157,9 @@ function audit(job,tables,sources,product,check,note){
   if(target){
     const delta=total-target.value;
     const msg=delta===0?'恰好等于':delta>0?'高于':'低于';
-    const detail='合计 '+fmt(total)+'，'+msg+(target.hard?'上限 ':'目标 ')+fmt(target.value)+(delta?'，相差 '+diff(total,target.value):'');
-    if(target.hard)check(target.source+' · 经费不超过 '+fmt(target.value),delta<=0,detail+'（'+target.source+'）。请按上限修改');
+    const detail='合计 '+fmt(total)+'，'+msg+(target.hard?'上限 ':'目标 ')+fmt(target.value)+(delta&&(!target.hard||delta<0)?'，相差 '+diff(total,target.value):'');
+    if(target.hard)check(target.source+' · 经费不超过 '+fmt(target.value),delta<=0,detail+(delta>0?'，超出 '+fmt(delta):'')+'（'+target.source+'）。请按上限修改');
     else note(detail+'。请确认是否合适。');
   }
 }
-module.exports={examine,audit,numberText,fen,budgetOf};
+module.exports={examine,audit,numberText,fen,budgetOf,printedTotals};

@@ -26,7 +26,8 @@ function applyEdition(ctx,fields,job,draft,draftOnly){
   const tokens=job.sources.filter(x=>x.priorRef).map(f=>f.priorRef);
   if(new Set(tokens).size!==tokens.length||tokens.some(t=>!items.some(x=>x.ref===t)))throw Error('资料选择有重复，请重新确认。');
   if(info.reason!=null&&(typeof info.reason!=='string'||info.reason.length>220||info.reason.includes('\0')))throw Error('版本说明请控制在 220 字内。');
-  job.edition={parent:parent.id,base,number,items,...(info.reason?.trim()?{reason:info.reason.trim()}:{})};
+  const terms=require('./carry.cjs').select(parent,job,info.terms,draftOnly);
+  job.edition={parent:parent.id,base,number,items,...(terms.length?{terms}:{}),...(info.reason?.trim()?{reason:info.reason.trim()}:{})};
 }
 // Locate tasks whose original inputs need to be supplemented. Workers on
 // other tasks do not receive this file; dependent work needs permission for

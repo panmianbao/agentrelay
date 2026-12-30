@@ -32,7 +32,7 @@ function yuan(input){
   return Number.isSafeInteger(n)?n:null;
 }
 function entries(j){
-  const out=[{text:j.brief,source:'原需求'}],changes=j.changes||[],replies=j.replies||[];
+  const out=[{text:j.brief,source:'原需求'},...require('./carry.cjs').chosen(j).map(t=>({text:t.text,source:'沿用条件'}))],changes=j.changes||[],replies=j.replies||[];
   for(let i=0;i<=changes.length;i++){
     if(i)out.push({text:changes[i-1].text,source:'变更 '+i});
     for(const r of replies.filter(r=>(r.afterChange||0)===i)){

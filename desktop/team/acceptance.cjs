@@ -84,7 +84,7 @@ function contract(job,{allowUnsupported=false}={}){
   const add=x=>{if(x)indexed.set(x.seats?'#seats':x.label,x);};
   add(seats(job.brief));
   for(const r of [...auto.numbers,...explicitRules.numbers])add(r);
-  for(const change of job.changes||[]){
+  for(const change of [...require('./carry.cjs').chosen(job),...(job.changes||[])]){
     const conflict=DeliveryIntent.office(change.text).choices;
     const next=natural(change.text,inputs);
     const replace=/改为|替换为|改成|改交|改名|只交|指定文件|更名/.test(change.text);
@@ -98,7 +98,8 @@ function contract(job,{allowUnsupported=false}={}){
     for(const r of next.numbers)add(r);
   }
   if(conflicts.length)throw Object.assign(Error('format'),{pause:'更改要求中包含暂不支持的 '+unique(conflicts).join('、')+'。请改用可打印网页或 CSV 表格。'});
-  return {names,types,...(Object.keys(counts).length?{counts}:{}),columns,numbers:[...indexed.values()],offline:auto.offline,...(unsupported.length?{unsupported}:{})};
+  const extra=require('./file-rules.cjs').contract(job,explicit,names,types,columns);
+  return {names,types,...extra,...(Object.keys(counts).length?{counts}:{}),columns,numbers:[...indexed.values()],offline:auto.offline,...(unsupported.length?{unsupported}:{})};
 }
 
 const {table}=require('./table.cjs');
@@ -160,32 +161,44 @@ function checkProduct(job,product=job.product,{legacy=false}={}){
         if(ext==='xlsx')require('./workbook.cjs').planGrid(data,check,{skipSum:!legacy});
       }catch{check(name+' 的表格格式',false,name+' 的表头重复、列数不齐或引号未闭合');}
     }
-    if(ext==='json'&&(spec.columns.length||spec.numbers.length)){
+    if(ext==='json'&&(spec.columns.length||spec.numbers.length||spec.fileRules?.some(x=>x.name===name))){
       const entry=JSON.parse(text),rows=Array.isArray(entry)?entry:[entry];
       const headers=rows.length?Object.keys(rows[0]||{}).filter(k=>rows.every(r=>r&&Object.hasOwn(r,k))):[];
       tables.push({name,headers,rows:rows.map(r=>headers.map(k=>String(r[k])))});
     }
     if(['txt','md','csv','tsv','json','html','xlsx','docx','pdf'].includes(ext))sources.push({name,body,ext});
   }
-  if(spec.columns.length){
-    const ok=tables.some(t=>spec.columns.every(c=>t.headers.includes(c)));
-    const missing=tables.map(t=>({name:t.name,missing:spec.columns.filter(c=>!t.headers.includes(c))})).sort((a,b)=>a.missing.length-b.missing.length)[0];
-    check('必备列 '+spec.columns.join('、'),ok,missing?missing.name+' 缺列 '+missing.missing.join('、'):'缺少带指定字段的 Excel、CSV、TSV 或 JSON 文件');
+  const sets=legacy?[]:spec.fileRules||[];
+  function columnsFor(columns,scope={}){
+    if(!columns.length)return;
+    const candidates=tables.filter(t=>scope.name?t.name===scope.name:scope.type?t.name.toLowerCase().endsWith('.'+scope.type):true);
+    const subject=scope.name||scope.type?.toUpperCase()||'任一份数据文件';
+    const ok=candidates.some(t=>t.rows.length&&columns.every(c=>t.headers.includes(c)));
+    const best=candidates.map(t=>({name:t.name,missing:columns.filter(c=>!t.headers.includes(c))})).sort((a,b)=>a.missing.length-b.missing.length)[0];
+    check(subject+' · 必备列 '+columns.join('、'),ok,best?best.name+(best.missing.length?' 缺列 '+best.missing.join('、'):' 缺少内容行'):
+      subject+' 未提供，无法核对必备列 '+columns.join('、'));
   }
+  columnsFor(spec.columns,legacy?{}:spec.columnScope);
+  for(const rule of sets)columnsFor(rule.columns,rule);
   if(!legacy)require('./same-copy.cjs').verifyCopies(job,files,check,msg=>notes.push(msg));
   if(!legacy)audit(job,tables,sources,product,check,msg=>{if(!notes.includes(msg))notes.push(msg);});
-  for(const n of spec.numbers){
+  for(const n of [...spec.numbers,...sets.flatMap(s=>s.numbers.map(n=>({...n,file:s.name})))]){
     const hits=[];
     for(const f of sources){
+      if(n.file&&(f.name!==n.file||tables.some(t=>t.name===f.name)))continue;
       // Do not join a count at the end of one row to "座位合计" on the next.
       const source=['csv','tsv','xlsx'].includes(f.ext)?f.body.replace(/[\r\n]+/g,'；'):f.body;
       for(const v of values(source,n))hits.push({name:f.name,v});
     }
     for(const {headers,rows,name} of tables){
+      if(n.file&&name!==n.file)continue;
       const seatColumn=n.seats&&headers.length===2&&(seatField.test(headers[1])||/^(?:数量|人数)$/.test(headers[1]));
       const labeled=c=>n.seats?seatTotal.test(c)||seatColumn&&/^(?:总计|合计|总数)$/.test(c):c===n.label;
       const i=headers.findIndex(labeled);
-      if(i>=0)for(const row of rows)if(row[i]&&fen(row[i])!==null)hits.push({name,v:fen(row[i])/100});
+      if(i>=0){
+        const totals=n.file&&rows.filter(row=>row.some((v,k)=>k!==i&&/^(?:合计|共计|总计|汇总|总数)$/.test(v.trim())));
+        for(const row of totals?.length?totals:rows)if(row[i]&&fen(row[i])!==null)hits.push({name,v:fen(row[i])/100});
+      }
       for(const row of rows){
         const pos=row.findIndex(c=>labeled(c)||c===n.label);
         if(pos<0||pos+1>=row.length)continue;
@@ -201,15 +214,15 @@ function checkProduct(job,product=job.product,{legacy=false}={}){
         hits.push({name:name+' 的分项合计',v:counts.every(v=>/^\d+$/.test(v))?counts.reduce((v,x)=>v+Number(x),0):'分项含非整数'});
       }
     }
-    const summary=[...values(product.summary||'',n),...values(product.document||'',n)].map(v=>({name:'正文或摘要',v}));
+    const summary=n.file?[]:[...values(product.summary||'',n),...values(product.document||'',n)].map(v=>({name:'正文或摘要',v}));
     const bad=[...hits,...summary].find(x=>x.v!==n.value);
-    const title=n.label+' = '+n.value;
+    const title=(n.file?n.file+' · ':'')+n.label+' = '+n.value;
     const required=sources.filter(s=>spec.names.includes(s.name)||spec.types.includes(s.ext));
     const present=hits.some(x=>!required.length||required.some(f=>f.name===x.name));
     check(title,present&&!bad,bad?bad.name+' 写了 '+bad.v+'，应为 '+title:'请在交付文件中明确写出 '+title);
   }
   const errors=items.filter(x=>!x.ok).map(x=>x.detail);
-  return {revision:3,notes,items:items.map(x=>x.ok?{label:x.label,ok:true}:x),errors,ok:!errors.length,
+  return {revision:4,notes,items:items.map(x=>x.ok?{label:x.label,ok:true}:x),errors,ok:!errors.length,
     files:files.map(({name,sha256,text})=>({name,sha256,characters:text.length}))};
 }
 module.exports={contract,checkProduct,table,equation,explicit};

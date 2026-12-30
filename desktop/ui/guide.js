@@ -220,7 +220,7 @@ const TeamGuide=(()=>{
       (check?'<div class="checked-files'+(ok?'':' warn')+'" role="status"><b>'+
         (ok?'所有文件都与验收版一致。':'发现文件变化。点文件名可查看验收原稿和本机修改，另存不会覆盖原文件。')+'</b>'+
         (check.at?'<small>上次检查 '+esc(time(check.at,'long'))+'</small>':'')+check.files.map(f=>'<p>'+esc(f.name)+'　'+esc(states[f.status]||'请重新核对')+'</p>').join('')+'</div>':
-      '<small>点文件名预览或比较。另存验收原稿会创建新副本，保留手改版。以上操作不调用 AI。</small>')+'</div>'+
+      '<small>点文件名预览或比较。改过 Excel 可查看公式变化和相关文稿。另存验收原稿会保留手改版，以上操作不调用 AI。</small>')+'</div>'+
       (done?'<details class="crew-extra" data-open="report"><summary>查看正文和最后检查的结果</summary><p class="team-pre">'+esc(j.result.document)+'</p>'+
         '<b>核对依据</b><p>'+esc(j.review?.report||j.result.verification)+'</p></details>':'')+'</section>';
   }

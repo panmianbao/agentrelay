@@ -32,17 +32,18 @@ function diskBytes(team,job,file){
   }finally{fs.closeSync(fd);}
 }
 const plain=value=>value.replace(/\r\n?/g,'\n').trim();
+const impact=require('./sheet-impact.cjs');
+const sheets=new WeakMap();
 function content(file,bytes){
   const {name}=file,ext=path.extname(name).toLowerCase();
-  let text=file.text,warnings=[],rows,blocks,positions;
+  let text=file.text,warnings=[],rows,blocks,positions,sheet;
   if(bytes){
     if(ext==='.pdf')return {name,warnings:['外部改过的 PDF 仅比较文件校验值和大小，请在可信的阅读器中查看排版。'],binary:true,
       size:bytes.length,sha256:createHash('sha256').update(bytes).digest('hex')};
     if(ext==='.xlsx'){
-      const book=require('./sheets.cjs').workbook(bytes);
-      const data=book.select(0,true);
+      const data=sheet=impact.read(bytes);
       rows=data.values;positions={rows:data.sourceRows,fields:data.fields};warnings=[...data.warnings];
-      if(book.sheets.length>1)warnings.push('本次只对照首张可见工作表「'+data.sheet+'」，另有 '+(book.sheets.length-1)+' 张可见工作表。');
+
     }else if(ext==='.docx'){
       text=plain(readDocument(bytes));
       warnings.push('仅比较主文档的可见文字，忽略样式、图片、批注和页眉页脚。');
@@ -57,7 +58,9 @@ function content(file,bytes){
   }
   if(rows){
     if(rows.length*rows[0].length>150000||rows[0].length>150||rows.length>50001)throw Error('表格超出预览范围。');
-    return {name,rows,warnings,positions};
+    const view={name,rows,warnings,positions};
+    if(sheet)sheets.set(view,sheet);
+    return view;
   }
   if((!bytes&&['.docx','.pdf'].includes(ext))||ext==='.md'){
     blocks=parts(name,text);
@@ -69,7 +72,7 @@ function compare(job,file,other,mode){
   if(other.binary)return {before:file.sha256,after:other.sha256};
   let base=content(file);
   if(mode==='disk'&&/\.docx$/i.test(file.name))base={text:plain(readDocument(require('./office.cjs').bytesFor(job,file)))};
-  if(mode==='disk'&&/\.xlsx$/i.test(file.name))base={rows:require('./sheets.cjs').workbook(require('./office.cjs').bytesFor(job,file)).select(0,true).values};
+  if(mode==='disk'&&/\.xlsx$/i.test(file.name))base=content(file,require('./office.cjs').bytesFor(job,file));
   const tabular=!!base.rows&&!!other.rows;
   const asLines=x=>x.rows?x.rows.map(r=>r.join('\t')):x.text.split('\n');
   const before=tabular?base.rows:asLines(base),after=tabular?other.rows:asLines(other);
@@ -90,8 +93,15 @@ function compare(job,file,other,mode){
     const current=new Map(positions.rows.map((n,i)=>[n,new Map(positions.fields.map((k,c)=>[k,after[i][c]]))]));
     const columns=[...new Set([...before[0].map((_,i)=>i),...visible])].sort((a,b)=>a-b);
     const rows=[...new Set([...before.map((_,i)=>i+1),...positions.rows])].sort((a,b)=>a-b);
-    for(const n of rows)for(const k of columns)add(column(k)+n,before[n-1]?.[k],current.get(n)?.get(k));
-    return {count,deltas,tabular};
+    let uncached=0;
+    const local=sheets.get(other);
+    for(const n of rows)for(const k of columns){
+      const ref=column(k)+n;
+      if(local?.signatures.get(ref)?.uncached){uncached++;continue;}
+      add(ref,before[n-1]?.[k],current.get(n)?.get(k));
+    }
+    const more=sheets.has(base)&&sheets.has(other)?impact.compare(job,file,sheets.get(base),sheets.get(other),count):{};
+    return {count,deltas,tabular,...(uncached?{uncached}:{}),...more};
   }
   for(let i=0;i<Math.max(before.length,after.length);i++){
     if(tabular){
@@ -128,7 +138,12 @@ function inspect(team,ctx,job,fields){
   if(mode==='parent'){
     if(!previous)return {...out,data:content(f)};
     const data=content(f);
-    return {...out,data,diff:compare(parent,previous,data,mode)};
+    const diff=compare(parent,previous,data,mode);
+    if(/\.xlsx$/i.test(f.name)&&/\.xlsx$/i.test(previous.name)){
+      const {bytesFor}=require('./office.cjs');
+      diff.formulas=impact.formulas(impact.read(bytesFor(parent,previous)),impact.read(bytesFor(job,f)));
+    }
+    return {...out,data,diff};
   }
   if(mode!=='disk'||!['changed','intact'].includes(state))fail();
   if(state==='intact')return {...out,data:content(f),diff:{count:0,deltas:[]}};
@@ -140,4 +155,11 @@ function inspect(team,ctx,job,fields){
   }
   return {...out,data,diff:compare(job,f,data,mode)};
 }
-module.exports={safeFolder,inspect,content};
+function saveCalculation(team,fields,parent){
+  const ctx=team.require(),job=ctx.jobs.get(fields?.id);
+  if(!job||fields.mode!=='disk'||!fields.digest)fail();
+  const fresh=inspect(team,ctx,job,fields);
+  if(fresh.state!=='changed'||!fresh.diff?.impact?.source)fail();
+  return impact.save(fresh.name,fresh.diff.impact,fields.digest,parent);
+}
+module.exports={safeFolder,inspect,content,saveCalculation};

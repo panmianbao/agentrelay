@@ -30,6 +30,7 @@ function prepareProject(ctx,fields,options,draftOnly=false){
   const harnessFen=cap(Object.hasOwn(fields,'harnessFen')?fields.harnessFen:draft?.harnessFen??null);
   const tuning=forProject(Object.hasOwn(fields,'tuning')?fields.tuning:draft?.tuning,options.members);
   const requirements=Object.fromEntries(['names','columns','numbers'].map(k=>[k,fields.requirements?.[k]??'']));
+  Object.assign(requirements,require('./file-rules.cjs').fields(fields.requirements));
   const brief=settingsOnly?'待填写需求':fields.brief.trim();
   const job={version:1,planOnly,strictTeam:mode==='team'&&fields.strictTeam===true,id:draft?.id||newID(),mode,limit,brief,...(settingsOnly?{settingsOnly:true}:{}),requirements,...options,feeFen,
     created:draft?.created||now(),stage:'planning',steps:[],events:[],turns:[],replies:[],tuning,harnessFen,tuningRevision:0,
@@ -40,7 +41,7 @@ function prepareProject(ctx,fields,options,draftOnly=false){
   if(fields.ignoredFiles?.length){
     const {adjusted,inferred}=require('../ui/requests.js');
     adjusted({names:[],types:[]},fields.ignoredFiles);
-    const permitted=inferred(brief,requirements.names,job.sources.map(f=>f.name)).map(x=>x.key);
+    const permitted=inferred(require('./carry.cjs').request(job),requirements.names,job.sources.map(f=>f.name)).map(x=>x.key);
     if(fields.ignoredFiles.some(x=>!permitted.includes(x)))throw Error('待交付文件已经变化，请重新确认。');
     job.ignoredFiles=[...fields.ignoredFiles];
   }

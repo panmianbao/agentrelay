@@ -66,7 +66,7 @@ test('explicit caps are hard bounds, soft targets and model costs are separate',
   assert.equal(budgetOf('定40人，至少3轮游戏'),null);
   assert.deepEqual(budgetOf('预算约 10,000 元，AI 费用上限 2 元'),{value:1000000,hard:false});
   const r=report(rows.replace('4000','5000').replace('9400','10400'),'10400',{...job,brief:'总预算 1 万元以内'});
-  assert.match(r.errors.join(' '),/高于上限.*相差 400 元/);
+  assert.match(r.errors.join(' '),/合计 10400 元，高于上限 10000 元，超出 400 元/);
   const natural=checkProduct({brief:'请安排40人团建，起码3轮小游戏，1万以内。'},files({'报告.md':'55人活动，仅有1个游戏，花费13000元'}));
   assert.match(natural.errors.join(' '),/人数.*游戏轮数.*高于上限/);
   assert.equal(checkProduct(job,files({'方案.md':'40人团建，分4队，每队10人参加，分3轮游戏。第 1 轮游戏进行15分钟。费用合计9400元。','团建预算.csv':'项目,金额（元）\n'+rows})).ok,true);

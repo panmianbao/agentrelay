@@ -15,20 +15,22 @@ function excerpt(a,b){
 function verifyCopies(job,files,check,note){
   const words=files.filter(f=>/\.docx$/i.test(f.name));
   const prints=files.filter(f=>/\.pdf$/i.test(f.name));
-  const source=[job.brief,...(job.changes||[]).map(c=>c.text),...(job.replies||[]).map(r=>r.answer)].join('\n');
+  const source=[require('./carry.cjs').request(job),...(job.changes||[]).map(c=>c.text),...(job.replies||[]).map(r=>r.answer)].join('\n');
   const mentions=source.split(/[。；\n]/).filter(s=>/同稿|同一(?:份|版)?(?:正文|文稿|内容|稿)|一模一样|相同内容|正文一致|内容一致|内容相同|两份一致|打印稿|同版/.test(s));
   const pair=mentions.length&&!/不(?:要求|需要|用|必|是|要)(?:两份)?(?:同稿|内容一致)|独立(?:简版|版本)|无需同稿/.test(mentions.at(-1));
-  for(const f of [...words,...prints]){
-    const body=lines(f.text);
-    if(!body.length||/^#{1,6}\s+[^\n]+$/.test(f.text.trim())||body.every(v=>/^(?:稍后补充|待补充|待填写|未完待续|略|待定|TODO|TBD)[。.…]*$/i.test(v)))
+  for(const f of files.filter(x=>/\.(?:docx|pdf|md|txt)$/i.test(x.name))){
+    const body=lines(f.text.split('\n').filter(line=>!/^#{1,6}\s+/.test(line.trim())).join('\n'));
+    if(!body.length||/^#{1,6}\s+[^\n]+$/.test(f.text.trim())||body.every(v=>/^(?:稍后补充|待补充|待填写|未完待续|略|待定|占位|暂无内容|TODO|TBD)[。.…]*$/i.test(v)))
       check(f.name+' 的正文',false,f.name+' 只有标题或占位内容，请补充实际正文。');
   }
   for(const pdf of prints){
-    if(!pdf.sameAs&&!pair)continue;
+    const bound=job.requirements?.fileRules?.find(x=>x.name===pdf.name)?.sameAs;
+    if(!pdf.sameAs&&!pair&&!bound)continue;
+    if(bound&&pdf.sameAs&&pdf.sameAs!==bound)check(pdf.name+' 的原稿',false,pdf.name+' 引用了 '+pdf.sameAs+'，指定原稿是 '+bound+'，请重新生成。');
     const matching=words.find(d=>d.name.replace(/\.docx$/i,'')===pdf.name.replace(/\.pdf$/i,''));
-    const ref=pdf.sameAs?files.find(f=>f.name===pdf.sameAs):matching||(words.length===1?words[0]:null);
+    const ref=bound||pdf.sameAs?files.find(f=>f.name===(bound||pdf.sameAs)):matching||(words.length===1?words[0]:null);
     if(!ref){
-      if(pdf.sameAs||words.length||/Word|docx/i.test(source))check('同稿来源',false,pdf.name+' 无法确定对应的原稿，请写明 @同稿 和最终原稿文件名。');
+      if(bound||pdf.sameAs||words.length||/Word|docx/i.test(source))check('同稿来源',false,pdf.name+' 无法确定对应的原稿，请写明 @同稿 和最终原稿文件名。');
       else note(pdf.name+' 缺少可对照的原稿，未能核查是否同稿。');
       continue;
     }

@@ -265,6 +265,17 @@ function setupIPC() {
       if(closing||busy||archiving||team.require()!==ctx)throw Error('工作区已切换，请重新选择资料。');
       return team.openMaterial(pick.filePaths[0]);
     }
+    if(action==='saveCalculation'){
+      const ctx=team.require(),job=ctx.jobs.get(fields?.id);
+      if(job?.stage!=='done'||!win||win.isDestroyed()||busy||closing||job.updated!==fields.updated)
+        throw Error('请重新打开已完成的项目。');
+      const result=await dialog.showOpenDialog(win,{title:'选择文件夹，单独保存复算草稿，不覆盖任何原文件',
+        defaultPath:optionalFolder('documents'),properties:['openDirectory','createDirectory']});
+      if(result.canceled||result.filePaths.length!==1)return null;
+      if(archiving||closing||busy||!win||win.isDestroyed()||ctx!==team.require()||ctx.jobs.get(fields.id)!==job||job.updated!==fields.updated)
+        throw Error('项目已变化，请重新核对。');
+      return require('./team/preview.cjs').saveCalculation(team,fields,checkDir(result.filePaths[0]));
+    }
     if(action==='saveAs'){
       const ctx=team.require(),id=fields?.id,job=ctx.jobs.get(id);
       if(!job?.product||closing||busy||!win||win.isDestroyed())throw Error('请等内容验收完成。');

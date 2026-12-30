@@ -97,12 +97,32 @@ function createDailyBoard({modal,toast,problem,choice,pick,source,show,render,sy
   const provenance=item=>esc(item.name)+' · '+esc(item.range)+' · '+time(item.updated,'long')+' · 版本 '+esc(item.hash.slice(0,8));
   const eligible=(item,opts)=>opts.members.length&&item.allow.includes(opts.leader)&&item.allow.includes(opts.reviewer||opts.leader)&&
     item.allow.every(v=>opts.members.includes(v));
+  const stamp=opts=>JSON.stringify([opts.leader||'',opts.reviewer||opts.leader||'',[...opts.members].sort()]);
+  const carryText=(brief,edition=data.edition)=>[brief,...(edition?.terms||[]).filter(t=>t.status==='use').map(t=>'上一版已确认　'+t.text)].join('\n');
+  function resetConsent(opts){
+    for(const t of data.edition?.terms||[])if(t.status==='use'&&t.recipients!==stamp(opts)){
+      t.status='pending';delete t.recipients;t.changed=true;delete data.ignoredFiles;
+    }
+  }
+  function conditions(){
+    const terms=data.edition?.terms||[];
+    if(!terms.length)return '';
+    const count=s=>terms.filter(x=>x.status===s).length;
+    const members=ownerList().members;
+    return '<div class="edition-card"><b aria-live="polite">上版补充条件　已沿用 '+count('use')+' · 待选择 '+count('pending')+' · 不会带入 '+count('skip')+'</b>'+
+      '<small>'+esc(members.length?'沿用后可发给 '+members.map(name).join('、')+'。更换接收人需重新确认。':'请先选择接收人。')+' 只发送已选为沿用的条件，附件另行确认。相互冲突时只选生效的一条。</small>'+
+      terms.map((t,i)=>'<div class="edition-line"><div><strong>'+esc(t.text)+'</strong><small>'+esc(t.source+' · '+t.label+' · '+
+        (t.status==='use'?'已沿用':t.status==='skip'?'不会带入':t.changed?'接收人已变化，待选择':'待选择'))+'</small>'+
+        (t.past?'<small class="caution">日期已过，请核对是否仍适用。</small>':'')+'</div>'+
+        (t.status==='use'||t.revoked?'':btn('carry','沿用','shield','slim',i,!members.length))+
+        (t.status==='skip'?'':btn('omit','本次不用','','link',i))+'</div>').join('')+'</div>';
+  }
   function manifest(){
     const rows=data.edition?.items||[];
     const reason=data.edition?'<label class="revision-note">这版改动的原因（可选，仅在本机对照）<input maxlength="220" id="edition-note" value="'+esc(data.edition.reason||'')+'" placeholder="例如，换了集合地点。具体要求请写在需求框里"></label>':'';
-    if(!rows.length)return reason;
+    if(!rows.length)return reason+conditions();
     const pending=rows.filter(r=>r.status==='pending').length;
-    return reason+'<div class="edition-card"><b>上版用了 '+rows.length+' 份资料，'+(pending?pending+' 份待确认':'已逐份确认')+'</b>'+
+    return reason+conditions()+'<div class="edition-card"><b>上版用了 '+rows.length+' 份资料，'+(pending?pending+' 份待确认':'已逐份确认')+'</b>'+
       '<small>只列出文件名和范围。上次的原文与授权不会自动带入。沿用的是已存片段，不会重新读取磁盘。</small>'+
       rows.map((r,i)=>{
         const used=data.items.some(x=>x.priorRef===r.ref);
@@ -116,6 +136,7 @@ function createDailyBoard({modal,toast,problem,choice,pick,source,show,render,sy
     const box=$('chosen-materials');
     if(!box)return;
     const opts=ownerList();
+    resetConsent(opts);
     const editModel=document.querySelector('.tune-new');
     if(editModel){
       const text='AI 设置 · '+ai.label(data.tuning);
@@ -138,7 +159,10 @@ function createDailyBoard({modal,toast,problem,choice,pick,source,show,render,sy
     if(data.mode==='team'&&data.strictTeam&&(!opts?.leader||opts.members.length<2))
       throw Error('请先选择至少两款工具，或取消「需要所选工具都参与」。');
     if(!draft&&data.edition?.items.some(r=>r.status==='pending'))throw Error('请先确认上版资料，选择沿用、替换或本次不用。');
-    const config={assignment:data.assignment,ignoredFiles:data.ignoredFiles,edition:data.edition,mode:data.mode,limit:limit(),feeFen:data.feeFen,harnessFen:data.harnessFen,tuning:data.tuning,draftId:data.draftId};
+    resetConsent(opts);
+    if(!draft&&data.edition?.terms?.some(t=>t.status==='pending'))throw Error('请逐条选择上版补充条件，确认沿用或本次不用。');
+    const edition=data.edition?{...data.edition,terms:data.edition.terms?.map(({ref,status,recipients})=>({ref,status,recipients}))}:undefined;
+    const config={assignment:data.assignment,ignoredFiles:data.ignoredFiles,edition,mode:data.mode,limit:limit(),feeFen:data.feeFen,harnessFen:data.harnessFen,tuning:data.tuning,draftId:data.draftId};
     if(!opts?.leader&&draft&&!data.items.length)return {...config,unassigned:true};
     if(!opts?.leader)throw Error('请先选一位可用的 AI。');
     if(!Number.isInteger(limit())||limit()<1||limit()>120)throw Error('请把项目轮数上限设为 1 至 120。');
@@ -388,6 +412,15 @@ function createDailyBoard({modal,toast,problem,choice,pick,source,show,render,sy
     if(pending)return;
     if(key==='ai'||key.startsWith('ai-'))return ai.act(key,value);
     const j=pick(),opts=ownerList(),mark=epoch();
+    if(key==='carry'||key==='omit'){
+      const term=data.edition?.terms?.[Number(value)];
+      if(!term||term.revoked)throw Error('该条件不可用，请重新选取上版。');
+      if(key==='carry'&&!opts.members.length)throw Error('请先选择接收人。');
+      remember();delete data.ignoredFiles;
+      term.status=key==='carry'?'use':'skip';
+      term.recipients=key==='carry'?stamp(opts):undefined;
+      render();return;
+    }
     const current=()=>mark===epoch();
     const close=()=>{if(current())$('modal').close();};
     if(privacy.action(key)){
@@ -522,6 +555,7 @@ function createDailyBoard({modal,toast,problem,choice,pick,source,show,render,sy
         if(!current())return;
         const cfg={...fresh(),modeManual:true,assignment:j.assignment,edition:j.edition?structuredClone(j.edition):undefined,items:res.sources,ignoredFiles:j.ignoredFiles,draftId:id,mode:j.mode,feeFen:j.feeFen??null,harnessFen:j.harnessFen??null,
           tuning:j.tuning||fresh().tuning,strictTeam:j.strictTeam};
+        if(cfg.edition&&res.terms?.length)cfg.edition.terms=res.terms;
         for(const r of cfg.edition?.items||[])if(r.status!=='skip'&&!cfg.items.some(f=>f.priorRef===r.ref))r.status='pending';
         cfg[j.mode==='direct'?'directLimit':'limit']=j.limit;
         edit(j,()=>{approvedPro='';data=cfg;});return;
@@ -569,7 +603,7 @@ function createDailyBoard({modal,toast,problem,choice,pick,source,show,render,sy
       if(current())toast(({end:'已结束，记录和文件保留',reopen:'已恢复进度，未发送新请求',unpin:'已撤回约定',withdraw:'后续请求不再附带这份资料',cancel:'已取消，未发送。本机记录仍保留',pin:'约定已置顶',setLimit:'已调整项目上限',archive:args.value?'已归档，记录和资料保留，可找回':'已移出归档'})[op]);
     }finally{pending=false;}
   }
-  return {reset,clear,act,bar,helpers,hint,advanced,lock:()=>{data.modeManual=true;data.manualTeam=true;},restrict:fen=>{data.feeFen=Math.min(data.feeFen??Infinity,fen);approvedPro='';render();},partial,selectAll:(index,all=true)=>recut(index,data.items[index],all),config,input,history,references,parked,budget,list,change,typed,allocation,
+  return {carryText,reset,clear,act,bar,helpers,hint,advanced,lock:()=>{data.modeManual=true;data.manualTeam=true;},restrict:fen=>{data.feeFen=Math.min(data.feeFen??Infinity,fen);approvedPro='';render();},partial,selectAll:(index,all=true)=>recut(index,data.items[index],all),config,input,history,references,parked,budget,list,change,typed,allocation,
     assign(value){
       data.assignment=value;data.modeManual=true;data.manualTeam=true;approvedPro='';
       if(value)data.mode='team';
@@ -577,8 +611,8 @@ function createDailyBoard({modal,toast,problem,choice,pick,source,show,render,sy
     fromTemplate(mode,strict){clear();data.mode=mode;data.modeManual=true;data.strictTeam=!!strict;},
     copy(j){
       clear();data.modeManual=true;
-      data.edition={parent:j.id,items:(j.sources||[]).filter(f=>!f.revoked).map(({ref,name,kind,hash,range})=>({ref,name,kind,hash,range,status:'pending'}))};
-      data.mode=j.mode==='direct'?'direct':'team';data.strictTeam=!!j.strictTeam;data.assignment=j.assignment;data.feeFen=j.feeFen??null;
+      data.edition={parent:j.id,terms:(j.availableTerms||[]).map(t=>({...t,status:'pending'})),items:(j.sources||[]).filter(f=>!f.revoked).map(({ref,name,kind,hash,range})=>({ref,name,kind,hash,range,status:'pending'}))};
+      data.mode=j.mode==='direct'?'direct':'team';data.strictTeam=!!j.strictTeam;data.feeFen=j.feeFen??null;
       data.harnessFen=j.harnessFen??null; // A new copy starts on automatic, with no paid model preselected.
       data[data.mode==='direct'?'directLimit':'limit']=j.limit??limit();
     },

@@ -188,6 +188,25 @@ const DeliveryIntent=(()=>{
     return [...(fixed.length?[]:auto.names.map(n=>({key:'name:'+n,label:n}))),
       ...auto.types.filter(t=>!fixed.some(n=>n.toLowerCase().endsWith('.'+t))||auto.counts[t]>1).map(t=>({key:'type:'+t,label:t.toUpperCase()+(auto.counts[t]?' × '+auto.counts[t]:'')}))];
   }
-  return {office,outputs,list,adjusted,inferred,spending,feeGuard,overlaps,groupKey};
+  function moneyModes(text){
+    const kinds=[];
+    if(/一总多明细|汇总表.{0,16}(?:明细|分表)|明细表.{0,16}汇总表|一张总表.{0,12}明细/.test(text))kinds.push('summary');
+    if(/互为备选|二选一|多选一|择一|任选其一|各方案单独|分别控制|方案[互为各是]{1,3}备选/.test(text))kinds.push('alternative');
+    if(/(?:共同|一起|全部|合并|汇总|加总|相加后?)(?:计入|纳入|算入|计作|计算|核算|按|受|计为)(?:同一|本次|一个|活动|团建|项目|整体|总)?(?:总)?(?:预算|金额|费用|上限)|(?:两|多|各|所有)张?表(?:金额|费用|的金额|的费用)?相加/.test(text)&&
+        !/不(?:要|用|应|必|能)?(?:共同|一起|合并|相加)|不能相加|不计入/.test(text))kinds.push('joint');
+    return kinds;
+  }
+  function askBudget(text,names=[],sources=[],ignored=[]){
+    const data=names.filter(n=>/\.(xlsx|csv|tsv|json)$/i.test(n));
+    const expense=/预算|金额|经费|报价|报销|花费|餐费|车费|费用|开支|餐饮|吃喝|餐食|伙食|交通|住宿|场地费|材料费|成本|支出/;
+    const named=data.filter(n=>expense.test(n.replace(/^.*\//,'')));
+    if(!expense.test(text)&&!named.length||moneyModes(text).length===1)return false;
+    if(named.length>=2)return true;
+    if(/(?:两|多|[2-9二三四五六七八九十])(?:份|张|套|个)(?:独立的?)?(?:预算|报价|金额|费用|开支|成本|支出)表|分别(?:出|做|列出|提供|制作|生成)(?:一张|一份)?(?:报价|预算|金额|费用)表/.test(text))return true;
+    const auto=adjusted(outputs(text,sources),ignored);
+    const count=['xlsx','csv','tsv','json'].reduce((n,k)=>n+(auto.types.includes(k)?(auto.counts[k]||1):0),0);
+    return count>1&&/预算|经费|报价|费用|支出|成本/.test(text)&&!/(?:名单|报名|花名册|人员表|座位|分组表)/.test(text);
+  }
+  return {office,outputs,list,adjusted,inferred,spending,feeGuard,overlaps,groupKey,moneyModes,askBudget};
 })();
 if(typeof module!=='undefined')module.exports=DeliveryIntent;

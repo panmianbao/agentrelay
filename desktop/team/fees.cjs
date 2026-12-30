@@ -77,7 +77,7 @@ function checkAccount(snapshot){
 // restrict an existing allowance, never grant one. Check again at dispatch
 // because a reply or a revision can arrive after queueing.
 function feeConflict(job,answers=[]){
-  const text=[job.brief,...(job.changes||[]).map(c=>c.text),...(job.replies||[]).map(r=>r.answer),...answers].filter(s=>typeof s==='string').join('\n');
+  const text=[require('./carry.cjs').request(job),...(job.changes||[]).map(c=>c.text),...(job.replies||[]).map(r=>r.answer),...answers].filter(s=>typeof s==='string').join('\n');
   return require('../ui/requests.js').feeGuard(text,job.feeFen);
 }
 function meter(job,turn,{mode,save,guard}){

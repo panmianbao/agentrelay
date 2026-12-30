@@ -7,7 +7,7 @@ const {validatePlan}=require('./decisions.cjs');
 const {providers,available}=require('./roster.cjs');
 const {validateFiles}=require('./product.cjs');
 const {affected,currentPlan}=require('./revisions.cjs');
-const {identity,participation}=require('./workspace.cjs');
+const {identity,participation,shortTitle}=require('./workspace.cjs');
 const {groups}=require('./questions.cjs');
 const {describe,validateSaved}=require('./materials.cjs');
 const {supplementReader}=require('./evidence.cjs');
@@ -33,6 +33,7 @@ function check(j){
   if(j.unsent!==undefined&&(!Array.isArray(j.unsent)||j.unsent.length>150||j.unsent.some(r=>
     typeof r?.question!=='string'||typeof r.value!=='string'||r.value.length>2000)))throw Error('storage');
   validateSaved(j);
+  if(j.edition?.terms)require('./carry.cjs').validate(j);
   checkFees(j);
   validateJob(j);
   if(j.limit!==undefined&&(!Number.isInteger(j.limit)||j.limit<1||j.limit>120))throw Error('storage');
@@ -231,7 +232,7 @@ function summary(j){
     const turns=j.turns.filter(t=>t.driver===driver&&(t.sentAt||t.state==='completed'||t.state==='running'));
     return {driver,roles:[...new Set(turns.map(t=>t.role))],models:[...new Set(turns.map(t=>t.model).filter(Boolean))]};
   }).filter(t=>t.roles.length);
-  return {...describe(j),...identity(j),participation:participation(j),endedFrom:j.endedFrom,id:j.id,planOnly:!!j.planOnly,mode:j.mode||'team',limit:j.limit,feeFen:j.feeFen??null,archived:!!j.archived,brief:j.brief,title:plan?.title||j.brief.slice(0,56),goal:plan?.goal,stage:j.stage,
+  return {...describe(j),availableTerms:require('./carry.cjs').suggestions(j),...identity(j),participation:participation(j),endedFrom:j.endedFrom,id:j.id,planOnly:!!j.planOnly,mode:j.mode||'team',limit:j.limit,feeFen:j.feeFen??null,archived:!!j.archived,brief:j.brief,title:plan?.title||shortTitle(j.brief),goal:plan?.goal,stage:j.stage,
     updated:j.updated,created:j.created,queuedAt:j.queuedAt,message:j.message,leader:j.leader,members:j.members,models:j.models,
     harnessModels:[...new Set(j.turns.filter(t=>t.driver==='dsh'&&t.sentAt).map(t=>t.allocation?.model||'unknown'))],
     tuning:j.tuning,tuningRevision:j.tuningRevision||0,harnessFen:j.harnessFen??null,

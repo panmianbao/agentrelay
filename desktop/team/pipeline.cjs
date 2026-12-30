@@ -45,7 +45,7 @@ async function run({job:j,request,guard,save,log,progress,invoke,budget=()=>{},s
   j.criteria=contract(j);
   const replies=()=>supplements?supplements(j):j.replies.map(({text,answer,slot})=>({question:text,answer,slot}));
   const direct=j.mode==='direct';
-  const base=(slot=0)=>({...(direct?{mode:'direct'}:{}),requirement:j.brief,supplements:replies(),criteria:j.criteria,
+  const base=(slot=0)=>({...(direct?{mode:'direct'}:{}),requirement:require('./carry.cjs').request(j),supplements:replies(),criteria:j.criteria,
     changes:changesFor(j,slot).map(({id,slot,author,text,affects})=>({id,slot,author,text,affects}))});
   const decisions=async(role,data,step,slot=0)=>{
     const round=role==='plan'?1:step.round||1;
@@ -60,7 +60,7 @@ async function run({job:j,request,guard,save,log,progress,invoke,budget=()=>{},s
     return answer;
   };
   if(!j.plan&&direct){
-    j.plan={title:j.brief.replace(/\s+/g,' ').slice(0,56),goal:'按需求直接交付，本机只检查文件和指定条件。',units:[]};
+    j.plan={title:require('./workspace.cjs').shortTitle(j.brief),goal:'按需求直接交付，本机只检查文件和指定条件。',units:[]};
     log(name(leader)+' 直接处理，不拆分任务。');
   }
   if(!j.plan){

@@ -20,6 +20,22 @@ function reason(e,job){
   if(e.message==='plan-stop')return 'parked';
   return attention({stage:'failed',message:job.message});
 }
+function shortTitle(brief){
+  const raw=String(brief||'').trim();
+  const text=raw.replace(/\s+/g,' ');
+  if(text.length<=56)return text;
+  // Prefer a full task sentence to the beginning of boilerplate from a template.
+  const first=raw.split(/[。！？；\n]/,1)[0].trim().replace(/\s+/g,' ');
+  if(first.length>=6&&first.length<=56)return first;
+  const chars=Array.from(text);
+  let line='';
+  for(const ch of chars){if(line.length+ch.length>55)break;line+=ch;}
+  const finish=line.lastIndexOf('，');
+  if(finish>=24)return line.slice(0,finish)+'…';
+  const rest=text.slice(line.length);
+  if(/^[a-z0-9]/i.test(rest))line=line.replace(/[a-z0-9._-]+$/i,'')||line;
+  return line.trimEnd()+'…';
+}
 function identity(j){
   return {attention:attention(j),editionNo:j.edition?.number||1};
 }
@@ -34,7 +50,7 @@ function search(jobs,{query,deep=false}){
   const found=[];
   for(const j of jobs.values()){
     const hits=[],p=j.stage==='done'?j.product:undefined;
-    if(has(j.plan?.title||j.brief.slice(0,56)))hits.push('标题');
+    if(has(j.plan?.title||shortTitle(j.brief)))hits.push('标题');
     if(p?.files.some(f=>has(f.name)))hits.push('文件名');
     if(j.pins?.some(pin=>has(pin.text)))hits.push('已确认约定');
     if(has(p?.summary))hits.push('结果摘要');
@@ -81,4 +97,4 @@ function finish(team,ctx,j,action,fields){
   team.save(ctx,j);
   return {id:j.id};
 }
-module.exports={identity,attention,reason,search,participation,finish};
+module.exports={shortTitle,identity,attention,reason,search,participation,finish};
