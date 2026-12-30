@@ -2,13 +2,15 @@
 
 **在一台电脑上，让不同的 AI 工具交接任务。** 通过本地 MCP 接入千问办公、Codex、OpenCode 和 DeepSeek Harness，用 Windows 桌面应用或网页看板查看分工、跟踪文件冲突、回放交付与验收过程。
 
-**Windows x64 · v1.4.0**　[下载与校验值](https://github.com/panmianbao/agentrelay/releases/tag/v1.4.0) · [本版说明](docs/release-1.4.0.md) · [桌面版指南](docs/desktop.md) · [参赛时的源码](https://github.com/panmianbao/agentrelay/tree/05292025cf924bd518cef4a8ae3e16d6e24240e4)
+**Windows x64 · v1.5.0**　[下载与校验值](https://github.com/panmianbao/agentrelay/releases/tag/v1.5.0) · [本版说明](docs/release-1.5.0.md) · [桌面版指南](docs/desktop.md) · [参赛时的源码](https://github.com/panmianbao/agentrelay/tree/05292025cf924bd518cef4a8ae3e16d6e24240e4)
 
-先看分工再决定是否执行。检查接收人和剩余轮数，复核工具离线时可以暂停，重新接通后再继续。多份表格的总额仍需手工核实。
+在已完成的项目中选回历史条件，逐份检查预算。改动 Excel 后查看需同步的文稿。请再核对活动经费、AI 费用和分组人数。
 
 本版用于回看功能演进，已有较新版本时请用独立 Windows 测试账户体验。
 
 安装后打开 **AgentRelay → 首页 → 免费体验**。免安装版请先完整解压，再运行文件夹里的 `AgentRelay.exe`。两种版本都自带运行环境，内置演示无需 AI 账号。真实协作使用各客户端自己的账号和权限。安装包未签名，请核对校验值。
+
+**v1.5.0 换版与复核。** 逐条选回历史条件，指定某一份文件要核对什么。对照人数、游戏轮数和多张预算，手改 Excel 后可查公式和待同步内容。[试用说明](docs/release-1.5.0.md)。
 
 **v1.4.0 一句话开工。** 输入需求后在本机推荐工作方式，点名安排起草和复核。可先看分工，暂停时能看到原因、已完成内容和下一步。[试用说明](docs/release-1.4.0.md)。
 
@@ -97,7 +99,7 @@ npm run demo
 ### 第 1 步：安装（约 1 分钟）
 
 ```bash
-# 请先进入解压后的 v1.4.0 源码根目录
+# 请先进入解压后的 v1.5.0 源码根目录
 node --version
 npm ci
 ```
@@ -108,7 +110,7 @@ npm ci
 
 ```bash
 npm test
-# v1.4.0 预期 17 pass / 0 fail，早期快照 0529202 预期 9 pass / 0 fail
+# v1.5.0 预期 17 pass / 0 fail，早期快照 0529202 预期 9 pass / 0 fail
 ```
 
 ### 第 3 步：启动 Hub（常驻，开一个终端）
