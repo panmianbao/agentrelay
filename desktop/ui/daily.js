@@ -162,7 +162,7 @@ function createDailyBoard({modal,toast,problem,choice,pick,source,show,render,sy
     resetConsent(opts);
     if(!draft&&data.edition?.terms?.some(t=>t.status==='pending'))throw Error('请逐条选择上版补充条件，确认沿用或本次不用。');
     const edition=data.edition?{...data.edition,terms:data.edition.terms?.map(({ref,status,recipients})=>({ref,status,recipients}))}:undefined;
-    const config={assignment:data.assignment,ignoredFiles:data.ignoredFiles,edition,mode:data.mode,limit:limit(),feeFen:data.feeFen,harnessFen:data.harnessFen,tuning:data.tuning,draftId:data.draftId};
+    const config={substitutions:data.substitutions,assignment:data.assignment,ignoredFiles:data.ignoredFiles,edition,mode:data.mode,limit:limit(),feeFen:data.feeFen,harnessFen:data.harnessFen,tuning:data.tuning,draftId:data.draftId};
     if(!opts?.leader&&draft&&!data.items.length)return {...config,unassigned:true};
     if(!opts?.leader)throw Error('请先选一位可用的 AI。');
     if(!Number.isInteger(limit())||limit()<1||limit()>120)throw Error('请把项目轮数上限设为 1 至 120。');
@@ -282,6 +282,50 @@ function createDailyBoard({modal,toast,problem,choice,pick,source,show,render,sy
       (j.root&&j.stage!=='ended'?'<div class="between"><small>固定你确认过的约定。新项目需要手动引用。</small>'+btn('pin','置顶约定','pin','slim',j.id)+'</div>':'')+
       '</details>'+privacy.control(j)+'</section>';
   }
+  const intensity={off:'直接回答',none:'不额外思考',minimal:'最少思考',on:'启用思考',low:'轻度思考',medium:'适中思考',high:'深入思考',xhigh:'更深入思考',max:'最高思考强度',client:'由客户端选择思考强度'};
+  const stageName={plan:'拆分',worker:'执行',review:'复核分工',merge:'整合',direct:'直接做',final:'总验收',all:'通用'};
+  function roundLine(t){
+    const a=t.allocation||{},model=t.model||a.model;
+    const title=name(t.driver)+' · '+(t.label||stageName[t.role]||'处理');
+    const state=t.state==='completed'?'已完成':t.localStop?'未发送':t.state==='interrupted'?(t.sentAt?'发出后中断':'已中断'):t.state==='failed'?(t.sentAt?'发出后未完成':'未完成'):t.sentAt?'已发出':t.state==='running'?'准备发送':'发送状态未确认';
+    return [title,state,model||(t.end?'未记录模型':'等待确认模型'),
+      a.effort&&(a.thinking==='advice'?'建议':'')+(intensity[a.effort]||a.effort)].filter(Boolean).join(' · ');
+  }
+  function nextLine(j){
+    const n=j.nextRound;
+    if(!n||n.unassigned)return '等待分工确定，再按各阶段设置执行';
+    const suggested=n.driver==='qwenwork'||(n.driver==='dsh'&&source().channels?.dsh?.mode!=='native');
+    return [name(n.driver)+' · '+stageName[n.stage],n.model||'自动选模型',
+      n.effort?(suggested?'建议':'')+(intensity[n.effort]||n.effort):'自动调节思考',
+      n.maxTokens?'输出设置 '+n.maxTokens+' 词元':'',n.preference==='quality'?'质量优先':n.preference==='economy'?'节省用量':''].filter(Boolean).join(' · ');
+  }
+  function modelBar(j,canPause,busy){
+    const readonly=j.contentPassed||['done','ended','exporting'].includes(j.stage);
+    const calls=j.recent||[],live=calls.filter(t=>!t.end&&t.state==='running');
+    const finished=calls.findLast(t=>t.sentAt||t.state==='completed');
+    const last=live.some(t=>t.sentAt&&(t.role==='final'||j.mode==='direct'))&&j.usage?.needed===0;
+    const changed=live.some(t=>(t.allocation?.revision||0)<(j.tuningRevision||0));
+    const row=(label,text)=>'<div class="dispatch-row"><b>'+label+'</b><span>'+esc(text)+'</span></div>';
+    const actions=readonly?button('team-viewModels','模型与思考强度 · 只读','settings','slim',j.id):
+      btn('ai','模型与思考强度','settings','slim tune-link',j.id,busy);
+    return '<section class="dispatch-bar" aria-label="项目模型设置"><div class="dispatch-head"><h2 title="'+esc(j.title)+'">'+esc(j.title)+'</h2><div class="buttons">'+
+      actions+(canPause?button('team-pause','暂停','pause','slim',j.id,busy):'')+
+      (['done','ended'].includes(j.stage)?button('team-newTuning','用新设置再做一版','note','link',j.id,busy):'')+'</div></div>'+
+      (live.length?live.map(t=>row('本轮',roundLine(t))).join(''):finished?row('上一轮',roundLine(finished)):row('本轮','还没有发出请求'))+
+      (readonly?row('下轮',j.stage==='ended'?'当前已结束，恢复前不会再发请求。':'无需再发送。原项目设置与成果保留。'):
+       last?row('下轮','计划中的最后一轮已发出。新设置只在后续返工或追加请求时生效。'):
+       row('预计下轮',nextLine(j))+(changed?'<small>本轮沿用原设置，新设置从下轮生效。</small>':''))+'</section>';
+  }
+  function modelHistory(j){
+    const list=(j.recent||[]).slice().reverse();
+    const preferences=Object.entries(j.tuning?.tools||{}).flatMap(([id,rules])=>Object.entries(rules).map(([stage,a])=>
+      [name(id),stageName[stage],a.model==='auto'?'自动选模型':a.model,intensity[a.effort],a.maxTokens?a.maxTokens+' 词元':''].filter(Boolean).join(' · ')));
+    const preset=({quality:'质量优先',economy:'节省用量'})[j.tuning?.preference]||'自动';
+    modal('模型与思考强度 · 只读','<div class="dispatch-history"><h3>项目最后保存的设置</h3><p>'+esc(preset)+'</p>'+
+      preferences.map(p=>'<p>'+esc(p)+'</p>').join('')+'<h3>最近的轮次</h3><small>最多显示 60 轮。模型名以客户端回报为准，标为“建议”的设置由客户端决定是否采用。</small>'+
+      (list.length?list.map(t=>'<div><b>'+esc(roundLine(t))+'</b>'+allocation(t)+'</div>').join(''):'<p>没有调用记录。</p>')+'</div>',
+      button('dismiss','关闭')+(['done','ended'].includes(j.stage)?button('team-newTuning','用新设置再做一版','settings','primary',j.id):''));
+  }
   function budget(j){
     const enabled=['queued','waiting','failed','paused'].includes(j.stage);
     const u=j.usage;
@@ -299,10 +343,9 @@ function createDailyBoard({modal,toast,problem,choice,pick,source,show,render,sy
       cost.details.map(t=>'<p>'+esc(t)+'</p>').join('')+'</details></div>':'';
     return '<div class="day-budget"><span>项目用量　<b>'+esc(u.used??u.sent)+'</b> / '+esc(j.limit??'未设置')+' 轮'+
       (u.short&&enabled?' · 至少还差 '+esc(u.short)+' 轮':'')+'</span>'+
-      (j.contentPassed||['done','exporting','ended'].includes(j.stage)?'':ai.buttonFor(j.tuning,j.id))+
       (enabled?btn('limit','调整上限','','link',j.id):'')+
       (edited?'<small class="active-rule">已启动的轮次沿用原设置。'+
-        (u.needed===0?'本轮仍用 '+esc(activeModel)+'。这是计划中的最后一轮，只有返工或继续时才会用'+(proNext?' Pro':'新设置')+'。':'下一轮才会使用新设置。')+'</small>':'')+
+        (u.needed===0&&j.recent.some(t=>t.sentAt&&!t.end&&(t.role==='final'||j.mode==='direct'))?'本轮仍用 '+esc(activeModel)+'。这是计划中的最后一轮，只有返工或继续时才会用'+(proNext?' Pro':'新设置')+'。':'下一轮才会使用新设置。')+'</small>':'')+
       (onlyFlash?'<small class="active-rule">Harness 本次只使用 Flash，未调用 Pro。</small>':'')+live+money+'</div>';
   }
   function allocation(t){
@@ -398,6 +441,7 @@ function createDailyBoard({modal,toast,problem,choice,pick,source,show,render,sy
     if(['fee-new','harness-new'].includes(el.id))showFeeImpact();
     if(el.id.startsWith('ai-'))return ai.typed(el);
     if(el.id==='team-brief'||el.id==='team-names')delete data.ignoredFiles;
+    if(el.id==='team-brief'&&!el.value.trim())delete data.substitutions;
     if(el.id==='team-brief')return recommend(el);
     if(el.id==='edition-note'&&data.edition)data.edition.reason=el.value;
     if(el.id==='project-limit')change(el);
@@ -553,7 +597,7 @@ function createDailyBoard({modal,toast,problem,choice,pick,source,show,render,sy
       if(key==='edit'){
         const res=await request('loadDraft',{id});
         if(!current())return;
-        const cfg={...fresh(),modeManual:true,assignment:j.assignment,edition:j.edition?structuredClone(j.edition):undefined,items:res.sources,ignoredFiles:j.ignoredFiles,draftId:id,mode:j.mode,feeFen:j.feeFen??null,harnessFen:j.harnessFen??null,
+        const cfg={...fresh(),modeManual:true,assignment:j.assignment,edition:j.edition?structuredClone(j.edition):undefined,items:res.sources,substitutions:j.substitutions,ignoredFiles:j.ignoredFiles,draftId:id,mode:j.mode,feeFen:j.feeFen??null,harnessFen:j.harnessFen??null,
           tuning:j.tuning||fresh().tuning,strictTeam:j.strictTeam};
         if(cfg.edition&&res.terms?.length)cfg.edition.terms=res.terms;
         for(const r of cfg.edition?.items||[])if(r.status!=='skip'&&!cfg.items.some(f=>f.priorRef===r.ref))r.status='pending';
@@ -603,7 +647,7 @@ function createDailyBoard({modal,toast,problem,choice,pick,source,show,render,sy
       if(current())toast(({end:'已结束，记录和文件保留',reopen:'已恢复进度，未发送新请求',unpin:'已撤回约定',withdraw:'后续请求不再附带这份资料',cancel:'已取消，未发送。本机记录仍保留',pin:'约定已置顶',setLimit:'已调整项目上限',archive:args.value?'已归档，记录和资料保留，可找回':'已移出归档'})[op]);
     }finally{pending=false;}
   }
-  return {carryText,reset,clear,act,bar,helpers,hint,advanced,lock:()=>{data.modeManual=true;data.manualTeam=true;},restrict:fen=>{data.feeFen=Math.min(data.feeFen??Infinity,fen);approvedPro='';render();},partial,selectAll:(index,all=true)=>recut(index,data.items[index],all),config,input,history,references,parked,budget,list,change,typed,allocation,
+  return {carryText,modelBar,modelHistory,reset,clear,act,bar,helpers,hint,advanced,lock:()=>{data.modeManual=true;data.manualTeam=true;},restrict:fen=>{data.feeFen=Math.min(data.feeFen??Infinity,fen);approvedPro='';render();},partial,selectAll:(index,all=true)=>recut(index,data.items[index],all),config,input,history,references,parked,budget,list,change,typed,allocation,
     assign(value){
       data.assignment=value;data.modeManual=true;data.manualTeam=true;approvedPro='';
       if(value)data.mode='team';

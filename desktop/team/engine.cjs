@@ -344,14 +344,14 @@ class Team extends EventEmitter{
     };
     const invoke=opts=>{
       require('./rounds.cjs').apply(job,{running:true});
-      require('./money-rules.cjs').verifyLimits(job);
+      require('./money-rules.cjs').verifyLimits(job,{ask:true});
       if(run.localOnly)throw Object.assign(Error('changed'),{pause:'要求已有新变化，本次只做本机检查。请确认后再继续。'});
       return this.invoke(run,opts,guard,save);
     };
     try{
       const budget=()=>{guard();checkBudget(job,this.pickup.channels?.status());};
       await pipeline({job,request,guard,save,log,progress,invoke,budget,supplements:ctx.supplements,output:this.output,renderPdf:this.renderPdf});
-      guard();job.stage='done';job.message=job.checks?.notes?.length?'已保存成果。请查看本机检查和还需确认的内容。':job.mode==='direct'?'已直接完成并保存。本机核对了文件，未另请 AI 复核。':'全部通过，成果已保存。';
+      guard();job.stage='done';job.message=job.checks?.notes?.length?'已保存成果。请查看本机检查和还需确认的内容。':job.mode==='direct'?'已直接完成并保存。本机核对了文件，未另请 AI 复核。':'成果已保存。可查看已核对的条件和下一步。';
       this.save(ctx,job);
     }catch(e){
       if(ctx!==this.ctx||controller.signal.aborted||ctx.broken)return;

@@ -148,4 +148,4 @@ function audit(request,tables,docs,check,note){
   if(missing.length)note('没有充分证据，尚未核对'+missing.join('、')+'。请人工确认。');
   if(target||needed)note('请确认实际参加人数、游戏内容与场地安排。程序只能对照明确写出的数字与列表。');
 }
-module.exports={audit,integer,listedRounds,gender};
+module.exports={audit,integer,listedRounds,gender,markdown};

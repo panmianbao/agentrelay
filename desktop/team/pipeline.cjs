@@ -41,12 +41,23 @@ async function pipeline(env){
 
 async function run({job:j,request,guard,save,log,progress,invoke,budget=()=>{},supplements,output,renderPdf}){
   const leader=j.leader,reviewer=j.reviewer||leader,people=await request('agents');
+  const money=require('./money-rules.cjs');
+  money.verifyLimits(j,{ask:true});
+  // Summarise changes from this recipient's scope only. Do not disclose another
+  // worker's material or allow the model to apply the same delta a second time.
+  const adjusted=(slot=0)=>{
+    const changes=changesFor(j,slot);
+    if(slot&&changes.length!==(j.changes||[]).length)return {};
+    const entries=money.overview({...j,changes,replies:slot?j.replies.filter(x=>!x.slot||x.slot===slot):j.replies});
+    const updates=entries.filter(x=>x.previous!==undefined).map(x=>x.text);
+    return updates.length?{currentBudget:'已按先后顺序计算过变更，请直接采用以下结果，不再累加。'+updates.join('。')}:{};
+  };
   if(questions.waiting(j,0))questions.checkpoint(j);
   j.criteria=contract(j);
   const replies=()=>supplements?supplements(j):j.replies.map(({text,answer,slot})=>({question:text,answer,slot}));
   const direct=j.mode==='direct';
   const protectShared=require('./shared-guard.cjs').protectShared(j);
-  const base=(slot=0)=>({...(direct?{mode:'direct'}:{}),requirement:require('./carry.cjs').request(j),supplements:replies(),criteria:j.criteria,
+  const base=(slot=0)=>({...adjusted(slot),...(direct?{mode:'direct'}:{}),requirement:require('./carry.cjs').request(j),supplements:replies(),criteria:j.criteria,
     changes:changesFor(j,slot).map(({id,slot,author,text,affects})=>({id,slot,author,text,affects}))});
   const decisions=async(role,data,step,slot=0)=>{
     const round=role==='plan'?1:step.round||1;
@@ -235,7 +246,7 @@ async function run({job:j,request,guard,save,log,progress,invoke,budget=()=>{},s
           protectShared(name,args);
           const value=await workerCall(name,args);
           valid();
-          if(name==='read_task_memory'&&!args?.before)return {...value,...selected(j,runAs,false,slot)};
+          if(name==='read_task_memory'&&!args?.before)return {...value,...selected(j,runAs,false,slot),...adjusted(slot)};
           if(name==='append_task_memory'){s.progress=args.text;save();}
           return value;
         }};

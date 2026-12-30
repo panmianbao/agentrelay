@@ -56,3 +56,27 @@ dialog:has(#tune-body) .caution{position:sticky;bottom:74px;background:#fff4df;b
  .tune-head p{grid-row:2;grid-column:1/-1}
  .tune-preset label{grid-column:1/-1}
 }
+
+.dispatch-bar{background:#f5faf9;border:1px solid #cce2de;border-radius:14px;padding:12px 16px;margin:0 0 12px;color:var(--ink);display:grid;gap:6px;min-width:0}
+.dispatch-head,.dispatch-head>.buttons{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px}
+.dispatch-head{justify-content:space-between;margin-bottom:3px}
+.dispatch-bar .tune-link{color:#125c54;background:#e0f3ef;border:1px solid #a1cec5;font-weight:650}
+.dispatch-row{display:grid;grid-template-columns:5em minmax(0,1fr);gap:0 8px;font-size:13px;line-height:1.6}
+.dispatch-row b{color:#386760;font-weight:600}
+.dispatch-row span,.dispatch-history{overflow-wrap:anywhere}
+.dispatch-history>div{display:grid;gap:5px;padding:12px 0;border-bottom:1px solid #dce6e3}
+@media(max-width:720px){.dispatch-head,.dispatch-head>.buttons{gap:5px}.dispatch-bar{padding:10px}.dispatch-row{grid-template-columns:4em minmax(0,1fr)}}
+
+.project-money,.format-history,.check-guidance{border-radius:12px;padding:12px 15px;margin:12px 0;background:#f5f8fb;color:#284056;overflow-wrap:anywhere;font-size:13px;line-height:1.6}
+.format-history{background:#fff6e1;color:#7f501b;border:1px solid #f2dfb6}
+.project-money p,.format-history p,.check-guidance p{margin:4px 0}
+.project-money dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(114px,1fr));gap:9px;margin:8px 0}
+.project-money dt{color:#496074;font-size:12px}
+.project-money dd{font-variant-numeric:tabular-nums;font-size:15px;font-weight:650;margin:1px 0;color:var(--ink)}
+.project-money small{font-size:12px;color:#4c6375}
+.dispatch-bar+.result-alert{margin-top:12px}
+
+.team-current .dispatch-head h2{font-size:17px;line-height:1.45;margin:0;flex:1 1 210px;min-width:0;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere}
+.dispatch-bar .dispatch-head .buttons{margin:0}
+.dispatch-bar+dl.where-now{margin-top:10px}
+.project-money .between{gap:8px;flex-wrap:wrap}

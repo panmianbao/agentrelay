@@ -29,6 +29,7 @@ function check(j){
     (!blank&&!j.members.includes(j.leader))||(j.reviewer&&!j.members.includes(j.reviewer))||!j.members.every(x=>Object.hasOwn(providers,x))||
     !Array.isArray(j.steps)||!Array.isArray(j.events)||!Array.isArray(j.replies)||!Array.isArray(j.turns)||
     !j.brief||typeof j.brief!=='string'||j.brief.length>10000)throw Error('storage');
+  if(j.substitutions)require('../ui/requests.js').substitutions(j.substitutions);
   if(j.assignment)require('../ui/work-intent.js').validate(j.assignment,j);
   if(j.unsent!==undefined&&(!Array.isArray(j.unsent)||j.unsent.length>150||j.unsent.some(r=>
     typeof r?.question!=='string'||typeof r.value!=='string'||r.value.length>2000)))throw Error('storage');
@@ -235,10 +236,10 @@ function summary(j){
   return {...describe(j),availableTerms:require('./carry.cjs').suggestions(j),...identity(j),participation:participation(j),endedFrom:j.endedFrom,id:j.id,planOnly:!!j.planOnly,mode:j.mode||'team',limit:j.limit,feeFen:j.feeFen??null,archived:!!j.archived,brief:j.brief,title:plan?.title||shortTitle(j.brief),goal:plan?.goal,stage:j.stage,
     updated:j.updated,created:j.created,queuedAt:j.queuedAt,message:j.message,leader:j.leader,members:j.members,models:j.models,
     harnessModels:[...new Set(j.turns.filter(t=>t.driver==='dsh'&&t.sentAt).map(t=>t.allocation?.model||'unknown'))],
-    tuning:j.tuning,tuningRevision:j.tuningRevision||0,harnessFen:j.harnessFen??null,
+    nextRound:require('./next-round.cjs').nextRound(j),tuning:j.tuning,tuningRevision:j.tuningRevision||0,harnessFen:j.harnessFen??null,
     unsent:j.unsent||[],root:j.root.id,review:j.root.review,passes:j.root.passes,question:j.question,questions:groups(j).map(q=>({...q,...require('./editions.cjs').scope(j,q)})),round:j.root.round,
     changes:j.changes||[],drafts:j.drafts?.length||0,reviewer:j.reviewer||j.leader,tools,
-    requirements:j.requirements,criteria:j.criteria,checks:j.checks,saved:j.saved,contentPassed:j.root.phase==='verified',
+    substitutions:j.substitutions,requirements:j.requirements,criteria:j.criteria,checks:j.checks,saved:j.saved,contentPassed:j.root.phase==='verified',
     assignment:j.assignment,settingsOnly:!!j.settingsOnly,ignoredFiles:j.ignoredFiles,canCorrect:!!(j.product&&j.checks&&!j.checks.ok&&['failed','paused'].includes(j.stage)&&!j.question&&!j.changes?.length),
     feeConflict:require('./fees.cjs').feeConflict(j),duplicateRows:j.duplicateRows,limits:require('./money-rules.cjs').overview(j),
     audit:j.audit?.mode==='parts'?{total:j.audit.count,done:j.audit.done.map(({name,start,end,report})=>({name,start,end,report})),

@@ -32,6 +32,7 @@ function prepareProject(ctx,fields,options,draftOnly=false){
   const job={version:1,planOnly,strictTeam:mode==='team'&&fields.strictTeam===true,id:draft?.id||newID(),mode,limit,brief,...(settingsOnly?{settingsOnly:true}:{}),requirements,...options,feeFen,
     created:draft?.created||now(),stage:'planning',steps:[],events:[],turns:[],replies:[],tuning,harnessFen,tuningRevision:0,
     root:{generation:0,owner:options.leader,round:0,passes:0}};
+  if(fields.substitutions?.length)job.substitutions=require('../ui/requests.js').substitutions(fields.substitutions).map(r=>r.key);
   if(fields.assignment)job.assignment=require('../ui/work-intent.js').validate(fields.assignment,job);
   ctx.materials.choose(ctx,fields,job);
   require('./editions.cjs').applyEdition(ctx,fields,job,draft,draftOnly);
@@ -54,7 +55,7 @@ function prepareProject(ctx,fields,options,draftOnly=false){
     throw Error('完整协作至少需要 7 轮。请提高上限、改为直接做，或明确选择只做计划。');
   const conflict=require('./fees.cjs').feeConflict(job);
   if(conflict&&!draftOnly)throw Error(conflict.message);
-  if(!draftOnly)require('./money-rules.cjs').verifyLimits(job);
+  if(!draftOnly)require('./money-rules.cjs').verifyLimits(job,{preflight:true});
   return job;
 }
 

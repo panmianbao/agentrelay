@@ -9,7 +9,7 @@ const categories=[
 ];
 const cost=/预算|经费|总(?:金额|花费|用费|费用|支出|额|开支|价|成本)|上限|金额|费用|花费|开销|开支|支出|成本|限额|控制在/;
 const bound=/上限|限额|不得超|不能超|不许超|不应超|不可超|不要超|不超|严禁超|最多|至多|不能高于|不高于|不得高于|控制在|≤|<=|小于等于|以内|之内|以下|封顶|不能多于|不得多于|别超/;
-const model=/(?:AI|接口|调用|模型|推理|Token|DeepSeek|Harness|Codex|OpenCode|千问|API)\s*(?:的|总|使用|调用|额外|本次|项目|推理|模型|费用|消耗|花费|金额|费|成本|预算|开支|额度|余额|最多|上限|不超过|限额)/i;
+const model=/(?:AI|接口|调用|模型|推理|Token|DeepSeek|Harness|Codex|OpenCode|千问|API)\s*(?:的|总|使用|服务费|调用|额外|本次|项目|推理|模型|费用|消耗|花费|金额|费|成本|预算|开支|额度|余额|最多|上限|不超过|限额)/i;
 const unit=/人均|每人|每位|单人|每组|每份|单价|每次|每桌|单项/;
 const normal=s=>String(s||'').normalize('NFKC').replace(/\s+/g,'').replace(/(\d),(?=\d{3}(?:\D|$))/g,'$1').replace(/人民币|RMB|CNY|¥/ig,'');
 // A composite amount must be consumed in one token. Never fall back to
@@ -29,8 +29,8 @@ function yuan(input){
     return Number.isSafeInteger(total*100)?total*100:null;
   }
   if(/^\d+(?:\.\d{1,2})?[万千]?$/.test(input)){
-    const x=parseFloat(input);
-    const v=Math.round(x*100)*(input.endsWith('万')?10000:input.endsWith('千')?1000:1);
+    const [w,f='']=input.replace(/[万千]$/,'').split('.');
+    const v=(Number(w)*100+Number(f.padEnd(2,'0')))*(input.endsWith('万')?10000:input.endsWith('千')?1000:1);
     return Number.isSafeInteger(v)?v:null;
   }
   if(!/^[零一二两三四五六七八九十百千万]+$/.test(input))return null;
@@ -45,7 +45,12 @@ function yuan(input){
   const n=(total+piece+digit)*100;
   return Number.isSafeInteger(n)?n:null;
 }
-const replaceAmount=/(?:改成|改为|改到|调整为|调整至|替换为|更正为|改至|降至|上调到|下调到|提高至|修改为|变更为)/;
+const replaceAmount=/(?:改成|改为|改到|调整为|调整至|替换为|更正为|改至|降至|上调到|下调到|提高至|修改为|变更为|(?:增(?:加)?|加|追加|提高|提升|上调|下调|调低|调高|降(?:低)?|减(?:少)?|削减|调|改)(?:到|至|为))/;
+const deltaRe=/(追加|增加|增补|新增|再加|再增|多加|加上|补充|提高|调高|上调|加|降低|减少|减去|削减|下调|调低|扣除|减|[+−-])(?:了|的|共|约|为|总|额外|预算|经费|费用|金额|总额|上限|:|=)*$/;
+const uncertainAction=/建议|暂估|大概|假如|如果|可否|能否|能不能|是否|考虑|可能|不增加|不加|不减|不追加|不提高|不降|不能(?!超)|不要|不再|不想|不用|不能再|不许|暂不|暂时不|无需|不要再|不允许|避免|别再|别把|不要把|能否把|可以再?|希望能/;
+const foreign=/美元|港币|港元|欧元|美金|美刀|日元|日圆|台币|新台币|澳元|加元|英镑|韩元|泰铢|[$€£₩]|(?:USD|EUR|GBP|JPY|HKD|CAD|AUD|TWD|KRW|THB)/i;
+const moneyText=v=>(v/100).toLocaleString('zh-CN',{maximumFractionDigits:2})+' 元';
+const labelFor=name=>name==='总额'?'总预算':name+'预算';
 const nonMoney=/^(?:个|位|组|人(?!民币)|名|天|次|轮|月|日(?!元)|时|点|张|件|队|份|页|列|行|%|分钟|字|词|项|条|段|章|部|款式|家|场|辆|小时|秒|周|岁|年|公里|米|台|号|席|桌|张|[：:])/;
 const identifier=/(?:电话|手机|联系方式|联系号码|编号|序号|单号|日期|截止时间|日期时间|版本号|邮编|工号|页码|号码|预算单号|身份证)(?:号码|为|是|上限|最多|不超过|[:=])*$/;
 function subject(scope){
@@ -58,14 +63,19 @@ function subject(scope){
   return matches[0]||'总额';
 }
 function entries(j){
+  const seenChanges=new Set();
   const out=[{text:j.brief,source:'原需求'},...require('./carry.cjs').chosen(j).map(t=>({text:t.text,source:'沿用条件'}))],changes=j.changes||[],replies=j.replies||[];
   for(let i=0;i<=changes.length;i++){
-    if(i)out.push({text:changes[i-1].text,source:'变更 '+i});
+    if(i){
+      const change=changes[i-1];
+      if(change.id==null||!seenChanges.has(change.id))out.push({text:change.text,source:'变更 '+i});
+      if(change.id!=null)seenChanges.add(change.id);
+    }
     for(const r of replies.filter(r=>(r.afterChange||0)===i)){
       let text=r.answer;
       if(!text)continue;
       if(/^(?:约|最多|不超过|上限|控制在|人民币|¥)?[\d.,零一二两三四五六七八九十百千万wk]+元?(?:以内)?[。！]?$/.test(normal(text))&&cost.test(r.text||'')&&!model.test(r.text)){
-        const name=subject(r.text);
+        const name=r.text.startsWith('请确认总预算')?'总额':subject(r.text);
         text=(name==='总额'?'总预算':name+(name.includes('＋')?'合计':''))+(bound.test(r.text)?'上限':'')+text;
       }
       out.push({text,source:'补充回答'});
@@ -75,6 +85,8 @@ function entries(j){
 }
 function rules(job){
   const parts={},soft={},unresolved={},records=[];
+  // Replay only the immutable user inputs. No previous calculated balance is fed back.
+  const personal=new Set();
   for(const {text,source} of entries(job)){
     const clauses=normal(String(text||'').replace(/[\r\n]+/g,'。')).split(/[，,；;。！？!?\n]/);
     for(let n=0;n<clauses.length;n++){
@@ -91,41 +103,92 @@ function rules(job){
         const scope=left.split(/(?:其中|另外|另有|并且)/).at(-1),suffix=right.match(/^(?:元|块)?(?:以内|之内|以下|封顶|左右|上下|为上限)?/)?.[0]||'';
         const qualified=scope+raw+suffix;
         last=end;
-        if(/可以(?:提高|调整|增加)|能否|能不能|是否(?:可以|允许)/.test(scope)||model.test(scope)||unit.test(scope)||/每人|每份|\/人/.test(right.slice(0,4)))continue;
+        if(/已付|实付|已缴|已支付|已花|已支出|已用|待付|尚欠|未付|剩余|余额|已开销|计划开销|计划支出|计划花费|预计开销|预计支出|实际花费|实际支出/.test(scope)&&!/(?:全队|整体|总预算|预算上限)/.test(scope))continue;
+        if(model.test(scope)||/(?:能否|能不能|是否(?:可以|允许))/.test(scope))continue;
         const name=subject(scope),cat=name!=='总额';
-        const replace=replaceAmount.test(scope)&&!/(?:建议|暂估|大概|约|尝试|如果|假如|可否|是否|考虑|希望能|可能)/.test(scope);
+        const prev=parts[name]||soft[name],unresolvedBefore=unresolved[name];
+        const explicit=replaceAmount.test(scope);
+        const action=scope.replace(/(?:美元|港币|欧元|美金|日元|英镑|USD|JPY|EUR|GBP|HKD|[$€£])$/i,'');
+        const verb=explicit?null:deltaRe.exec(action)?.[1];
+        const standalone=!!verb&&(!/^[+−-]$/.test(verb)||pos===scope.length&&!!prev)&&/^(?:请|再|另外|额外|还|要|继续|帮我|把|再帮我|现在|共|多)*(?:追加|增加|增补|新增|再加|再增|多加|加上|提高|调高|上调|加|降低|减少|减去|削减|下调|调低|扣除|减|[+−-])(?:了|约|共|:|=)*$/.test(action);
+        if((verb||explicit)&&uncertainAction.test(scope))continue;
+        if(/^(?:元|块)?(?:的)?(?:预算表格|预算表|个字|款式|份文件)/.test(right))continue;
+        const replace=explicit&&!/约|尝试/.test(scope);
+        const bare=(standalone||explicit&&/^(?:请|再|直接)?(?:改为|改到|改成|调整为|调整到|改至|增加到|增至|减少到|减至)$/.test(scope))&&
+          ((/^(?:元|块|$)/.test(right)||foreign.test(right.slice(0,5))||foreign.test(scope))&&(!!prev||!!unresolvedBefore||source!=='原需求'||/元|块/.test(suffix)||standalone&&/追加|增加|减少/.test(scope)));
         const hard=bound.test(qualified)||/^(?:严禁|不能|不得|不可|请勿|不要|不许)超/.test(clauses[n+1]||'')||
-          !!(replace&&(parts[name]||unresolved[name]?.hard));
-        if(!cost.test(scope)&&!(hard&&/[元万千块wW]/.test(raw+suffix))&&!(cat&&/^元/.test(right)))continue;
-        if(!cost.test(scope)&&!hard&&!cat)continue;
+          !!((replace||verb)&&(parts[name]||unresolvedBefore?.hard));
+        if(!cost.test(scope)&&!bare&&!(cat&&verb&&prev)&&!(hard&&/[元万千块wW]/.test(raw+suffix))&&!(cat&&/^(?:元|块)/.test(right)))continue;
+        if(!cost.test(scope)&&!hard&&!cat&&!bare)continue;
         if(!/[\d万千十百]/.test(raw)&&!/^元/.test(right))continue;
-        if(/(?:版本|第|表格|核对|格式|方案|任务|项目编号|[.])$/.test(scope)||/^(?:[.]\d|[年岁]|[a-zA-Z])/.test(right))continue;
+        const foreignMoney=foreign.test(scope)||foreign.test(right.slice(0,5));
+        if(/(?:版本|第|表格|核对|格式|方案|任务|项目编号|[.])$/.test(scope)||/^(?:[.]\d|[年岁])/.test(right)||!foreignMoney&&/^[a-zA-Z]/.test(right))continue;
+        const personalUnit=/人均|每人|每位|单人|每组|每份|每桌/.test(scope)||/^(?:元|块)?(?:每人|每份|\/人|一人|人均)/.test(right);
+        if(!personalUnit&&unit.test(scope))continue;
         const value=yuan(raw);
-        const row={name,value,hard,source,phrase:qualified.slice(-64)};
+        const row={name,value,hard,source,phrase:(qualified+(foreignMoney?right.slice(0,4):'')).slice(-64)};
+        if(personalUnit){
+          personal.add(name);
+          if(!verb&&!/还是|或者|或全|全队或|不确定/.test(clause))continue;
+        }
+        if(!verb&&!personalUnit)personal.delete(name);
+        const unclearScope=personalUnit||verb&&personal.has(name)&&!/(总预算|全队|全程|整体|总额|合计)/.test(scope);
+        if(unclearScope)row.reason='请区分人均和全队金额';
+        else if(foreignMoney)row.reason='含有其他币种，不能直接和人民币相加';
+        else if(verb){
+          const direction=/减|降|扣|下调|调低|[-−]/.test(verb)?-1:1;
+          if(!prev||unresolvedBefore)row.reason='没有可直接加减的原金额';
+          else if(value==null||!Number.isSafeInteger(prev.value+direction*value)||prev.value+direction*value<0)row.reason='调整后的金额无法确定或低于零';
+          else {
+            row.previous=prev.value;
+            row.delta=direction*value;
+            row.value=prev.value+row.delta;
+          }
+        }else if(prev&&replace&&value!==null)row.previous=prev.value;
         records.push(row);
-        if(value===null||/美元|港币|欧元|美金|日元/.test(right.slice(0,5))){
-          if(hard||!cat)unresolved[name]=row;
+        if(row.reason||row.value===null){
+          if(row.reason||hard||!cat)unresolved[name]=row;
         }else if(hard){
-          if(!parts[name]||parts[name].value>=value||source!=='原需求'||replace||/已确认|后续更正/.test(scope))parts[name]=row;
+          if(!parts[name]||parts[name].value>=row.value||source!=='原需求'||replace||verb||/已确认|后续更正/.test(scope))parts[name]=row;
           delete unresolved[name];
-        }else soft[name]=row;
+        }else{
+          soft[name]=row;
+          if(!unresolvedBefore?.hard)delete unresolved[name];
+        }
       }
     }
   }
   return {total:parts['总额']||soft['总额'],parts:Object.values(parts).filter(x=>x.name!=='总额'),unknown:Object.values(unresolved),records};
 }
+function describe(row){
+  const name=labelFor(row.name);
+  if(row.previous===undefined)return (row.name==='总额'?name:row.name)+(row.hard?'不超过':'约')+row.value/100+' 元';
+  return name+(row.hard?'上限':'')+'原有 '+moneyText(row.previous)+'，'+
+    (row.delta===undefined?'改为 ':((row.delta<0?'减少 ':'追加 ')+moneyText(Math.abs(row.delta))+'，现为 '))+moneyText(row.value);
+}
 function overview(j){
   const {total,parts,unknown}=rules(j);
-  return [total,...parts].filter(Boolean).map(row=>({name:row.name,source:row.source,hard:row.hard,amount:row.value,
-    text:(row.name==='总额'?'总预算':row.name)+(row.hard?'不超过':'约')+row.value/100+' 元'}))
-    .concat(unknown.map(r=>({name:r.name,source:r.source,text:'待确认 '+r.phrase})));
+  return [total,...parts].filter(row=>row&&!unknown.some(x=>x.name===row.name)).map(row=>({
+    name:row.name,source:row.source,hard:row.hard,amount:row.value,text:describe(row),
+    ...(row.previous===undefined?{}:{previous:row.previous,delta:row.delta})}))
+    .concat(unknown.map(r=>({name:r.name,source:r.source,text:'待确认 '+r.phrase+(r.reason?'，'+r.reason:'')})));
 }
-function verifyLimits(j){
+function hint(r){
+  const label=labelFor(r.name);
+  return '请确认'+label+'。'+r.source+'中的“'+r.phrase+'”金额不明确'+(r.reason?'，'+r.reason:'')+
+    '。调整后全队的'+label+(r.hard?'上限':'')+'是多少人民币？请直接填写最终数字，例如 10000 元。';
+}
+function verifyLimits(j,{ask=false,preflight=false}={}){
   const r=rules(j).unknown[0];
-  if(r){
-    const hint=r.source+'中的“'+r.phrase+'”金额不明确。请用人民币数字写清'+r.name+'，例如总预算不超过 10000 元。';
-    throw Object.assign(Error(hint),{pause:hint});
+  if(!r)return;
+  if(preflight&&r.reason)return; // The run opens an answer card before any model call.
+  if(ask){
+    const questions=require('./questions.cjs');
+    questions.ask(j,{text:hint(r),slot:0});
+    questions.checkpoint(j);
   }
+  const message=hint(r);
+  throw Object.assign(Error(message),{pause:message});
 }
 function itemsFor(sheets,tables,category){
   const wanted=categories.filter(([name])=>category.split('＋').includes(name));

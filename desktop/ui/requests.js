@@ -177,6 +177,16 @@ const DeliveryIntent=(()=>{
     }
     return {choices,nextBrief,nextNames};
   }
+  // Store only the original file types and the selected alternatives. Deleted
+  // draft text and attachment paths must not be kept or sent to providers.
+  function substitutions(keys=[]){
+    if(!Array.isArray(keys)||keys.length>3||keys.some(key=>!['word','excel','ppt'].includes(key)))throw Error('请重新确认替代格式。');
+    return unique(keys).map(key=>{
+      const [,desc,suffix]=categories[key];
+      const original={word:'旧版 Word（.doc 或 .docm）',excel:'旧版 Excel（.xls 或 .xlsm）',ppt:'可编辑演示文稿（PPT/PPTX）'}[key];
+      return {key,original,desc,suffix,text:'原要求为'+original+'，已选择改用'+desc+'（.'+suffix+'），不生成原格式。'};
+    });
+  }
   function outputs(text='',sourceNames=[]){
     const names=[],types=[],counts={};
     const pattern=/(?:^|[^a-zA-Z\d_.:/\\-])([a-zA-Z\d_][a-zA-Z\d_./-]{0,99}\.(?:md|txt|tsv|csv|xlsx|docx|pdf|json|html|css|js|cjs|mjs|jsx|ts|tsx|py|java|go|rs|sql|xml|vue|yaml|yml|toml|c|cpp|h|cs))(?=$|[^a-zA-Z0-9_])/gi;
@@ -218,6 +228,10 @@ const DeliveryIntent=(()=>{
     }
     if(/(?:更新|修改|编辑|补全|补齐|填好)[^，。；\n]{0,30}(?:表格|这张表|名单|Excel|xlsx)[^。；\n]{0,24}(?:另存|重新交付|交回|导出|保存一份)/i.test(text)&&!types.some(t=>t==='xlsx'||t==='csv'))
       types.push(sourceNames.some(n=>/\.csv$/i.test(n))?'csv':'xlsx');
+    // Explicit requests for a standalone document must not disappear when a
+    // neighbouring format changes. References to an input document do not count.
+    if(/(?:给我|做|制作|写|交付|提供|需要|生成|输出|附上|再给|做成)\s*(?:一份|个|一个|一篇)?(?:独立的?|可编辑的?)?文档(?=$|[。；，\s、和与及加或+])/m.test(output)&&
+       !/(?:纯文本文档|文档格式|文档说明|文档模板|文档内容|文档里|\.md\b|\.txt\b|PDF\s*文档)/i.test(output))types.push('docx');
     return {names:unique(names),types:unique(types),counts};
   }
   function adjusted(auto,ignored=[]){
@@ -250,6 +264,6 @@ const DeliveryIntent=(()=>{
     const count=['xlsx','csv','tsv','json'].reduce((n,k)=>n+(auto.types.includes(k)?(auto.counts[k]||1):0),0);
     return count>1&&/预算|经费|报价|费用|支出|成本/.test(text)&&!/(?:名单|报名|花名册|人员表|座位|分组表)/.test(text);
   }
-  return {office,outputs,list,adjusted,inferred,rounds,roundWarning,spending,feeGuard,overlaps,groupKey,moneyModes,askBudget};
+  return {office,substitutions,outputs,list,adjusted,inferred,rounds,roundWarning,spending,feeGuard,overlaps,groupKey,moneyModes,askBudget};
 })();
 if(typeof module!=='undefined')module.exports=DeliveryIntent;

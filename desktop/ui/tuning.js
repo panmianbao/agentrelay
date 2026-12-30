@@ -153,7 +153,7 @@ function createTuning({modal,btn,request,epoch,pick,ownerList,read,write,sync,to
           (s.opts.feeFen==null&&s.opts.harnessFen==null?'当前未设金额上限。':'它与 Flash 共用金额上限。')+'</span></label>':
           hasPro(s.prefs)?'<p class="tune-status">Pro 设置已保留，当前分工不使用。重新启用时需确认费用。</p>':'')+
         presets(s)+(s.turns.length?'<p class="tune-live">'+
-          (s.opts.usage?.needed===0?'这是计划中的最后一轮。本轮仍用 '+esc(active(s.opts).map(t=>t.model||name(t.driver)).join('、'))+'。只有返工或继续处理时才会用新设置。':
+          (s.opts.usage?.needed===0&&active(s.opts).some(t=>t.sentAt&&(t.role==='final'||s.opts.mode==='direct'))?'这是计划中的最后一轮。本轮仍用 '+esc(active(s.opts).map(t=>t.model||name(t.driver)).join('、'))+'。只有返工或继续处理时才会用新设置。':
           '当前 '+s.turns.length+' 轮仍按原设置处理。新设置从下一次调用开始生效。')+'</p>':'');
     }
     dialog.querySelector('.bottom').innerHTML=s.restart?

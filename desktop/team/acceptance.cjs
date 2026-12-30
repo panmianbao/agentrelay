@@ -136,7 +136,7 @@ function values(text,r) {
 function checkProduct(job,product=job.product,{legacy=false}={}){
   const files=validateFiles(product.files),spec=legacy?job.criteria:contract(job),items=[],sources=[],tables=[],notes=[];
   const check=(label,ok,detail='')=>items.push({label,ok:!!ok,detail});
-  check('文件内容与本轮交付一致',files.length>0,'没有可交付的文件');
+  check('收到可识别的交付文件',files.length>0,'没有可交付的文件');
   for(const name of spec.names)check('文件 '+name,files.some(f=>f.name===name),'缺少指定文件 '+name+'，请按原文件名交付');
   for(const type of spec.types){
     const n=spec.counts?.[type]||1,found=files.filter(f=>f.name.toLowerCase().endsWith('.'+type)).length;
@@ -181,7 +181,7 @@ function checkProduct(job,product=job.product,{legacy=false}={}){
   columnsFor(spec.columns,legacy?{}:spec.columnScope);
   for(const rule of sets)columnsFor(rule.columns,rule);
   if(!legacy)require('./same-copy.cjs').verifyCopies(job,files,check,msg=>notes.push(msg));
-  if(!legacy)audit(job,tables,sources,product,check,msg=>{if(!notes.includes(msg))notes.push(msg);});
+  const finance=legacy?null:audit(job,tables,sources,product,check,msg=>{if(!notes.includes(msg))notes.push(msg);});
   for(const n of [...spec.numbers,...sets.flatMap(s=>s.numbers.map(n=>({...n,file:s.name})))]){
     const hits=[];
     for(const f of sources){
@@ -222,7 +222,7 @@ function checkProduct(job,product=job.product,{legacy=false}={}){
     check(title,present&&!bad,bad?bad.name+' 写了 '+bad.v+'，应为 '+title:'请在交付文件中明确写出 '+title);
   }
   const errors=items.filter(x=>!x.ok).map(x=>x.detail);
-  return {revision:4,notes,items:items.map(x=>x.ok?{label:x.label,ok:true}:x),errors,ok:!errors.length,
+  return {revision:5,...(finance?{finance}:{}),notes,items:items.map(x=>x.ok?{label:x.label,ok:true}:x),errors,ok:!errors.length,
     files:files.map(({name,sha256,text})=>({name,sha256,characters:text.length}))};
 }
 module.exports={contract,checkProduct,table,equation,explicit};

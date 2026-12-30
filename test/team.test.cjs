@@ -1413,3 +1413,17 @@ test('a cancelled draft stays local until explicitly cleared and cannot be sent 
   await assert.rejects(s.team.act('start',{...inputs,sources:[fromDraft]}));
   assert.equal(s.runs.length,0);
 });
+
+
+test('budget clarification waits locally before planning, survives reload and only answers the matching question',testOptions,async t=>{
+  const s=await setup(t);
+  const j=await s.run({brief:'旅行预算增加1000元。'});
+  assert.equal(j.stage,'waiting',j.message);assert.equal(s.runs.length,0);
+  assert.equal(j.questions.length,1);assert.match(j.question.text,/请确认总预算.*全队/);
+  const q=j.question.id;s.team.attach();
+  await assert.rejects(s.team.act('resume',{id:j.id,answers:{unknown:'5000'}}),/更新/);
+  assert.equal(s.runs.length,0);
+  const result=await s.run({id:j.id,answers:{[q]:'6000元'}},'resume');
+  assert.equal(result.stage,'done',result.message);assert.equal(result.replies.length,1);
+  assert.equal(require('../desktop/team/money-rules.cjs').rules(result).total.value,600000);
+});
