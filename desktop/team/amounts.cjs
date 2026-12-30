@@ -16,19 +16,10 @@ function fen(value){
 }
 const fmt=n=>(n/100).toLocaleString('zh-CN',{maximumFractionDigits:2,useGrouping:false})+' 元';
 const diff=(a,b)=>fmt(Math.abs(a-b));
+const money=require('./money-rules.cjs');
 function budgetOf(text){
-  const t=plain(text).replace(/一万/g,'1万').replace(/(?:每人|人均|每位|每组|单人|单项)\s*(?:的)?\s*(?:费用|预算|花费|成本|开支|经费)?[^，。\n,；;]{0,18}/g,'').replace(/(?:AI|模型|调用|接口|项目的 AI)\s*(?:使用|调用)?(?:费用|花费|成本|预算)[^，。\n,；;]{0,25}/ig,'');
-  const re=new RegExp('(?:总预算|预算|经费|总花费|总费用|总支出|总价|支出上限|花费|费用)(?:金额|目标)?\\s*(?:控制在|为|是|:|=|在|按|请)?\\s*(上限(?:为|是)?|(?:不(?:得|可|能|应|要)?|严禁)超(?:过|出)?|最多|至多|不能高于|≤|<=|小于等于|约为?|大概|预计)?\\s*('+currency+'?\\s*'+amount+'(?![\\d.]|,\\d)\\s*万?\\s*元?)\\s*(以内|之内|以下|封顶|左右|上下)?','ig');
-  // Also handle “1 万以内” without a preceding 预算. Require a money
-  // unit and a ceiling so that participant numbers/dates aren't treated as fees.
-  const bound=new RegExp('(?<!\\d)(?<!\\d[.,])((?:不(?:得|可|能|应|要)?超(?:过|出)?|最多|至多|≤|<=)\\s*)?('+currency+'?\\s*'+amount+'\\s*(?:万元?|元))\\s*(以内|之内|以下|封顶)?','ig');
-  const bare=[...t.matchAll(bound)].filter(m=>(m[1]||m[3])&&!/^(?:人|名|张|次|个|位|份)/.test(t.slice(m.index+m[0].length))).at(-1);
-  const stated=[...t.matchAll(re)].at(-1);
-  const last=bare&&(!stated||bare.index>=stated.index+stated[0].length)?bare:stated;
-  if(!last)return null;
-  const value=fen(last[2]);
-  const hard=/上限|超|至多|最多|高于|≤|<=|小于等于|以内|之内|以下|封顶/.test(last[0]);
-  return value===null?null:{value,hard};
+  const limit=money.rules({brief:text}).total;
+  return limit?{value:limit.value,hard:limit.hard}:null;
 }
 const moneyHeader=/^(?:总?金额|合计金额|含税金额|费用金额|小计金额|费用|预算金额|金额小计|支出|总价|小计|预算|成本|合计|预估费用|预估金额|总费用|开支|总金额)(?:[(/]?(?:人民币|CNY|RMB|¥)?元?\)?)?$/i;
 const totalName=/^(?:(?:预算|经费|费用|金额|全部|总体|预计|预估|支出|成本|开支|活动|含税|项目|全程|最终|实际|各项|本次|本次活动|本次团建|所有项目|总费用|总预算|人民币)\s*){0,3}(?:总合计|总计|总额|合计|总金额|总费用|总支出|总预算|总花费|汇总|共计)(?:\s*[(（][^()（）]{0,55}[)）])?$/;
@@ -66,16 +57,24 @@ function examine(table,check,note){
   const given=totals[0];
   check(name+' 的 '+details.length+' 项明细合计 '+fmt(sum),given==null||given===sum,
     given==null?'':name+' 明细合计 '+fmt(sum)+'，表中合计 '+fmt(given)+'，相差 '+diff(sum,given)+'。请检查漏项或修改合计');
-  return {name,sum};
+  return {name,sum,col,totalRow:rows.findIndex(row=>row.some((s,k)=>k!==col&&totalName.test(plain(s).trim())))};
 }
 const totalRe=new RegExp('(预计合计|预算合计|总花费|合计费用|费用合计|总计费用|预算总额|总支出|总开销|总费用|总金额|总成本|合计|总计|总预算|共计|花费|费用总和)\\s*(?:[|:：=]\\s*)?(?:为|是|约为?|预计|共|合计)?\\s*('+currency+'?\\s*'+amount+'(?![\\d.]|,\\d)\\s*万?\\s*元?)','ig');
+// Look at the subject of this amount, not at arbitrary characters from a
+// preceding sentence. "吃喝合计" is a subtotal; "…餐饮。费用合计" is global.
+function partialAmount(before){
+  const topic=before.split(/[\n。！？,;!?]/).at(-1).replace(/[\s|:（）()【】\[\]#—-]/g,'');
+  if(/(?:全程|整场|全场|全部|整次|总体|整体|最终|所有项目|各项费用|整场活动|总共)$/.test(topic))return false;
+  if(/目标|上限|原定|原来|调整前|扣除|不含|未含|不超过|分摊|[单分小]项|分组|分队|每人|每组|人均|单价|不计入?/.test(topic.slice(-6)))return true;
+  return /(?:交通|车费|包车|车租|出行|往返|停车|过路|过桥|油费|住宿|住行|餐饮|餐食|吃喝|吃饭|茶歇|饮食|餐费|[早午晚正用聚]餐|午饭|饭费|零食|小吃|水果|便当|饮水|饮料|饮品|矿泉水|瓶装水|物资|物料|道具|奖品|礼品|保险|保费|场地|门票|场租|器材|备用|预备|应急|机动|基础|安全用品|杂费|服务费|运费|税费)(?:费|用|款|金|部分|项目|开销|支出|费用|开支|成本|金额|预估|预算|预计|的){0,3}$/.test(topic);
+}
 function printedTotals(source){
   const totals=[];
   const text=plain(source.body);
   for(const m of text.matchAll(totalRe)){
-    const before=text.slice(Math.max(0,m.index-16),m.index);
+    const before=text.slice(Math.max(0,m.index-40),m.index);
     const after=text.slice(m.index+m[0].length,m.index+m[0].length+10);
-    if(/目标|上限|原定|原来|调整前|扣除|不含|未含|不超过|分摊|[单分小]项|分组|分队|每人|每组|交通|餐饮|午餐|物资|人均|单价|基础|不计|备用|不计入/.test(before.slice(-5)))continue;
+    if(partialAmount(before))continue;
     if(/^(?:人|席|位|个|组|桌|队|次|轮|项|%|[+*×÷=]|以内|以下|封顶|为上限)/.test(after.trimStart()))continue;
     if(!/元|¥|CNY|RMB|万/i.test(m[2])&&/^(合计|总计|共计|花费)$/.test(m[1]))continue;
     if(m[1]==='花费'&&!/(?:^|[，,;；。:\s]|活动|团建|预计|共|实际)$/.test(before))continue;
@@ -117,10 +116,21 @@ function eventChecks(text,docs,check,note){
 }
 function audit(job,tables,sources,product,check,note){
   const request=[job.brief,...(job.changes||[]).map(x=>x.text)].join('\n');
-  const target=budgetOf(request);
-  const docs=[...sources.filter(f=>['md','txt','html'].includes(f.ext)),{name:'成果摘要',body:product.summary},{name:'交付正文',body:product.document}];
+  const limits=money.rules(job),target=limits.total;
+  for(const r of limits.unknown)check('核对'+r.name+'上限',false,r.source+'的“'+r.phrase+'”未能识别。请用明确的人民币数字补充'+r.name+'，例如总预算不超过 10000 元。');
+  const docs=[...sources.filter(f=>['md','txt','html','pdf','docx'].includes(f.ext)),{name:'成果摘要',body:product.summary},{name:'交付正文',body:product.document}];
   eventChecks(request,docs,check,note);
   const sheets=tables.map(t=>examine(t,check,note)).filter(Boolean);
+  for(const part of limits.parts){
+    const items=money.itemsFor(sheets,tables,part.name);
+    if(!items.length){
+      note('未找到可单独核算的'+part.name+'，请确认'+part.source+'上限 '+fmt(part.value)+'。');
+      continue;
+    }
+    const sum=items.reduce((n,x)=>n+fen(x.amount),0);
+    check(part.name+'合计 '+fmt(sum)+'，'+part.source+'上限 '+fmt(part.value),sum<=part.value,
+      part.name+'合计 '+fmt(sum)+'，超过上限 '+fmt(part.value)+'，超出 '+diff(sum,part.value)+'（'+part.source+'）。请调整'+part.name+'明细');
+  }
   if(sheets.length>1){
     note('有多份金额表，已分别复算。请确认表与表的关系及总预算。');return;
   }
@@ -143,8 +153,8 @@ function audit(job,tables,sources,product,check,note){
     const delta=total-target.value;
     const msg=delta===0?'恰好等于':delta>0?'高于':'低于';
     const detail='合计 '+fmt(total)+'，'+msg+(target.hard?'上限 ':'目标 ')+fmt(target.value)+(delta?'，相差 '+diff(total,target.value):'');
-    if(target.hard)check('经费不超过 '+fmt(target.value),delta<=0,detail+'。请按上限修改');
+    if(target.hard)check(target.source+' · 经费不超过 '+fmt(target.value),delta<=0,detail+'（'+target.source+'）。请按上限修改');
     else note(detail+'。请确认是否合适。');
   }
 }
-module.exports={audit,numberText,fen,budgetOf};
+module.exports={examine,audit,numberText,fen,budgetOf};

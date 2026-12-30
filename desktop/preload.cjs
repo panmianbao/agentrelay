@@ -9,6 +9,8 @@ const receive = channel => fn => {
   ipcRenderer.on('relay:' + channel, (_event, value) => fn(value));
 };
 contextBridge.exposeInMainWorld('relay', {
+  progress: invoke('progress'), onProgress:receive('progress'),
+  onCloseCheck:receive('closeCheck'), closeCheck:invoke('closeCheck'),
   info: invoke('info'), snapshot: invoke('snapshot'), feed: invoke('feed'), act: invoke('act'), team: invoke('team'),
   config: invoke('config'), pick: invoke('pick'), settings: invoke('settings'),
   archive: invoke('archive'),

@@ -20,6 +20,10 @@
 .ai-help h4{font-size:14px;color:var(--ink);margin:12px 0 4px}
 .ai-help p+p{margin-top:6px}
 .fee-summary{display:flex;flex:1 1 100%;min-width:0;align-items:center;flex-wrap:wrap;gap:4px 12px;border-top:1px solid var(--line);padding:4px 0}
+.fee-detail{flex:1 0 100%;overflow-wrap:anywhere}
+.fee-detail summary{font-size:12.5px;color:var(--accent);cursor:pointer}
+.fee-detail p{font-size:12.5px;line-height:1.55;margin:4px 0}
+.fee-form .fee-warning{padding:8px 12px;border-radius:7px;background:#fff6e3;color:#855117}
 .fee-summary .btn{font-size:12px;min-height:24px;padding:0;margin-left:auto}
 .fee-round{display:block;color:var(--soft);line-height:1.65;font-size:12px;overflow-wrap:anywhere;margin-top:2px}
 .brief-helper{flex-wrap:wrap;justify-content:start;gap:4px 12px}
@@ -63,7 +67,8 @@
 @media(max-height:730px),(max-width:1080px){
  .daily-bar{gap:6px 10px}
  .mode-pick button{min-height:28px;padding:4px 9px}
- .brief-helper small{display:none}
+ .brief-helper small:not(.file-types){display:none}
+ .brief-helper .file-types{font-size:11px;flex:1 0 100%;order:3}
  .brief-helper .buttons{gap:2px}
  .brief-helper .btn.link{padding:4px}
 }

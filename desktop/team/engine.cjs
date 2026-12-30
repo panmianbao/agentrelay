@@ -13,6 +13,9 @@ const {randomUUID}=require('node:crypto');
 const {pipeline}=require('./pipeline.cjs');
 const proConsent=require('./pro-consent.cjs');
 const {automatic}=require('../dispatch/channels.cjs');
+const workspace=require('./workspace.cjs');
+const privacy=require('./privacy.cjs');
+const templates=require('./templates.cjs');
 const questions=require('./questions.cjs');
 const {usage,checkBudget,adjust}=require('./usage.cjs');
 const {allocation}=require('./limits.cjs');
@@ -26,6 +29,8 @@ const messages={...errors,
   'local-truncated':'本地模型没有写完，未交付。请减少一次生成的内容，再继续。',
   'local-output':'本地模型没有给出完整内容。请检查它是否支持结构化回答，或选其他负责人新建项目。',
   'no-decision':'负责人本轮没有提交完整决定。已保留现有结果，可以继续。',
+  'print':'内容已通过，PDF 打印尚未完成。可重新保存一份，无需再次调用 AI。',
+  'office':'文档或表格无法读回。请检查交付记录，重新保存一份。',
   'export':'内容已通过，文件还没保存好。检查可用空间或目录权限，再点「重新保存一份」。原文件会保留，无需再调用 AI。',
   'changed':'刚收到新记录，或任务状态已变化。为避免误验收，请核对记录后继续。',
   'exhausted':'已达到本轮处理上限。请查看修改意见后再继续。',
@@ -42,10 +47,11 @@ const {Line,prepareProject}=require('./schedule.cjs');
 // answer can create a new project, add a provider, or change the destination.
 class Team extends EventEmitter{
   constructor({hub,pickup,profile=pickup.profile,output=join(profile,'成果'),detect=discover,
-    timeout=240000,drivers={}}){
+    timeout=240000,drivers={},renderPdf}){
     super();
     Object.assign(this,{hub,pickup,profile,output,detect,timeout});
     this.defaultOutput=output;
+    this.renderPdf=renderPdf;
     this.drivers={...pickup.drivers,ollama:runLocal,lmstudio:runLocal,...drivers};
     this.line=new Line(this);
     this.active=null;this.ctx=null;this.starting=false;this.catalog=[];
@@ -63,15 +69,18 @@ class Team extends EventEmitter{
     catch{this.ctx=null;}
     this.emit('changed');
   }
-  detach(){
+  detach(intentional=false){
     this.line.clear();
-    if(this.active)this.pause(this.active,'连接已断开。恢复连接后可以从上次进度继续。');
+    if(this.active){
+      if(intentional)this.pause(this.active,'退出前已暂停。已完成的工作保留，点击继续后才会再发送。');
+      else this.pause(this.active,'连接已断开。恢复连接后可以从上次进度继续。','connection');
+    }
     this.ctx?.close();
     this.ctx=null;
   }
   async close(){
     this.hub.off('status',this.status);
-    this.detach();
+    this.detach(true);
     await this.active?.promise;
   }
   require(){
@@ -96,7 +105,7 @@ class Team extends EventEmitter{
       ...(overview&&[job.root,...job.steps].some(s=>s.passes>0)?{proof:ctx.evidence(job.id)}:{}),...summary(job),proPending:proConsent.required(job),usage:usage(job,channels),adjusted:!!job.initialPlan,supplements:ctx.supplements(job),
       location:job.stage==='done'||job.root.phase==='verified'?ctx.dest.folder(job,this.output):undefined
     })):[];
-    return {...data,team:{projects,busy:this.active?.job.id,channels:data.auto?.channels,problem:!ctx||ctx.broken?messages.storage:
+    return {...data,team:{projects,summaryCount:ctx?.prefs?.digests?.length||0,busy:this.active?.job.id,channels:data.auto?.channels,problem:!ctx||ctx.broken?messages.storage:
       data.teamVersion!==2?'当前服务版本较早，请升级本机服务后再使用自动分工。':ctx.problem}};
   }
   folder(id){
@@ -106,7 +115,7 @@ class Team extends EventEmitter{
     catch{throw Error('原文件已移动或内容有变化。可以重新保存一份，原文件会保留。');}
   }
   inspect(job){
-    if(!job?.product||!job.root.id||!(job.stage==='done'||job.root.phase==='verified'))throw Error('请先完成总验收。');
+    if(!job?.product||job.stage==='ended'||!job.root.id||!(job.stage==='done'||job.root.phase==='verified'))throw Error('请先完成总验收。');
     const {dest}=this.require();
     try{return inspectExport(dest.resolve(job,this.output),job);}
     catch(e){
@@ -131,13 +140,18 @@ class Team extends EventEmitter{
     if(root.status!=='verified'||root.team?.id!==job.id||root.team.slot!==0||root.created_at!==job.root.created||
       root.result?.summary!==job.product.summary||ctx!==this.ctx)throw Error('请先核对项目总记录。');
     // Earlier verified projects retain their original criteria when saving a copy.
-    if(job.criteria && !checkProduct(job,job.product,{legacy:!job.checks?.revision}).ok)throw Error('内容已发生变化，请先核对项目记录。');
+    if(job.criteria && !checkProduct(job,job.product,{legacy:!job.checks?.revision||job.checks.revision<3}).ok)throw Error('内容已发生变化，请先核对项目记录。');
+    const updated=job.updated;
+    const check=()=>{if(this.ctx!==ctx||job.updated!==updated||ctx.jobs.get(job.id)!==job)throw Error(messages.changed);};
+    await require('./office.cjs').prepare(job,check,()=>{},this.renderPdf);
+    check();
     const copyId=randomUUID().replaceAll('-','').slice(0,12);
     try{
       const copy={...job,copyId};
       exportProduct(parent?localParent(parent):this.output,copy);
       if(parent)ctx.dest.remember(copy,parent);
     }catch{throw Error(messages.export);}
+    if(job.stage==='done')job.savedCopies=[{copyId:job.copyId||'',at:job.saved?.at||job.updated},...(job.savedCopies||[])].slice(0,12);
     job.copyId=copyId;job.stage='done';job.saved={at:now(),count:job.product.files.length};
     job.message='已另存并核对 '+job.saved.count+' 个文件，原文件保留。';
     job.events.push({ts:now(),text:job.message,slot:0});
@@ -145,16 +159,17 @@ class Team extends EventEmitter{
   }
   save(ctx,j){
     if(ctx!==this.ctx||ctx.broken)throw Error('interrupted');
-    j.updated=now();
+    const stamp=now();
+    j.updated=j.updated>=stamp&&Number.isFinite(Date.parse(j.updated))?new Date(Date.parse(j.updated)+1).toISOString():stamp;
     try{ctx.save(j);}
     catch{ctx.broken=true;this.active?.controller.abort();this.emit('changed');throw Error('storage');}
     this.emit('changed');
   }
-  pause(run,message){
+  pause(run,message,hold='parked'){
     const {ctx,job,controller}=run;
     controller.abort();
     if(ctx!==this.ctx||!running(job))return;
-    job.stage='paused';job.message=message;
+    job.stage='paused';job.hold=hold;job.message=message;
     for(const t of job.turns)if(!t.end){t.end=now();t.state='interrupted';}
     try{this.save(ctx,job);}catch{}
   }
@@ -162,11 +177,38 @@ class Team extends EventEmitter{
   async act(action,fields={},restart){
     const ctx=this.require();
     if(action==='catalog')return this.refresh();
+    if(action==='costExample')return require('./fees.cjs').example(fields);
     const existing=ctx.jobs.get(fields.id);
+    if(templates.actions.includes(action))return templates.act(ctx,action,fields);
+    if(privacy.actions.includes(action))return privacy.act(this,ctx,existing,action,fields);
+    if(action==='reviewFile')return require('./preview.cjs').inspect(this,ctx,existing,fields);
+    if(action==='search')return workspace.search(ctx.jobs,fields);
     if(operations.includes(action))return configure(this,ctx,existing,action,fields);
     if(this.restarting&&this.restarting!==restart)throw Error('正在按新设置重新开始，请稍后再试。');
+    if(['end','reopen'].includes(action))return workspace.finish(this,ctx,existing,action,fields);
     if(actions.includes(action))return ctx.materials.act(this,ctx,existing,action,fields);
     if(['archive','cancel','setLimit'].includes(action))return this.line.edit(ctx,existing,action,fields);
+    if(action==='correctOutput'){
+      const j=existing;
+      if(this.active||this.starting||this.saving||!j?.product||j.updated!==fields.updated||j.checks?.ok!==false||
+        !['failed','paused'].includes(j.stage)||j.question||j.changes?.length||!j.root.id)throw Error('项目已变化，请重新核对。');
+      const intent=require('../ui/requests.js');
+      const permitted=intent.inferred(j.brief,j.requirements?.names,(j.sources||[]).map(x=>x.name)).map(x=>x.key);
+      const ignored=fields.ignoredFiles;
+      if(!Array.isArray(ignored)||!ignored.length||ignored.some(key=>!permitted.includes(key)))throw Error('只能移除从原文推测的交付项。');
+      const candidate={...j,ignoredFiles:[...new Set(ignored)]};
+      const checks=checkProduct(candidate);
+      if(!checks.ok)throw Error('还不能交付。'+checks.errors.slice(0,2).join('。'));
+      j.ignoredFiles=candidate.ignoredFiles;j.criteria=require('./acceptance.cjs').contract(candidate);j.checks=checks;
+      j.reuseDelivery=true;delete j.audit;delete j.shorten;
+      const direct=j.mode==='direct';
+      j.message=direct?'已按修正的要求重新核对，正在保存。':'本机已重新核对。请确认后继续原定的 AI 复核。';
+      j.stage=direct?'working':'paused';
+      j.events.push({ts:now(),text:'已确认移除自动识别的交付要求并复用本轮原稿。'+j.message,slot:0});
+      this.save(ctx,j);
+      if(direct){this.begin(ctx,j,{},false,true);await this.active.promise;}
+      return {id:j.id};
+    }
     if(action==='checkFiles')return this.inspect(existing);
     if(action==='saveCopy')return this.saveCopy(ctx,existing);
     if(action==='pause'){
@@ -237,6 +279,8 @@ class Team extends EventEmitter{
         }
         if(fields.resumeAt&&fields.resumeAt!==job.updated)throw Error('项目设置已变化，请重新确认。');
         applyAnswers=questions.answers(job,fields);
+        const conflict=require('./fees.cjs').feeConflict(job,[fields.answer,...Object.values(fields.answers||{})]);
+        if(conflict)throw Error(conflict.message);
         if(fields.extend!==undefined){
           const {from,to,updated}=fields.extend||{},remaining=usage(job,this.pickup.channels?.status());
           if(updated!==job.updated||from!==job.limit||!Number.isInteger(to)||to>120||
@@ -255,7 +299,7 @@ class Team extends EventEmitter{
         if(creating)ctx.jobs.set(job.id,job);
         else{
           applyAnswers();
-          delete job.budgetHold;
+          delete job.budgetHold;delete job.hold;
           if(fields.shorten===true)job.shorten=true;
           job.stage=job.plan?'working':'planning';
         }
@@ -269,8 +313,8 @@ class Team extends EventEmitter{
       return {id:job.id};
     }finally{this.starting=false;this.line.kick();}
   }
-  begin(ctx,job,stamps,queued=false){
-    const run={ctx,job,queued,controller:new AbortController(),turns:0,stamps};
+  begin(ctx,job,stamps,queued=false,localOnly=false){
+    const run={ctx,job,queued,localOnly,controller:new AbortController(),turns:0,stamps};
     this.active=run;
     run.promise=this.run(run).finally(()=>{
       this.pickup.channels?.finish(job.id);
@@ -294,10 +338,14 @@ class Team extends EventEmitter{
     const progress=(stage,message)=>{
       guard();job.stage=stage;job.message=message;save();
     };
-    const invoke=opts=>this.invoke(run,opts,guard,save);
+    const invoke=opts=>{
+      require('./money-rules.cjs').verifyLimits(job);
+      if(run.localOnly)throw Object.assign(Error('changed'),{pause:'要求已有新变化，本次只做本机检查。请确认后再继续。'});
+      return this.invoke(run,opts,guard,save);
+    };
     try{
       const budget=()=>{guard();checkBudget(job,this.pickup.channels?.status());};
-      await pipeline({job,request,guard,save,log,progress,invoke,budget,supplements:ctx.supplements,output:this.output});
+      await pipeline({job,request,guard,save,log,progress,invoke,budget,supplements:ctx.supplements,output:this.output,renderPdf:this.renderPdf});
       guard();job.stage='done';job.message=job.checks?.notes?.length?'已保存成果。请查看本机检查和还需确认的内容。':job.mode==='direct'?'已直接完成并保存。本机核对了文件，未另请 AI 复核。':'全部通过，成果已保存。';
       this.save(ctx,job);
     }catch(e){
@@ -305,6 +353,7 @@ class Team extends EventEmitter{
       controller.abort();
       if(e.waiting){job.stage='waiting';job.message=e.waiting;}
       else{job.stage=e.pause?'paused':'failed';job.message=e.pause||textFor(e);}
+      job.hold=workspace.reason(e,job);
       if(['budget','model-choice'].includes(e.message))job.events.push({ts:now(),text:job.message,slot:0});
       try{this.save(ctx,job);}catch{}
     }

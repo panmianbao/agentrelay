@@ -7,6 +7,7 @@ const { TrayPanel, launchIntent } = require('./tray.cjs');
 const { Pickup } = require('./dispatch/queue.cjs');
 const { Team } = require('./team/engine.cjs');
 const {WorkFeed}=require('./team/board.cjs');
+const departure=require('./team/departure.cjs');
 const {Mini}=require('./team/mini.cjs');
 const {experience}=require('./team/experience.cjs');
 const archive=require('./team/backup.cjs');
@@ -31,6 +32,30 @@ const intent=launchIntent(process.argv.slice(1));
 let resume=null, lastDemo=null;
 let walkthrough,exampleJob,exampleAbort;
 const panel=new TrayPanel(createWindow,show);
+let parkedPatch,parkedDir,approvedQuit=false;
+function localDialog(options){
+  if(!panel.parked&&win&&!win.isDestroyed())return dialog.showMessageBox(win,options);
+  return dialog.showMessageBox(options);
+}
+function park(state,patch){
+  if(!tray)throw Error('托盘暂不可用。');
+  if(busy||writingCodex||runningDemo||archiving)throw Error('请等当前操作完成后再收至托盘。');
+  resume=state;parkedPatch=patch;parkedDir=config.dir;
+  panel.park();
+}
+const leave=new departure.Departure({
+  parked:()=>panel.parked||!win||win.isDestroyed(),canHide:()=>!!tray,
+  parkedData:()=>({state:resume,patch:parkedPatch,blocked:!!parkedPatch&&config.dir!==parkedDir}),
+  active:()=>departure.active(team,pickup),context:()=>team?.ctx,
+  locked:()=>!!(busy||writingCodex||runningDemo||archiving||team?.starting||team?.saving||team?.restarting),
+  ask:token=>publish('relay:closeCheck',token),
+  choose:async options=>(await localDialog(options)).response,
+  warn:message=>localDialog({type:'info',title:'AgentRelay',message,buttons:['知道了']}),
+  park:snapshot=>park(snapshot.state,snapshot.patch),
+  persist:patch=>departure.persist(team,patch),
+  exit:()=>{approvedQuit=true;app.quit();}
+});
+function requestExit(){if(!closing&&!approvedQuit)void leave.request();}
 
 // Windows profiles may have redirected or missing Desktop/Documents
 // folders. Optional shortcuts and dialog hints cannot block the Hub.
@@ -54,7 +79,7 @@ function setupTray() {
 }
 function setupProgress(){
   if(!tray)return;
-  mini=new Mini({electron:require('electron'),profile,icon,tray,live:()=>({hub,team,pickup}),quit:()=>app.quit(),
+  mini=new Mini({electron:require('electron'),profile,icon,tray,live:()=>({hub,team,pickup}),quit:requestExit,
     open:(page,id)=>{
       if(closing)return;
       if(page){
@@ -64,6 +89,7 @@ function setupProgress(){
       panel.open();
     }
   });
+  mini.onPrefs=prefs=>publish('relay:progress',prefs);
   mini.start();mini.update();
 }
 function createWindow() {
@@ -81,15 +107,19 @@ function createWindow() {
   win.webContents.on('will-navigate',e=>e.preventDefault());
   win.webContents.on('will-attach-webview',e=>e.preventDefault());
   win.webContents.on('before-input-event',(e,input)=>{
-    if (input.type === 'keyDown' && input.control && input.key.toLowerCase() === 'q') app.quit();
+    if (input.type === 'keyDown' && input.control && input.key.toLowerCase() === 'q'){e.preventDefault();requestExit();}
   });
   const view=win;
+  view.on('close',event=>{
+    if(!closing&&!approvedQuit&&!panel.parked){event.preventDefault();requestExit();}
+  });
   view.on('closed',()=>{
     if(win===view)win=null;
     if(!closing&&!panel.parked&&mini?.views.size)app.quit();
   });
   view.loadFile(page).catch(()=>{
     if (!view.isDestroyed() && !panel.parked && !closing) {
+      approvedQuit=true;
       dialog.showErrorBox('AgentRelay','无法打开本地看板，请重启应用。');
       app.quit();
     }
@@ -216,7 +246,11 @@ function setupIPC() {
     publish('relay:status',s);
   });
   hub.on('changed',()=>publish('relay:changed'));
-  handle('info',()=>({ ...hub.info(), defaults, version:app.getVersion(), canHide:!!tray, resume, lastDemo }));
+  handle('info',()=>({ ...hub.info(), defaults, version:app.getVersion(), canHide:!!tray, progress:mini?.opts, resume, lastDemo }));
+  handle('progress',(key,value)=>{
+    if(!['privacy','attention','done'].includes(key)||!mini?.toggle(key,value))throw Error('未能保存提醒偏好。请确认托盘和设置目录可用。');
+    return mini.opts;
+  });
   const board=new WorkFeed(hub,pickup,team);
   handle('feed',opts=>board.read(opts));
   handle('snapshot',async cursor=>team.decorate(await pickup.decorate(await hub.snapshot(cursor))));
@@ -226,7 +260,7 @@ function setupIPC() {
     if(action==='pickMaterial'){
       const ctx=team.require();
       const pick=await dialog.showOpenDialog(win,{title:'只读取你选中的一份资料',
-        filters:[{name:'表格或文字（UTF-8）',extensions:['csv','txt','md']}],properties:['openFile']});
+        filters:[{name:'Excel (.xlsx) 或 UTF-8 文本，最多 1 MB',extensions:['xlsx','csv','txt','md']}],properties:['openFile']});
       if(pick.canceled||pick.filePaths.length!==1)return null;
       if(closing||busy||archiving||team.require()!==ctx)throw Error('工作区已切换，请重新选择资料。');
       return team.openMaterial(pick.filePaths[0]);
@@ -241,6 +275,17 @@ function setupIPC() {
       if(archiving||closing||busy||!win||win.isDestroyed()||ctx!==team.require()||ctx.jobs.get(id)!==job||job.updated!==previous)
         throw Error('项目有变化，请重新选择。');
       return team.saveAs(id,checkDir(result.filePaths[0]));
+    }
+    if(action==='browseFolder'){
+      const ctx=team.require(),job=ctx.jobs.get(fields?.id);
+      if(!job||job.updated!==fields.updated)throw Error('请重新选择已保存的项目。');
+      let folder;
+      try{
+        const source=fields.copy>=0&&Number.isInteger(fields.copy)?{...job,copyId:job.savedCopies[fields.copy].copyId||undefined}:job;
+        folder=require('./team/preview.cjs').safeFolder(team,source);
+      }catch{throw Error('无法核实本机文件夹。可另存验收原稿，原来的文件会保留。');}
+      if(await shell.openPath(folder))throw Error('无法打开成果目录。');
+      return true;
     }
     if(action==='folder'){
       if(await shell.openPath(team.folder(fields?.id)))throw Error('无法打开成果目录，请检查文件是否存在。');
@@ -315,12 +360,8 @@ function setupIPC() {
     clipboard.writeText(hint);
     return true;
   });
-  handle('tray',state=>{
-    if (!tray) throw new Error('托盘暂不可用。');
-    if (busy || writingCodex || runningDemo) throw new Error('请等当前操作完成后再收至托盘。');
-    resume=state;
-    panel.park();
-  });
+  handle('tray',park);
+  handle('closeCheck',(token,snapshot)=>leave.answer(token,snapshot));
   handle('experience',async(action)=>{
     if(closing)throw Error('应用正在退出。');
     if(action==='save'){
@@ -376,6 +417,7 @@ if (intent==='worker' || intent==='probe' || !app.requestSingleInstanceLock({int
     if (exiting) return;
     e.preventDefault();
     if (closing) return;
+    if(!approvedQuit&&panel.started){requestExit();return;}
     closing=true;
     panel.closing=true;
     mini?.dispose();
@@ -391,6 +433,7 @@ if (intent==='worker' || intent==='probe' || !app.requestSingleInstanceLock({int
     })().finally(()=>{exiting=true;app.quit();});
   });
   app.whenReady().then(boot).catch(err=>{
+    approvedQuit=true;
     if (intent!=='tray') dialog.showErrorBox('AgentRelay 启动失败', String(err.message).slice(0,360));
     app.quit();
   });

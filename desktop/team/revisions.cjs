@@ -62,7 +62,7 @@ async function sync({job:j,request,log,guard}) {
   j.revision=changes;
   questions.revise(j,slots);
   for(const {slot,step} of replacements)j.steps[slot-1]=step;
-  for(const key of ['product','audit','checks','saved','shorten'])delete j[key];
+  for(const key of ['product','audit','checks','saved','shorten','reuseDelivery'])delete j[key];
   for(const key of ['delivery','review','pending','output'])delete j.root[key];
   j.root.changed=true;
   j.root.phase='working';

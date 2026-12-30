@@ -36,6 +36,20 @@ test('recompute itemized cash and compare the stated figure, document and soft t
   assert.equal(report(rows.replace('预备金,700','预备金,')).ok,false);
   assert.equal(report(rows.replace('4000','5000').replace('9400','10400'),'10400').ok,true);
 });
+test('distinguish meal and travel subtotals from global totals, including neighbouring punctuation',()=>{
+  const csv='项目,金额（元）\n交通,3200\n吃喝,3320\n其他,980\n预备金,2500\n合计,10000';
+  const audit=body=>checkProduct(job,files({'方案.md':body,'团建预算.csv':csv}));
+  const original='**费用合计：10000元。** 其中往返包车3200元，吃喝合计3320元。';
+  assert.equal(audit(original).ok,true);
+  assert.match(audit(original.replace('10000','9800')).errors.join(' '),/相差 200 元/);
+  for(const phrase of ['车费合计3200元','用餐与饮水共计3320元','吃喝费用合计 3,320 元','零食费用总计800元','餐饮合计3320元','基础费用合计7500元']){
+    assert.ok(audit(phrase+'。全程费用合计 10000 元。').ok,phrase);
+    assert.ok(!audit(phrase+'。全程费用合计 9900 元。').ok,phrase);
+  }
+  for(const prefix of ['含交通和餐饮。','含午餐，','物资\n','已计入交通，全部','餐饮及其他，活动','费用明细如下，全程']){
+    assert.match(audit(prefix+'费用合计 9700 元。').errors.join(' '),/相差 300 元/);
+  }
+});
 test('amounts stay in integer fen, including negative adjustments, grouped values and emphasis',()=>{
   for(const value of ['9,400','9400.00','¥9400','￥9，400.00','**9400**','9400 元','人民币 9,400.00']){
     assert.equal(fen(value),940000,value);
@@ -66,23 +80,23 @@ test('ambiguous tables and nested totals are flagged without treating subtotals 
   }
 });
 test('unsupported formats require explicit consent and cannot fall through to a single default document',()=>{
-  for(const [brief,label] of [['一份 Word 文档','Word'],['给出一张 Excel 表','Excel'],['制作课件.PPTX','PPT'],['保存为报告.pdf','PDF'],['写一份PowerPoint','PPT']]){
+  for(const [brief,label] of [['保存为旧稿.doc','Word'],['给我名单.xls','Excel'],['制作课件.PPTX','PPT'],['写一份PowerPoint','PPT']]){
     assert.throws(()=>contract({brief}),new RegExp(label));
     assert.deepEqual(contract({brief},{allowUnsupported:true}).unsupported,[label]);
   }
-  assert.throws(()=>contract({brief:'做文档',requirements:{names:'甲.docx，乙.xlsx'}}),/Word、Excel/);
+  assert.throws(()=>contract({brief:'做文档',requirements:{names:'甲.docm，乙.xlsm'}}),/Word、Excel/);
   for(const t of ['参考 Word 提纲，不必输出 Word','不需要 Word 和 Excel，只交付方案.md','导入 Excel 后生成网页','把 Word 和 Excel 转成网页','只需 Excel 可以打开的 CSV 表格','如何使用 Excel 公式','以 Word 文档为参考，给我一页网页'])
     assert.deepEqual(office(t).choices,[],t);
   assert.deepEqual(outputs('只需 Excel 可以打开的 CSV 表格').types,['csv']);
-  assert.deepEqual(office('这份 Word 文件转为 PDF').choices.map(c=>c.label),['PDF']);
-  assert.deepEqual(office('把 Word 转成 PDF').choices.map(c=>c.label),['PDF']);
-  const a=office('交付一份 Word 方案和一份 Excel 表格','方案.docx，预算.xlsx');
+  assert.deepEqual(outputs('这份 Word 文件转为 PDF').types,['pdf']);
+  assert.deepEqual(outputs('把 Word 转成 PDF').types,['pdf']);
+  const a=office('交付方案.doc和预算.xls','方案.doc，预算.xls');
   assert.deepEqual(a.choices.map(x=>x.key),['word','excel']);
   assert.equal(a.nextNames,'方案.html，预算.csv');
   const changed={brief:a.nextBrief,requirements:{names:a.nextNames}};
   assert.equal(checkProduct(changed,files({'工作成果.md':'只有正文'})).ok,false);
   assert.equal(checkProduct(changed,files({'方案.html':'<html><body>团建</body></html>','预算.csv':'项目,金额\n车费,12'})).ok,true);
-  assert.equal(office('给我一份提纲.docx和一份方案.docx').nextNames,'提纲.html，方案.html');
+  assert.equal(office('给我一份提纲.doc和一份方案.doc').nextNames,'提纲.html，方案.html');
 });
 test('adjacent Chinese names, counts and corrected requests remain binding',()=>{
   for(const brief of ['做一份方案.md和一张团建预算.csv','分别交付方案.md和团建预算.csv','交付文件：方案.md、团建预算.csv']){
@@ -93,7 +107,7 @@ test('adjacent Chinese names, counts and corrected requests remain binding',()=>
   assert.deepEqual(contract({brief:'导出两份 CSV'}).counts,{csv:2});
   assert.equal(checkProduct({brief:'导出两份 CSV'},files({'1.csv':'a\n1'})).ok,false);
   assert.equal(checkProduct({brief:'导出两份 CSV'},files({'1.csv':'a\n1','2.csv':'a\n2'})).ok,true);
-  const item={brief:'给一份报告',changes:[{text:'改为 Word 文档'}]};
+  const item={brief:'给一份报告',changes:[{text:'改为 Word 旧稿.doc'}]};
   assert.throws(()=>contract(item),e=>e.pause.includes('Word'));
   item.changes.push({text:'改为通知.html'});
   assert.deepEqual(contract(item).names,['通知.html']);

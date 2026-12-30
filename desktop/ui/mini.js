@@ -12,7 +12,7 @@
     const {mode,stage,privacy,focus:f,counts:c}=data;
     const current=document.activeElement?.dataset?.key;
     const tone=c.attention?'attention':c.working?'working':stage==='offline'?'offline':'done';
-    const label=labels[stage]||'待处理';
+    const label=({fee:'需调整费用',rounds:'需调整轮数',connection:'需检查连接',answer:'等我回答'})[data.reason]||labels[stage]||'待处理';
     id=f?.id;
     if(mode==='ball'){
       host.innerHTML='<div class="ball '+tone+'"><span class="grip" title="按住这里拖动"></span>'+

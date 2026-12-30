@@ -21,7 +21,8 @@ function prepareProject(ctx,fields,options,draftOnly=false){
   // One planning call, two independent units with a review each, a merge and a final review.
   if(mode==='team'&&!draftOnly&&limit<7&&!planOnly)
     throw Error('完整协作至少需要 7 轮。请提高上限、改为直接做，或明确选择只做计划。');
-  if(typeof fields.brief!=='string'||!fields.brief.trim()||fields.brief.length>10000||fields.brief.includes('\0'))
+  const settingsOnly=draftOnly&&fields.settingsOnly===true&&typeof fields.brief==='string'&&!fields.brief.trim();
+  if(typeof fields.brief!=='string'||!fields.brief.trim()&&!settingsOnly||fields.brief.length>10000||fields.brief.includes('\0'))
     throw Error('请用 1 到 10000 个字描述想要的成果。');
   const draft=fields.draftId&&ctx.jobs.get(fields.draftId);
   if(fields.draftId&&draft?.stage!=='draft')throw Error('草稿已经提交或变化，请刷新后再试。');
@@ -29,12 +30,28 @@ function prepareProject(ctx,fields,options,draftOnly=false){
   const harnessFen=cap(Object.hasOwn(fields,'harnessFen')?fields.harnessFen:draft?.harnessFen??null);
   const tuning=forProject(Object.hasOwn(fields,'tuning')?fields.tuning:draft?.tuning,options.members);
   const requirements=Object.fromEntries(['names','columns','numbers'].map(k=>[k,fields.requirements?.[k]??'']));
-  const brief=fields.brief.trim();
-  const criteria=contract({brief,requirements},{allowUnsupported:draftOnly});
-  const job={version:1,planOnly,strictTeam:mode==='team'&&fields.strictTeam===true,id:draft?.id||newID(),mode,limit,brief,criteria,requirements,...options,feeFen,
+  const brief=settingsOnly?'待填写需求':fields.brief.trim();
+  const job={version:1,planOnly,strictTeam:mode==='team'&&fields.strictTeam===true,id:draft?.id||newID(),mode,limit,brief,...(settingsOnly?{settingsOnly:true}:{}),requirements,...options,feeFen,
     created:draft?.created||now(),stage:'planning',steps:[],events:[],turns:[],replies:[],tuning,harnessFen,tuningRevision:0,
     root:{generation:0,owner:options.leader,round:0,passes:0}};
   ctx.materials.choose(ctx,fields,job);
+  require('./editions.cjs').applyEdition(ctx,fields,job,draft,draftOnly);
+  if(fields.ignoredFiles?.length){
+    const {adjusted,inferred}=require('../ui/requests.js');
+    adjusted({names:[],types:[]},fields.ignoredFiles);
+    const permitted=inferred(brief,requirements.names,job.sources.map(f=>f.name)).map(x=>x.key);
+    if(fields.ignoredFiles.some(x=>!permitted.includes(x)))throw Error('待交付文件已经变化，请重新确认。');
+    job.ignoredFiles=[...fields.ignoredFiles];
+  }
+  job.criteria=contract(job,{allowUnsupported:draftOnly});
+  const overlap=require('../ui/requests.js').overlaps(job.sources);
+  if(overlap.length&&!draftOnly){
+    if(!['once','keep'].includes(fields.duplicateRows))throw Error(overlap[0].caption+'。请选择只发一次、保留重复或修改范围。');
+    job.duplicateRows=fields.duplicateRows;
+  }
+  const conflict=require('./fees.cjs').feeConflict(job);
+  if(conflict&&!draftOnly)throw Error(conflict.message);
+  if(!draftOnly)require('./money-rules.cjs').verifyLimits(job);
   return job;
 }
 
@@ -65,7 +82,7 @@ class Line {
       }catch{
         t.pickup.channels?.finish(j.id);
         if(ctx===t.ctx&&!ctx.broken){
-          j.stage='paused';j.message='排队时的连接已变化。请确认原工具和用量，重新连接后继续。';
+          j.stage='paused';j.hold='connection';j.message='排队时的连接已变化。请确认原工具和用量，重新连接后继续。';
           try{t.save(ctx,j);}catch{}
         }
         this.kick();
@@ -76,12 +93,12 @@ class Line {
   edit(ctx,j,action,fields){
     if(!j)throw Error('请刷新项目列表。');
     if(action==='archive'){
-      if(!['done','cancelled'].includes(j.stage)||typeof fields.value!=='boolean')throw Error('请在完成或取消项目后再归档。');
+      if(!['done','cancelled','ended'].includes(j.stage)||typeof fields.value!=='boolean')throw Error('请在完成、结束或取消项目后再归档。');
       j.archived=fields.value;
     }else if(action==='cancel'){
       if(!['draft','queued'].includes(j.stage))throw Error('项目已开始，请使用暂停。');
       this.waiting.delete(j.id);
-      j.stage='cancelled';j.message='已取消，未发送需求。';
+      j.stage='cancelled';j.message='已取消，未发送需求。需求与资料仍保留在本机，可单独清除。';
     }else if(action==='setLimit'){
       if(!['waiting','failed','paused','queued'].includes(j.stage)||this.team.active?.job===j)throw Error('请先暂停再修改项目上限。');
       const n=limitFor(fields.limit);

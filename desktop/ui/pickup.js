@@ -18,7 +18,7 @@ const PickupView=(()=>{
       (prefer===value?' checked':'')+'><span><b>'+heading+'</b><small>'+sub+'</small></span></label>';
     return '<fieldset class="pickup-mode"><legend>怎么开始？</legend><div class="mode-options">'+
       card('auto','自动接单','自动开始，做完交回这里')+card('inbox','只放收件箱','留给已有聊天手动查收')+
-      '</div><div class="pickup-hint" aria-live="polite" id="mode-tip"></div></fieldset>';
+      '</div><div class="pickup-hint" aria-live="polite" id="assignment-tip"></div></fieldset>';
   }
   function update(form,a,auto){
     const active=form.elements.mode.value==='auto';
@@ -29,11 +29,11 @@ const PickupView=(()=>{
       upload.closest('label').hidden=active;
     }
     submit.textContent=active?'派发并自动开始':'放入收件箱';
-    if(!$('mode-tip'))return;
-    $('mode-tip').textContent=active?
+    if(!$('assignment-tip'))return;
+    $('assignment-tip').textContent=active?
       explain(a,auto)+(isOC(a)&&!auto.opencode?' 首次会启动 OpenCode。':'')+
-      ' 任务文字和共享记录会发给对应模型。补资料或退回后可继续，连续最多 5 轮。':
-      '不会自动启动 AI。请让对方在自己的聊天里查收，默认 10 分钟未接手会超时。';
+      ' 单独派发不受项目费用上限保护。任务和共享记录会发给对应模型，连续最多 5 轮。':
+      '不会自动启动 AI。请让对方在自己的聊天里查收，默认 10 分钟未接手会超时。单独派发不计入项目费用上限。';
   }
   function session(t,a,auto){
     if(!a||(!supports(a,auto)&&!t.pickup)||t.team)return '';
@@ -42,7 +42,7 @@ const PickupView=(()=>{
     if(!p&&!canStart)return '';
     const status=p?.state||'inbox';
     const lines={
-      inbox:['只放在收件箱','还未自动开始。'+explain(a,auto)],
+      inbox:['只放在收件箱','还未自动开始。单独派发不受项目费用上限保护。'+explain(a,auto)],
       queued:['已排队','轮到这项任务时会自己开始，保持 AgentRelay 运行即可。'],
       running:[p?.session?(p.model?.includes('聊天接班')?'接班聊天正在处理':'专用会话已启动'):'正在连接 '+a.name,'结果会自动回到这里。收至托盘也能继续。'],
       waiting:['等补充资料','点「补充记录」写一条说明并保存。收到派单人或桌面用户的补充说明后，AI 会自动继续。'],

@@ -48,7 +48,11 @@ function describe(db,validate=false){
   const jobs=[];
   for(const row of db.prepare('SELECT id,record FROM project_records ORDER BY id').iterate()){
     const j=JSON.parse(row.record);
-    if(row.id==='preferences')continue;
+    if(row.id==='preferences'){
+      if(j.templates?.length)counts.templates=j.templates.length;
+      if(j.digests?.length)counts.digests=j.digests.length;
+      continue;
+    }
     if(validate&&(j.id!==row.id||!matching(db,check(j))))throw Error(failed);
     if(running(j))throw Error('还有项目正在处理，请先暂停项目再备份。');
     counts.projects++;
@@ -97,6 +101,9 @@ async function createBackup(source,parent){
       // Make a single, self-contained snapshot even if the live Hub has a WAL.
       copy.exec('PRAGMA journal_mode=DELETE;');
       info=describe(copy,true);
+      // Strip historical free pages from the new snapshot. Never vacuum a
+      // running workspace or rewrite any pre-existing backup.
+      copy.exec('VACUUM');
     }finally{copy.close();}
     const meta={kind,version,workspace:info.workspace,created:new Date().toISOString(),counts:info.counts,sha256:await digest(file)};
     fs.writeFileSync(join(dest.temp,'AgentRelay.json'),JSON.stringify(meta,null,2),{flag:'wx',flush:true,mode:0o600});
@@ -143,7 +150,7 @@ async function restore(folder,parent,approved){
 }
 function delta(current,next){
   return [['tasks','任务'],['projects','项目'],['rework','退回记录'],['files','已验收文件'],['events','事件'],['unlinked','待找回项目']]
-    .concat([['drafts','草稿'],['archived','已归档'],['sources','资料片段'],['pins','置顶约定']].filter(([k])=>current?.[k]||next[k]))
+    .concat([['drafts','草稿'],['archived','已归档'],['sources','资料片段'],['pins','置顶约定'],['templates','任务模板'],['digests','历史摘要']].filter(([k])=>current?.[k]||next[k]))
     .map(([k,name])=>{
       const a=current?.[k]||0,b=next[k]||0;
       return name+'　'+(current?a:'—')+' → '+b+(current&&a!==b?'（'+(b>a?'+':'')+(b-a)+'）':'');

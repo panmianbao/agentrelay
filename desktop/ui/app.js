@@ -14,7 +14,7 @@ let example, replay, player, demoBusy=false, demoError='', configuration=0;
 const limit=40;
 const ready=()=>state.phase==='ready';
 const teams=createTeamBoard({modal,current:()=>live.team,events:()=>live.events,visible:()=>['team','home','connect'].includes(page)&&ready()&&!loading,
-  currentPage:()=>page,openProject:()=>go('team'),sync,toast,problem});
+  currentPage:()=>page,onCatalog:()=>{if(page==='connect')connectionState();},openProject:()=>go('team'),sync,toast,problem});
 const pickupTuning=createPickupTuning({modal,detail,epoch:()=>generation,tasks:()=>live.tasks,sync,toast,problem});
 const projectMember=a=>['agentrelay-lead','agentrelay-worker','agentrelay-review'].includes(a?.harness);
 const who=id=>id==='system'?'系统':names.get(id) || id || '—';
@@ -63,7 +63,7 @@ function launch() {
     '<div class="visual">'+diagram()+'<span>交接示意　·　演示使用临时数据</span></div></section>';
 }
 function newTask() {
-  return button('new','派发任务','plus','primary');
+  return button('new','发给指定的 AI','plus','primary');
 }
 function overview(){
   return '<div class="home-base">'+teams.home()+'<div id="home-manual"></div></div>';
@@ -77,7 +77,7 @@ function updateHome(){
   const priority=tasks.find(t=>['failed','waiting'].includes(t.pickup?.state)||t.memory?.report?.kind==='blocker')||
     tasks.find(t=>possibleActions(t).length)||(!live.team?.projects?.length?tasks[0]:null);
   const block=(priority?spotlight(priority):'')+
-    '<div class="manual-access">'+jump('tasks','查看单独任务','tasks')+button('new','派发任务','plus','link')+
+    '<div class="manual-access">'+jump('tasks','查看单独任务','tasks')+
     button('agents','查看成员','users','link')+(!me?button('join','加入工作区','connect','link'):'')+'</div>';
   if(box.innerHTML!==block)box.innerHTML=block;
 }
@@ -151,9 +151,11 @@ function listPage(tasks) {
     '</select>'+button('sync','刷新','refresh')+'</div><section class="panel" id="results"></section>';
 }
 function filesPage() {
-  return title('文件与约定','查看谁在修改哪些文件。占用只做提醒，不会锁住磁盘文件。',
+  return title('已确认的约定','这些约定保存在本机。新项目需要手动引用，再次确认接收人。',
     me?button('claim','声明占用','pin')+button('decide','记录决策','plus','primary'):button('join','加入工作区','users','primary'))+
-    '<div class="stack"><section class="panel">'+cap('文件占用',button('conflicts','查看冲突','alert','link'),live.claims.length)+
+    '<div class="stack"><section id="saved-pins" class="panel padded" aria-live="polite">正在读取本机约定…</section>'+
+    '<div class="issue-heading"><h2>文件占用与协作决策</h2><small>以下是工作区的技术记录。占用只做提醒，不会锁住磁盘文件。</small></div>'+
+    '<section class="panel">'+cap('文件占用',button('conflicts','查看冲突','alert','link'),live.claims.length)+
     (live.claims.length?live.claims.map(c=>'<div class="claim"><div class="path">'+icon('files',16)+'<code>'+esc(c.path)+
       (c.project_root?'<br><small>'+esc(c.project_root)+'</small>':'')+'</code></div>'+
       '<strong>'+esc(who(c.agent_id))+'</strong>'+(c.task_id?button('detail',c.task_id,'tasks','link',c.task_id):time(c.claimed_at))+
@@ -163,6 +165,16 @@ function filesPage() {
     (live.decisions.length?live.decisions.slice().reverse().map(d=>'<div class="decision">'+square('note','violet',17)+
     '<div><div class="row"><b>'+esc(who(d.agent_id))+'</b>'+time(d.ts,'long')+'</div><p>'+esc(d.text)+'</p></div></div>').join(''):
       blank('note','暂无决策','记录接口约定、测试方式或需要长期遵守的规则。'))+'</section></div>';
+}
+async function localPins(){
+  const box=$('saved-pins');
+  if(!box)return;
+  try{
+    const rows=await relay.team('pins');
+    if(!box.isConnected)return;
+    box.innerHTML=rows.length?rows.map(row=>'<div class="ref-line"><div><b>'+esc(row.text)+'</b><small>'+esc(row.title)+' · '+time(row.updated)+'</small></div>'+
+      button('team-open','查看或撤回','right','slim',row.project)+'</div>').join(''):'<p>暂无可复用约定。在项目详情中点「置顶约定」即可添加。</p>';
+  }catch{if(box.isConnected)box.textContent='本机约定暂不可用，请确认工作区已连接。';}
 }
 const clients={
   qwenwork:['千问办公','千问办公','JSON','qwenwork','note','打开「任务 → 技能 · 扩展 → 连接器」，在「添加」中选择「粘贴 JSON 配置」，导入并启用 agentrelay。'],
@@ -175,7 +187,7 @@ let selected='qwenwork';
 const aliases={};
 const alias=k=>aliases[k]??clients[k][1];
 function connectPage() {
-  return title('接入工具','选择客户端，使用独立的成员名接入当前工作区。',button('agents','查看成员','users'))+
+  return title('接入工具','自动分工用于完整项目。只发一项工作时，请先登记接单人。',button('agents','查看成员','users'))+
     '<div class="client-tabs" aria-label="客户端">'+Object.entries(clients).map(([key,c])=>
       '<button data-act="client" data-value="'+key+'" class="panel client" aria-pressed="'+(key===selected)+'">'+
       icon(c[4],20)+'<span><strong>'+esc(c[0])+'</strong><small id="registered-'+key+'"></small></span></button>').join('')+'</div>'+
@@ -183,16 +195,16 @@ function connectPage() {
     '<div class="pair"><label>客户端<select id="format">'+Object.entries(clients).map(([key,c])=>
       '<option value="'+key+'"'+(key===selected?' selected':'')+'>'+esc(c[0])+'</option>').join('')+'</select></label>'+
     '<label>成员名称<input id="agentName" value="'+esc(alias(selected))+'" maxlength="60" required></label></div>'+
-    '<div class="between code-cap"><h3 id="configLabel">配置预览</h3><div class="buttons">'+
-    button('copy','复制配置','copy','slim')+button('codex','接入 Codex','plus','primary slim','',true)+'</div></div>'+
-    '<p id="codexStatus" role="status" hidden></p><pre id="snippet"></pre>'+
-    '<small>配置包含本机路径，不含工作区令牌。请仅在本机使用。</small></section>'+
-    '<div class="stack"><section class="panel padded guidebook"><h2>连接步骤</h2>'+
+    '<section id="memberStatus" aria-live="polite"></section>'+button('codex','接入 Codex','plus','slim','',true)+'<p id="codexStatus" role="status" hidden></p><details class="protocol"><summary>高级接入 · 手动配置聊天工具</summary><div class="between code-cap"><h3 id="configLabel">配置预览</h3><div class="buttons">'+
+    button('copy','复制配置','copy','slim')+'</div></div>'+
+    '<pre id="snippet"></pre>'+
+    '<small>配置包含本机路径，不含工作区令牌。请仅在本机使用。</small></details></section>'+
+    '<div class="stack"><section class="panel padded guidebook"><details class="protocol"><summary>聊天中手动查收的配置步骤</summary>'+
     '<ol><li><strong>保持服务运行</strong><p>收至托盘可继续协作。关闭应用前请先完成任务。</p></li>'+
     '<li><strong id="clientTitle"></strong><p id="instructions"></p></li>'+
     '<li><strong>新建会话，检查待办</strong><p>把检查指令发给 AI。若未找到工具，请重启客户端。</p>'+
-    button('hint','复制检查指令','copy','link')+'</li></ol></section>'+
-    '<section class="panel padded" id="memberStatus" aria-live="polite"></section></div></div>';
+    button('hint','复制检查指令','copy','link')+'</li></ol></details></section>'+
+    '<section class="panel padded"><h3>选哪种方式？</h3><p>要拆分、检查和整合，请到首页写需求。要指定一个 AI 做一件事，先在左侧登记。</p><small>选「只放收件箱」时，需要你在目标聊天里主动让 AI 查收。</small></section></div></div>';
 }
 function selectClient(key) {
   if (!Object.hasOwn(clients,key)) return;
@@ -205,24 +217,28 @@ function selectClient(key) {
 function connectionState() {
   if (!$('memberStatus')) return;
   $('channel-action').innerHTML=ChannelView.card(selected,live.auto);
-  teams.readiness(selected);
   for (const [key,c] of Object.entries(clients)) {
     const el=$('registered-'+key);
     const known=live.agents.some(a=>a.harness.toLowerCase()===c[3] && a.name===alias(key).trim());
-    el.textContent=live.auto?.channels?.[key]?.ready?'可自动分工':known?'已登记':c[2]+' 配置';
+    el.textContent=key==='generic'?'聊天里手动查收':known?'已登记接单人':live.auto?.channels?.[key]?.ready?'已连接':'查看可用方式';
     el.classList.toggle('known',known);
   }
+  teams.readiness(selected);
   const name=$('agentName').value.trim();
   const a=live.agents.find(a=>a.name===name);
   const conflict=a && a.harness.toLowerCase()!==clients[selected][3];
   const valid=name && name!==state.self && !conflict && !/[\x00-\x1f\x7f]/.test(name);
-  const quick=valid&&!a&&live.auto?.available&&PickupView.supports({harness:selected},live.auto);
+  const available=teams.readyFor(selected)===true&&live.auto?.available&&PickupView.supports({harness:selected},live.auto);
+  const quick=valid&&!a&&available;
   const label=!valid?'请更换名称':a?'成员已登记':'等待首次调用';
   const help=!valid?(conflict?'这个名字已被其他客户端使用，请给新成员另取名字。':'请填写有效的 AI 成员名。'):
-    a?'最近活动 '+stamp(a.last_seen,'long')+'。'+(PickupView.supports(a,live.auto)?'派发时可直接选择自动接单。':'请在客户端主动查收任务。'):
+    a?'最近活动 '+stamp(a.last_seen,'long')+'。'+(available?'派发时可直接选择自动接单。':'请在客户端主动查收任务。'):
     quick?'可以直接登记为文字任务接单人，无需先去聊天里发指令。登记本身不启动模型。':
       '检测到成员后，就能在这里派发任务。仅导入配置不会自动开始工作。';
-  $('memberStatus').innerHTML='<div class="between"><h3>工作区成员</h3>'+pill(label,!valid?'red':a?'green':'gray')+'</div>'+
+  const automatic=available;
+  $('memberStatus').innerHTML='<div class="capabilities"><b>单独派发</b><span>'+
+    (automatic?(quick?'登记后可选自动处理':a&&valid?'可选自动处理或手动查收':'确认成员名后可选自动处理'):'仅聊天中手动查收')+
+    '</span></div><div class="between"><h3>接单人</h3>'+pill(label,!valid?'red':a?'green':'gray')+'</div>'+
     '<p class="example">'+esc(help)+'</p><div class="buttons">'+
     (quick?button('joinPickup','登记为接单人','plus','primary slim'):'')+
     (a&&valid?button('new','派发任务','plus','primary slim',a.id):'')+button('checkClient','重新检查','refresh','slim')+'</div>'+
@@ -259,6 +275,21 @@ async function preview(copy=false) {
     $('codexStatus').hidden=false;
   }
 }
+let progress={privacy:true,attention:false,done:false};
+function applyProgress(prefs){
+  if(!prefs)return;
+  progress=prefs;
+  for(const input of document.querySelectorAll('[data-progress]'))input.checked=!!progress[input.dataset.progress];
+}
+function quietSettings(){
+  if(!state.canHide||!relay.progress)return '';
+  const option=(key,label)=>'<label><input type="checkbox" data-progress="'+key+'"'+(progress[key]?' checked':'')+'>'+label+'</label>';
+  return '<section class="panel padded reminder-options"><h2>托盘与提醒</h2>'+
+    option('attention','需要我处理时提醒')+
+    '<p>缺资料、费用或轮数不足、连接中断时静默提醒。同一问题只提醒一次，主动暂停时不提醒。</p>'+
+    option('done','有成果时提醒')+option('privacy','进度卡隐藏标题和内容')+
+    '<small>系统通知始终不显示正文和项目名，也不会自动打开看板。</small></section>';
+}
 function settingsPage() {
   directory=state.dir;
   const service=ready() ? (state.managed?'由桌面端启动':'复用已有服务') : state.phase==='starting'?'连接中':'服务未连接';
@@ -272,17 +303,18 @@ function settingsPage() {
     '<label>本机端口<div class="port"><code>127.0.0.1</code><input id="port" type="number" min="1024" max="65535" step="1" required value="'+esc(state.port)+'"></div></label>'+
     '<div class="buttons"><button class="btn primary" type="submit" '+(state.phase==='starting'?'disabled':'')+'>'+icon('check',17)+'保存并连接</button>'+
       (!ready()?button('retry','重新连接','refresh','','',state.phase==='starting'):'')+'</div></form>'+
-    '<div class="crew-extra"><h3>备份与恢复</h3><p class="muted">包含任务、项目、已存草稿、所选资料片段、置顶约定和验收原稿。备份不加密，请保存在可信位置。</p>'+
+    '<div class="crew-extra"><h3>备份与恢复</h3><p class="muted">包含任务、项目、已存草稿、所选资料片段、置顶约定、验收原稿、模板及保留的统计摘要。已取消或归档的项目仍会备份。清除本机记录不会更改旧备份。备份不加密，请保存在可信位置。</p>'+
     '<div class="buttons">'+button('archive','备份整个工作区','archive','slim','backup',!ready())+
     button('archive','从备份恢复','files','slim','restore',state.phase==='starting')+
     button('archive','找回旧项目','refresh','link','recover',!ready())+'</div></div></section>'+
-    '<div class="stack"><section class="panel padded guidebook"><h2>使用说明</h2><h3>关闭与托盘</h3>'+
-    '<p>点窗口右上角的 × 或按 Ctrl + Q 退出。退出只停止桌面端启动的服务。'+
+    '<div class="stack">'+quietSettings()+'<section class="panel padded guidebook"><h2>使用说明</h2><h3>关闭与托盘</h3>'+
+    '<p>点 × 或按 Ctrl + Q 退出。有未存需求、回答或工作在进行时，可以收至托盘，或保留进度后退出。退出只停止桌面端启动的服务。'+
     (state.canHide?'收至托盘后服务继续运行。单击图标看进度，双击打开看板。右键可选择隐私模式、悬浮球和提醒时机。':'')+'</p>'+
-    '<h3>AI 使用限制</h3><p>默认按每一步的难度调节。新建项目或处理途中点「AI 设置」可按工具和工作阶段手动调整，也可存为方案。点「AI 费用」设置金额上限。</p>'+
+    '<h3>AI 使用限制</h3><p>默认按每一步的难度调节。新建时展开「更多设置」，或在项目中点「AI 设置」可按工具和工作阶段手动调整，也可存为方案。点「AI 费用」设置金额上限。</p>'+
     '<details class="ai-explain"><summary>查看各工具的限制和计费方式</summary>'+TeamGuide.limitations()+'</details>'+
+    '<h3>任务模板与成品</h3><p>点「任务模板」填本次信息，检查接收人后再选资料。Excel 只选可见的普通单元格。公式请先粘贴为数值，CSV、TXT 和 MD 请用 UTF-8，单个文件不超过 1 MB。Word、PDF 可作为成果交付。要用来提供资料，请先将正文或扫描件转为文本。</p><p>验收后点文件名可预览，编辑过的文件保留在原位。另存验收原稿不会请求 AI。</p>'+
     '<h3>工具连接</h3><p>切换端口、数据目录或移动程序后，请重新复制客户端配置，再重启客户端。</p>'+
-    '<h3>保留数据</h3><p>项目和交付原稿随任务库一起保存。另存的修改、登录授权和连接密钥需单独保管。恢复会先显示差异，再新建目录，随时可选回原工作区。</p>'+
+    '<h3>保留数据</h3><p>取消会停止排队，归档会收起项目。两种操作都保留记录。撤回后不再附带相应原文，已有回答可能保留相关内容。已取消、已结束或已完成的项目可在底部清除本机记录，旧备份和其他工具中的副本不受影响。另存的修改、登录授权和连接密钥需单独保管。恢复会先显示差异，再新建目录，随时可选回原工作区。</p>'+
     '<h3>升级前的项目</h3><p>如果只看到任务，请用「找回旧项目」选择原电脑的 AgentRelay / teams 文件夹。系统会核对项目和任务编号。</p></section>'+
     '<div class="footnote">'+icon('shield',16)+'仅监听本机 127.0.0.1，请勿转发端口。</div></div></div>';
 }
@@ -304,17 +336,23 @@ function form(action,inner,id='',remark='') {
     (remark?'<small>'+esc(remark)+'</small>':''),button('dismiss','取消')+
     '<button class="btn primary" type="submit">'+esc(actions[action])+'</button>',action);
 }
-function newAssignment(target) {
+async function newAssignment(target) {
   const agents=recentMembers().filter(a=>a.id!==me?.id&&!projectMember(a));
   if(live.auto?.available&&!target)agents.sort((a,b)=>pickupOrder(a)-pickupOrder(b));
   if (target && !agents.some(a=>a.id===target)) throw new Error('该成员已变更，请重新选择。');
   if (!agents.length) {
-    modal('派发任务',blank('connect','需要一位接单成员','先连接编程工具，再向它派发任务。',jump('connect','接入工具','connect','primary')));
+    if(teams.readyFor('codex')===undefined&&relay.team)await teams.scan();
+    const shortcuts=Object.entries(clients).filter(([key])=>key!=='generic'&&teams.readyFor(key)===true&&live.auto?.available&&
+      PickupView.supports({harness:key},live.auto)&&!live.agents.some(a=>a.name===alias(key).trim()));
+    modal('发给指定的 AI','<p>完整项目和单独派发分别设置。先登记一位接单人，再选择自动处理或聊天中手动查收。</p>'+
+      shortcuts.map(([key,c])=>'<div class="ref-line"><b>'+esc(c[0])+'</b>'+button('registerOne','登记为接单人','plus','slim',key)+'</div>').join('')+
+      '<small>登记只加名字，不发送任务，不开启持续接单。实际可用性受登录和额度影响。</small>',
+      button('dismiss','返回')+jump('connect','查看接入方式','connect','primary'));
     return;
   }
   form('assign','<label>接单成员 *<select name="to" required>'+agents.map(a=>
     '<option value="'+esc(a.id)+'"'+(a.id===target?' selected':'')+'>'+esc(a.name)+
-    (PickupView.supports(a,live.auto)&&live.auto?.available?' · 可自动接单':'')+'</option>').join('')+'</select></label>'+
+    (PickupView.supports(a,live.auto)&&live.auto?.available?' · 可选自动处理':' · 需聊天中手动查收')+'</option>').join('')+'</select></label>'+
     '<div id="pickup-options"></div><div data-pickup-settings hidden></div>'+
     '<label>任务标题 *<input name="title" placeholder="例如，核对名单里有多少人报名" maxlength="120" required></label>'+
     longInput('任务说明','description','背景、限制和处理要求',false,3000)+
@@ -419,7 +457,7 @@ function draw() {
   }
   if (page==='tasks' || page==='events') {
     body.innerHTML=listPage(page==='tasks'); results();
-  } else if(page==='files')body.innerHTML=filesPage();
+  } else if(page==='files'){body.innerHTML=filesPage();localPins();}
   else{body.innerHTML=overview();updateHome();}
 }
 function go(next,mode='',search='') {
@@ -600,6 +638,13 @@ async function click(key,value) {
     case 'task-events': return go('events','',value);
     case 'page': pageNo=Number(value);results();$('body').scrollTop=0;return;
     case 'clear': return go(page);
+    case 'registerOne': {
+      if(!Object.hasOwn(clients,value)||value==='generic')throw Error('请选择接单工具。');
+      await act('joinPickup',{name:alias(value).trim(),driver:value});
+      const agent=live.agents.find(a=>a.name===alias(value).trim()&&a.harness.toLowerCase()===value);
+      if(agent)await newAssignment(agent.id);
+      return;
+    }
     case 'new': return newAssignment(value);
     case 'channelSetup':
       if(!ChannelView.handles(value))return;
@@ -674,10 +719,11 @@ async function click(key,value) {
     case 'event': return eventDetail(value);
     case 'sync': return sync();
     case 'web': return relay.web();
-    case 'tray': return relay.tray({
-      page:page==='history'?'events':page,filter,term,pageNo,selected,aliases,team:teams.remember(),
-      exampleIndex:example?.index,dir:page==='settings'?directory:null,port:$('port')?.value
-    });
+    case 'tray': {
+      const snapshot=captureClose();
+      if(snapshot.blocked)throw Error('请先结束当前编辑或等待保存完成。');
+      return relay.tray(snapshot.state,snapshot.patch);
+    }
     case 'retry': return relay.retry();
     case 'run': return runDemo();
     case 'copy': return preview(true);
@@ -702,6 +748,7 @@ async function click(key,value) {
       return modal(value==='backup'?'备份已核对':'已恢复到新工作区',
         '<p>'+c.tasks+' 项任务 · '+c.projects+' 个项目 · '+c.rework+' 条退回记录 · '+c.files+' 个验收文件</p>'+
         '<p>含 '+(c.drafts||0)+' 份已存草稿 · '+(c.archived||0)+' 个已归档项目 · '+(c.sources||0)+' 份资料片段 · '+(c.pins||0)+' 条置顶约定</p>'+
+        (c.templates||c.digests?'<p>'+(c.templates||0)+' 份自建模板 · '+(c.digests||0)+' 条历史摘要</p>':'')+
         (c.unlinked?'<p class="caution">另有 '+c.unlinked+' 个项目缺少旧档案，可在工作区设置中找回。</p>':'')+
         field('存放位置',result.dir,true)+'<p>'+(value==='backup'?'迁移时请复制这个完整文件夹。':
         '原工作区已保留。请到「接入工具」更新各客户端配置。')+'</p>',button('dismiss','知道了','','primary'));
@@ -791,6 +838,13 @@ document.addEventListener('input',e=>{
   if (e.target.id==='agentName') { aliases[selected]=e.target.value; preview().catch(problem); }
 });
 document.addEventListener('change',e=>{
+  if(e.target.dataset.progress){
+    const el=e.target;
+    el.disabled=true;
+    relay.progress(el.dataset.progress,el.checked).then(applyProgress).catch(err=>{applyProgress(progress);problem(err);})
+      .finally(()=>{el.disabled=false;});
+    return;
+  }
   if(pickupTuning.change(e.target))return;
   if(page==='team'||page==='home')teams.change(e.target);
   if(e.target.form?.dataset.action==='assign'&&['mode','to'].includes(e.target.name)){
@@ -813,6 +867,12 @@ document.addEventListener('keydown',e=>{
     SampleView.stop();if(!demoBusy&&!$('modal').open)SampleView.mount(launch);
   }
   if (e.key==='Escape' && player?.timer) player.seek(player.index);
+  if(e.ctrlKey&&!e.altKey&&!e.shiftKey&&e.key.toLowerCase()==='n'&&!$('modal').open){
+    e.preventDefault();
+    if(!$('team-brief'))go('home');
+    $('team-brief')?.focus();
+    return;
+  }
   if (e.ctrlKey && e.key.toLowerCase()==='f' && !$('modal').open) {
     const field=page==='team'?$('project-search'):$('search');
     if(field){e.preventDefault();field.focus();field.select();}
@@ -835,7 +895,17 @@ let debounce;
 relay.onChanged(()=>{
   if (!debounce) debounce=setTimeout(()=>{debounce=null;sync();},70);
 });
+function captureClose(){
+  const patch=teams.closePatch();
+  return {blocked:!!(editing||patch.busy||$('modal').open||demoBusy),patch,state:{
+    page:page==='history'?'events':page,filter,term,pageNo,selected,aliases,team:teams.remember(),
+    exampleIndex:example?.index,dir:page==='settings'?directory:null,port:$('port')?.value
+  }};
+}
+relay.onCloseCheck?.(token=>relay.closeCheck(token,captureClose()).catch(problem));
+relay.onProgress?.(applyProgress);
 relay.info().then(info=>{
+  applyProgress(info.progress);
   const saved=info.resume;
   teams.reset(saved?.team);
   if (saved && Object.hasOwn(nav,saved.page)) {

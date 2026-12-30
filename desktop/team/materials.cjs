@@ -1,6 +1,8 @@
 'use strict';
 const fs=require('node:fs'),path=require('node:path');
 const {randomUUID,createHash}=require('node:crypto');
+const {groups}=require('./questions.cjs');
+const {scope}=require('./editions.cjs');
 const {table}=require('./acceptance.cjs');
 const {localParent}=require('./destinations.cjs');
 const now=()=>new Date().toISOString();
@@ -9,15 +11,41 @@ const fail=message=>{throw Error(message);};
 const itemSize=12000;
 const sample=row=>row.map(x=>/[,"\n]/.test(x)?'"'+x.replaceAll('"','""')+'"':x).join(',');
 const active=j=>(j.sources||[]).filter(f=>!f.revoked);
-const stamp=f=>({ref:f.ref,selection:f.selection,kind:f.kind,name:f.name,updated:f.updated,hash:f.hash,range:f.range,allow:f.allow,revoked:f.revoked,origin:f.origin});
-const describe=j=>({sources:(j.sources||[]).map(stamp),pins:j.pins||[],strictTeam:!!j.strictTeam});
-const allowed=(j,driver)=>active(j).filter(s=>s.allow.includes(driver));
+const stamp=f=>({ref:f.ref,priorRef:f.priorRef,reusedFrom:f.reusedFrom,responseTo:f.responseTo,slots:f.slots,addedAt:f.addedAt,selection:f.selection,kind:f.kind,name:f.name,updated:f.updated,hash:f.hash,range:f.range,allow:f.allow,revoked:f.revoked,origin:f.origin});
+const describe=j=>({edition:j.edition,sources:(j.sources||[]).map(stamp),pins:j.pins||[],strictTeam:!!j.strictTeam});
+const allowed=(j,driver,slot)=>active(j).filter(s=>s.allow.includes(driver)&&(!slot||!s.slots?.length||s.slots.includes(slot)||s.slots.includes(0)));
 // Never put attachments into project task descriptions, the Hub event stream,
 // or the full-team plan. Supply only scoped copies inside the current call.
-function selected(j,driver,planning=false){
-  const items=planning?active(j):allowed(j,driver);
+// Keep original fragments for revocation, versioning and the audit trail.
+function distinctRows(items){
+  const groups=new Map(),out=[];
+  for(const f of items){
+    if(!f.selection?.columns){out.push(f);continue;}
+    const key=require('../ui/requests.js').groupKey(f);
+    if(!groups.has(key))groups.set(key,new Set());
+    const seen=groups.get(key),s=f.selection;
+    const keep=[];
+    for(let n=s.first;n<=s.last;n++)if(!seen.has(n)){keep.push(n);seen.add(n);}
+    if(!keep.length)continue;
+    if(keep.length===s.last-s.first+1){out.push(f);continue;}
+    const [header,...rows]=require('./table.cjs').table(f.text,',');
+    if(rows.length!==s.last-s.first+1)fail('片段行数变化，请重新选择资料。');
+    const runs=[];
+    for(const n of keep){
+      const end=runs.at(-1);
+      if(end&&end[1]===n-1)end[1]=n;
+      else runs.push([n,n]);
+    }
+    const range=(s.sheet?'工作表「'+s.sheet+'」 · ':'')+'去重后第 '+runs.map(([a,b])=>a===b?a:a+'–'+b).join('、')+' 行 · '+header.join('、');
+    out.push({...f,range,text:[sample(header),...keep.map(n=>sample(rows[n-s.first]))].join('\n')});
+  }
+  return out;
+}
+function selected(j,driver,planning=false,slot=0){
+  const scoped=planning?active(j):allowed(j,driver,slot);
+  const items=j.duplicateRows==='once'?distinctRows(scoped):scoped;
   if(!items.length)return {};
-  const materials=items.map((f,i)=>planning?{index:i+1,kind:f.kind,readers:f.allow}:
+  const materials=items.map((f,i)=>planning&&!f.slots?.includes(0)?{index:i+1,kind:f.kind,readers:f.allow}:
     {name:f.name,updated:f.updated,version:f.hash.slice(0,10),range:f.range,text:f.text});
   return {materials,materialRule:planning?
     '资料仅在执行时提供给 readers 中的成员。分派时按读者范围安排，不依赖无权读取的成员去处理资料，不把受限工作的结果交给未获准的人。':
@@ -33,8 +61,8 @@ function reviewRoute(j){
   validateSharing(j);
   if(!j.plan)return;
   for(const [i,s] of j.steps.entries()){
-    const sources=allowed(j,s.owner);
-    const invalid=j.plan.units[i].needs.some(n=>allowed(j,j.steps[n-1].owner).some(src=>!sources.includes(src)));
+    const sources=allowed(j,s.owner,i+1);
+    const invalid=j.plan.units[i].needs.some(n=>allowed(j,j.steps[n-1].owner,n).some(src=>!sources.includes(src)));
     if(invalid)throw Object.assign(Error('scope'),{pause:'第 '+(i+1)+' 项没有前序资料的读取权限。已暂停，请改派到获准的成员，或移除相关资料。'});
   }
 }
@@ -43,7 +71,8 @@ function validSelection(f){
   if(part===undefined)return true; // Captures saved before selection counts were introduced.
   if(!part||![part.first,part.last,part.total].every(Number.isInteger)||part.total>50000||
     part.first<1||part.first>part.last||part.last>part.total)return false;
-  return f.kind==='csv'?Array.isArray(part.columns)&&part.columns.length>0&&new Set(part.columns).size===part.columns.length&&part.columns.length<=150&&part.columns.every(i=>Number.isInteger(i)&&i>=0&&i<150):!part.columns;
+  if(f.kind==='xlsx'&&(!Number.isInteger(part.sheetIndex)||part.sheetIndex<0||part.sheetIndex>=80||typeof part.sheet!=='string'||!part.sheet||part.sheet.length>96))return false;
+  return ['csv','xlsx'].includes(f.kind)?Array.isArray(part.columns)&&part.columns.length>0&&new Set(part.columns).size===part.columns.length&&part.columns.length<=150&&part.columns.every(i=>Number.isInteger(i)&&i>=0&&i<150):!part.columns;
 }
 function validateSaved(j){
   if(j.pins!==undefined&&(!Array.isArray(j.pins)||j.pins.length>24||j.pins.some(p=>!p||typeof p.id!=='string'||
@@ -51,16 +80,19 @@ function validateSaved(j){
   if(j.sources===undefined)return;
   if(!Array.isArray(j.sources)||j.sources.length>6)fail('storage');
   for(const f of j.sources){
-    if(!f||!validSelection(f)||typeof f.ref!=='string'||!['csv','txt','md','pin'].includes(f.kind)||typeof f.name!=='string'||
+    if(!f||!validSelection(f)||typeof f.ref!=='string'||!['csv','xlsx','txt','md','pin'].includes(f.kind)||typeof f.name!=='string'||
       f.name.length>260||/[\\/\x00-\x1f]/.test(f.name)||typeof f.range!=='string'||typeof f.updated!=='string'||
       !Array.isArray(f.allow)||!/^[a-f0-9]{64}$/.test(f.hash))fail('storage');
+    if(f.slots!==undefined&&(!Array.isArray(f.slots)||!f.slots.length||
+        f.slots.some(n=>!Number.isInteger(n)||n<0||n>j.steps.length)||typeof f.responseTo!=='string'))fail('storage');
     if(!f.revoked&&(typeof f.text!=='string'||f.text.length>itemSize||!f.text.trim()||f.contentHash!==digest(f.text)))fail('storage');
   }
   validateSharing(j);
 }
 function inspect(file){
   if(typeof file!=='string'||!path.isAbsolute(file)||/^[\\/]{2}/.test(file)||file.includes('\0')||
-    !/\.(?:csv|txt|md)$/i.test(file)||/[:\x00-\x1f\u202a-\u202e\u2066-\u2069]/.test(path.basename(file)))fail('请选择本机的 CSV、TXT 或 Markdown (.md) 文件。');
+    !/\.(?:csv|xlsx|txt|md)$/i.test(file)||/[:\x00-\x1f\u202a-\u202e\u2066-\u2069]/.test(path.basename(file)))fail('请选择本机的 Excel (.xlsx)、CSV、TXT 或 Markdown (.md) 文件。');
+  const kind=path.extname(file).slice(1).toLowerCase();
   let bytes,ts;
   try{
     localParent(path.dirname(file));
@@ -77,11 +109,16 @@ function inspect(file){
       ts=before.mtime.toISOString();
     }finally{fs.closeSync(fd);}
   }catch{fail('文件无法读取，可能正在变化。请选择 1 MB 以内、非链接的本机文件。');}
+  if(kind==='xlsx'){
+    let book;
+    try{book=require('./sheets.cjs').workbook(bytes);}catch(e){if(/^[\u3400-\u9fff]/.test(e.message))throw e;fail('无法读取 Excel。请另存为不含密码或宏的 .xlsx 再试。');}
+    return {name:path.basename(file),hash:digest(bytes),kind,updated:ts,book};
+  }
   let text;
   try{text=new TextDecoder('utf-8',{fatal:true}).decode(bytes).replace(/\r\n?/g,'\n');}
-  catch{fail('请先另存为 UTF-8 文本或 CSV 文件。');}
+  catch{fail('编码无法识别。请在 Excel 或 WPS 中点「另存为」，选择 CSV UTF-8，或将文本另存为 UTF-8。');}
   if(!text.trim()||/[\0-\x08\x0b\x0c\x0e-\x1f]/.test(text))fail('不支持空文件或二进制数据。');
-  const kind=path.extname(file).slice(1).toLowerCase(),csv=kind==='csv';
+  const csv=kind==='csv';
   const rows=csv?table(text,','):text.replace(/\n$/,'').split('\n');
   const columns=csv?rows.shift():undefined;
   if(!rows.length||rows.length>50000||columns?.length>150||columns?.some(x=>x.length>128))
@@ -95,6 +132,9 @@ function pull(record,from,to,ids){
   if(record.columns){
     if(!Array.isArray(ids)||!ids.length||ids.length>record.columns.length||new Set(ids).size!==ids.length||
       ids.some(i=>!Number.isInteger(i)||i<0||i>=record.columns.length))fail('请勾选需要分享的列。');
+    if(record.masks&&record.masks.slice(from-1,to).some(row=>ids.some(i=>row[i])))
+      fail('选中范围含公式或错误值。请缩小选择，或先在表格里复制并粘贴为数值再导入。');
+    if(record.sheet)range='工作表「'+record.sheet+'」 · 可见数据'+range;
     const columns=ids.map(i=>record.columns[i]);
     range+=' · '+columns.join('、');
     text=[sample(columns),...lines.map(r=>sample(ids.map(i=>r[i])))].join('\n');
@@ -112,7 +152,7 @@ function pull(record,from,to,ids){
     fail('单份资料超过 12,000 字。'+advice);
   }
   const {name,kind,hash,updated}=record;
-  const selection={first:from,last:to,total:record.rows.length,...(record.columns?{columns:[...ids]}:{})};
+  const selection={first:from,last:to,total:record.rows.length,...(record.sheet?{sheet:record.sheet,sheetIndex:record.sheetIndex}:{}),...(record.columns?{columns:[...ids]}:{})};
   return {name,kind,hash,updated,range,text,selection};
 }
 
@@ -125,6 +165,10 @@ class Materials{
   }
   open(file){
     const record=inspect(file);
+    if(record.book){
+      const {name,hash,kind,updated,book}=record;
+      return {handle:this.cache(this.files,record),name,hash,kind,updated,sheets:book.sheets,hiddenSheets:book.hiddenSheets};
+    }
     const {name,hash,kind,updated,columns,rows}=record;
     return {handle:this.cache(this.files,record),name,hash,kind,updated,columns,count:rows.length};
   }
@@ -144,10 +188,17 @@ class Materials{
         fail('引用的约定已撤回，请重新选择。');
       if(!Array.isArray(x.allow)||!x.allow.length||x.allow.length>j.members.length||
         x.allow.some(a=>typeof a!=='string')||new Set(x.allow).size!==x.allow.length)fail('请确认每份资料的接收人。');
-      return {...part,ref:randomUUID(),allow:[...x.allow],contentHash:digest(part.text)};
+      if(part.reusedFrom&&(!args.edition||args.edition.parent!==part.reusedFrom||part.priorRef!==x.priorRef))
+        fail('请在原来的新版本中确认资料。');
+      return {...part,...(x.priorRef?{priorRef:x.priorRef}:{}),ref:randomUUID(),allow:[...x.allow],contentHash:digest(part.text)};
     });
     if(j.sources.reduce((n,f)=>n+f.text.length,0)>18000)fail('分享的资料共计不得超过 18000 字，请先缩小范围。');
     validateSaved(j);
+  }
+  forget(j){
+    const hashes=new Set((j.sources||[]).map(f=>f.hash));
+    for(const [k,p] of this.parts)if(hashes.has(p.hash)||p.reusedFrom===j.id||p.origin?.project===j.id)this.parts.delete(k);
+    for(const [k,f] of this.files)if(hashes.has(f.hash))this.files.delete(k);
   }
   withdraw(t,ctx,j,ref){
     const f=active(j).find(s=>s.ref===ref);
@@ -157,15 +208,24 @@ class Materials{
       t.line.waiting.delete(j.id);j.stage='paused';j.message='资料已撤回，请确认后再继续。';
     }
     for(const [key,p] of this.parts)if(p.hash===f.hash&&p.range===f.range)this.parts.delete(key);
+    for(const [key,p] of this.files)if(p.hash===f.hash)this.files.delete(key);
     f.revoked=now();delete f.text;delete f.contentHash;
     j.events.push({ts:f.revoked,text:'已撤回一份资料。后续不再附带原文，已发送的内容及已有结果可能保留相关信息。',slot:0});
     t.save(ctx,j);return {id:j.id};
   }
   act(t,ctx,j,action,args){
     if(action==='canRecut')return !!args.hash&&this.files.get(args.handle)?.hash===args.hash;
+    if(action==='sheet'){
+      const f=this.files.get(args.handle);
+      if(!f?.book)fail('工作表已过期，请重新选择文件。');
+      const {name,hash,kind,updated}=f;
+      const record={name,hash,kind,updated,...f.book.select(args.index)};
+      const {columns,rows,letters,warnings,sheet,sheetIndex,headerRow}=record;
+      return {handle:this.cache(this.files,record),name,hash,kind,updated,columns,count:rows.length,letters,warnings,sheet,sheetIndex,headerRow};
+    }
     if(action==='preview'){
       const f=this.files.get(args.handle);
-      if(!f)fail('请从文件选择器重新打开资料。');
+      if(!f?.rows)fail('请从文件选择器重新打开资料。');
       return this.stage(pull(f,args.first,args.last,args.columns));
     }
     if(action==='pins'){
@@ -173,6 +233,30 @@ class Materials{
         .sort((a,b)=>b.updated.localeCompare(a.updated));
     }
     if(!j)fail('原项目已变化。');
+    if(action==='prior'){
+      const f=active(j).find(x=>x.ref===args.ref&&x.hash===args.hash);
+      if(!f||!['done','ended'].includes(j.stage))fail('此资料已撤回或原项目有变化，请重新选择。');
+      const {name,kind,hash,updated,range,selection,text,origin}=f;
+      return this.stage({name,kind,hash,updated,range,selection,text,origin,priorRef:f.ref,reusedFrom:j.id});
+    }
+    if(action==='replyFile'){
+      const q=groups(j).find(q=>q.id===args.question);
+      if(!q||j.updated!==args.updated||!['waiting','failed','paused'].includes(j.stage)||t.active?.job===j||t.starting||t.saving)
+        fail('问题或项目状态已变化，请重新打开后补充。');
+      const tmp={...j};
+      this.choose(ctx,{sources:[args.source]},tmp);
+      const f=tmp.sources[0],{affected,required}=scope(j,q);
+      if(!f||f.origin||f.priorRef||f.slots||required.some(id=>!f.allow.includes(id)))fail('请确认需要处理本次补充的所有成员。');
+      if(active(j).some(s=>s.contentHash===f.contentHash&&s.responseTo===q.id))fail('本次问题已经附上相同片段。');
+      Object.assign(f,{responseTo:q.id,slots:[...q.slots],addedAt:now()});
+      tmp.sources=[...(j.sources||[]),f];
+      if(tmp.sources.length>6||active(tmp).reduce((n,s)=>n+s.text.length,0)>18000)fail('每个项目限 6 份资料，合计不超过 18,000 字。');
+      validateSaved(tmp);reviewRoute(tmp);
+      j.sources=tmp.sources;
+      const target=affected.length?'第 '+affected.join('、')+' 项':'负责人';
+      j.events.push({ts:f.addedAt,text:'已补充文件（版本 '+f.hash.slice(0,8)+'），涉及'+target+'。等待继续，尚未发送。',slot:q.slots[0]});
+      t.save(ctx,j);return {id:j.id};
+    }
     if(action==='withdraw')return this.withdraw(t,ctx,j,args.ref);
     if(action==='loadDraft'){
       if(j.stage!=='draft')fail('这份草稿已经提交。');
@@ -200,5 +284,5 @@ class Materials{
     fail('未知资料操作。');
   }
 }
-const actions=['canRecut','preview','pins','pin','unpin','choosePin','loadDraft','withdraw'];
-module.exports={Materials,actions,describe,selected,reviewRoute,validateSaved};
+const actions=['replyFile','prior','canRecut','sheet','preview','pins','pin','unpin','choosePin','loadDraft','withdraw'];
+module.exports={Materials,actions,describe,selected,reviewRoute,validateSaved,distinctRows};

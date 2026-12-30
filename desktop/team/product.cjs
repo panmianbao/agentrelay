@@ -3,13 +3,14 @@ const fs=require('node:fs');
 const path=require('node:path');
 const {randomUUID,createHash}=require('node:crypto');
 const {Script}=require('node:vm');
-const allowed=/\.(?:md|txt|csv|tsv|json|html|css|js|cjs|mjs|jsx|ts|tsx|py|java|go|rs|sql|xml|vue|yaml|yml|toml|c|cpp|h|cs)$/i;
+const office=require('./office.cjs');
+const allowed=/\.(?:docx|xlsx|pdf|md|txt|csv|tsv|json|html|css|js|cjs|mjs|jsx|ts|tsx|py|java|go|rs|sql|xml|vue|yaml|yml|toml|c|cpp|h|cs)$/i;
 const hash=s=>createHash('sha256').update(s).digest('hex');
 function fail(text){throw Error(text);}
 function nameOf(value){
   if(typeof value!=='string')fail('文件名无效。');
   const name=value.normalize('NFC');
-  if(/\.(?:doc[xm]?|xls[xm]?|ppt[xm]?|pdf)$/i.test(name))fail('暂不支持直接交付 Word、Excel、PPT 或 PDF。可用 .html 可打印网页或 .csv 表格，请先确认。');
+  if(/\.(?:docm?|xlsm?|ppt[xm]?)$/i.test(name))fail('旧版 Office、含宏文件和 PPT 无法直接交付。可改用 .docx、.xlsx 或 .pdf，请先确认。');
   const parts=name.split('/');
   if(!allowed.test(name)||name.length>112||parts.length>5||parts.some(p=>
     !p||p.length>70||p.startsWith('.')||p.trim()!==p||p.endsWith('.')||
@@ -20,12 +21,19 @@ function nameOf(value){
 }
 function checkFile(name,text){
   if(typeof text!=='string'||!text.trim()||text.includes('\0')||text.length>48000)fail('文件内容应为 1 到 48000 个字符。');
+  office.validateSource(name,text);
   if(/\.json$/i.test(name))try{JSON.parse(text);}catch{fail('JSON 内容无法解析，请修正后重写。');}
   if(/\.html$/i.test(name)&&(!/<html[\s>]/i.test(text)||!/<\/html\s*>/i.test(text)||!/<body[\s>]/i.test(text)))fail('请提供含 html 和 body 的完整页面。');
   if(/\.cjs$/i.test(name))try{new Script(text);}catch{fail('CommonJS 语法未通过检查，请修正后重写。');}
 }
 function addFile(files,name,text){
   name=nameOf(name);
+  let sameAs;
+  if(office.print(name)&&typeof text==='string'&&text.trim().startsWith('@同稿')){
+    const source=files.find(f=>f.name===text.trim().slice(3).trim()&&/\.(?:docx|md|txt)$/i.test(f.name));
+    if(!source)fail('请先写入对应的 Word 或文本稿，再用 @同稿 文件名 生成 PDF。');
+    text=source.text;sameAs=source.name;
+  }
   checkFile(name,text);
   const key=name.toLowerCase(),rest=files.filter(f=>f.name!==name);
   if(rest.some(f=>{
@@ -33,7 +41,7 @@ function addFile(files,name,text){
     return other===key||other.startsWith(key+'/')||key.startsWith(other+'/');
   }))fail('文件或目录名称冲突，请调整。');
   if(rest.length>=12||rest.reduce((n,f)=>n+f.text.length,text.length)>110000)fail('交付最多 12 个文件、共 11 万字，请精简。');
-  const entry={name,text,sha256:hash(text)};
+  const entry={name,text,sha256:hash(text),...(sameAs?{sameAs}:{})};
   files.splice(0,files.length,...rest,entry);
   return {saved:name,characters:text.length};
 }
@@ -43,6 +51,8 @@ function validateFiles(files){
   for(const f of files){
     if(typeof f?.text!=='string'||hash(f.text)!==f.sha256)fail('文件内容已变化。');
     addFile(out,f.name,f.text);
+    if(f.sameAs){if(!office.print(f.name)||typeof f.sameAs!=='string'||!(/\.(?:md|txt|docx)$/i.test(f.sameAs)))fail('打印稿来源无效。');out.at(-1).sameAs=nameOf(f.sameAs);}
+    if(out.at(-1)?.sha256!==f.sha256)fail('文件内容已变化。');
   }
   if(files.length!==out.length)fail('文件名重复。');
   return out;
@@ -62,6 +72,10 @@ function folderFor(out,job){
   if(path.dirname(dest)!==path.resolve(out))fail('成果路径无效。');
   return dest;
 }
+function fileInfo(job,f){
+  const bytes=office.bytesFor(job,f);
+  return {bytes:bytes.length,sha256:hash(bytes)};
+}
 function inspectExport(out,job){
   const files=validateFiles(job.product.files),folder=folderFor(out,job);
   if(!files.length)fail('没有可交付的文件。');
@@ -80,7 +94,9 @@ function inspectExport(out,job){
       for(const dir of parts.slice(0,-1)){parent=path.join(parent,dir);checkFolder(parent);}
       const stat=fs.lstatSync(target);
       if(!stat.isFile()||stat.isSymbolicLink()||!fs.realpathSync(target).startsWith(base))return 'unsafe';
-      if(stat.size!==Buffer.byteLength(f.text)||hash(fs.readFileSync(target))!==f.sha256)return 'changed';
+      const stamp=job.officeFiles?.find(p=>p.name===f.name&&p.source===f.sha256);
+      const expected=stamp||(office.native(f.name)?fileInfo(job,f):{bytes:Buffer.byteLength(f.text),sha256:f.sha256});
+      if(stat.size!==expected.bytes||hash(fs.readFileSync(target))!==expected.sha256)return 'changed';
       return 'intact';
     }catch(e){return problem(e);}
   }
@@ -105,8 +121,9 @@ function exportProduct(out,job) {
     const target=path.resolve(staging,...f.name.split('/'));
     if(!target.startsWith(path.resolve(staging)+path.sep))fail('文件路径无效。');
     fs.mkdirSync(path.dirname(target),{recursive:true,mode:0o700});
-    fs.writeFileSync(target,f.text,{flag:'wx',flush:true,mode:0o600});
-    if(hash(fs.readFileSync(target))!==f.sha256)fail('文件写入校验未通过。');
+    const bytes=office.bytesFor(job,f);
+    fs.writeFileSync(target,bytes,{flag:'wx',flush:true,mode:0o600});
+    if(hash(fs.readFileSync(target))!==hash(bytes))fail('文件写入校验未通过。');
   }
   fs.renameSync(staging,dest);
   return verifyExport(out,job);

@@ -7,6 +7,7 @@ const {validatePlan}=require('./decisions.cjs');
 const {providers,available}=require('./roster.cjs');
 const {validateFiles}=require('./product.cjs');
 const {affected,currentPlan}=require('./revisions.cjs');
+const {identity,participation}=require('./workspace.cjs');
 const {groups}=require('./questions.cjs');
 const {describe,validateSaved}=require('./materials.cjs');
 const {supplementReader}=require('./evidence.cjs');
@@ -28,6 +29,8 @@ function check(j){
     (!blank&&!j.members.includes(j.leader))||(j.reviewer&&!j.members.includes(j.reviewer))||!j.members.every(x=>Object.hasOwn(providers,x))||
     !Array.isArray(j.steps)||!Array.isArray(j.events)||!Array.isArray(j.replies)||!Array.isArray(j.turns)||
     !j.brief||typeof j.brief!=='string'||j.brief.length>10000)throw Error('storage');
+  if(j.unsent!==undefined&&(!Array.isArray(j.unsent)||j.unsent.length>150||j.unsent.some(r=>
+    typeof r?.question!=='string'||typeof r.value!=='string'||r.value.length>2000)))throw Error('storage');
   validateSaved(j);
   checkFees(j);
   validateJob(j);
@@ -60,6 +63,7 @@ function check(j){
        (s.id&&!/^task-[a-z0-9-]{1,60}$/.test(s.id))||(!blank&&!j.members.includes(s.owner)))throw Error('storage');
   }
   if(j.product)validateFiles(j.product.files);
+  require('./office.cjs').validatePrints(j);
   if(j.stage==='done'&&(!j.product?.files?.length||!j.plan||!j.root?.id))throw Error('storage');
   return j;
 }
@@ -128,7 +132,7 @@ function load(profile,dir){
   if(!fs.existsSync(file))throw Error('storage');
   const db=new DatabaseSync(file,{timeout:4000});
   try{
-    db.exec('PRAGMA trusted_schema=OFF; PRAGMA busy_timeout=4000');
+    db.exec('PRAGMA trusted_schema=OFF; PRAGMA busy_timeout=4000; PRAGMA secure_delete=ON');
     const identity=db.prepare('SELECT id,output_local FROM relay_workspace WHERE singleton=1').get();
     if(!identity?.id)throw Error('storage');
     const old=directory(profile,dir);
@@ -158,6 +162,7 @@ function load(profile,dir){
       }
       // A restart never grants permission to issue a fresh model call.
       if(running(j)||j.stage==='queued'){
+        j.hold=j.stage==='queued'?'parked':'connection';
         j.message=j.stage==='queued'?'重启后已暂停排队。请确认成员与用量，点击继续才会发送。':'上次运行中断。已保留进度，继续前会先核对已完成的内容。';
         j.stage='paused';
         for(const t of j.turns)if(!t.end){t.end=now();t.state='interrupted';}
@@ -203,7 +208,7 @@ function load(profile,dir){
           WHEN e.type GLOB 'task.*' THEN json_extract(e.payload,'$.id') END)=m.task_id
       WHERE m.project_id=? AND e.type IN ('task.rework','task.verified','task.delivered','memory.added') ORDER BY e.id`);
     const evidence=id=>changes.all(id).map(r=>({...r,payload:JSON.parse(r.payload)}));
-    return {jobs,prefs,save,problem,completed,evidence,supplements:supplementReader(db),workspace:identity.id,local:!!identity.output_local,
+    return {jobs,prefs,save,problem,completed,evidence,privacy:require('./privacy.cjs').storage(db,versions,matching),supplements:supplementReader(db),workspace:identity.id,local:!!identity.output_local,
       close(){if(db.isOpen)db.close();},
       find(folder){return collect(db,candidates(folder));},
       recover(records){
@@ -213,7 +218,8 @@ function load(profile,dir){
         return count;
       },
       preferences(value){
-        const next=this.prefs.presets&&!Object.hasOwn(value,'presets')?{...value,presets:this.prefs.presets}:value;
+        const next={...value};
+        for(const key of ['presets','templates','digests'])if(this.prefs[key]&&!Object.hasOwn(value,key))next[key]=this.prefs[key];
         write('preferences',next);this.prefs=next;
       }};
   }catch(e){db.close();throw e;}
@@ -224,13 +230,15 @@ function summary(j){
     const turns=j.turns.filter(t=>t.driver===driver&&(t.sentAt||t.state==='completed'||t.state==='running'));
     return {driver,roles:[...new Set(turns.map(t=>t.role))],models:[...new Set(turns.map(t=>t.model).filter(Boolean))]};
   }).filter(t=>t.roles.length);
-  return {...describe(j),id:j.id,planOnly:!!j.planOnly,mode:j.mode||'team',limit:j.limit,feeFen:j.feeFen??null,archived:!!j.archived,brief:j.brief,title:plan?.title||j.brief.slice(0,56),goal:plan?.goal,stage:j.stage,
+  return {...describe(j),...identity(j),participation:participation(j),endedFrom:j.endedFrom,id:j.id,planOnly:!!j.planOnly,mode:j.mode||'team',limit:j.limit,feeFen:j.feeFen??null,archived:!!j.archived,brief:j.brief,title:plan?.title||j.brief.slice(0,56),goal:plan?.goal,stage:j.stage,
     updated:j.updated,created:j.created,queuedAt:j.queuedAt,message:j.message,leader:j.leader,members:j.members,models:j.models,
     harnessModels:[...new Set(j.turns.filter(t=>t.driver==='dsh'&&t.sentAt).map(t=>t.allocation?.model||'unknown'))],
     tuning:j.tuning,tuningRevision:j.tuningRevision||0,harnessFen:j.harnessFen??null,
-    root:j.root.id,review:j.root.review,passes:j.root.passes,question:j.question,questions:groups(j),round:j.root.round,
+    unsent:j.unsent||[],root:j.root.id,review:j.root.review,passes:j.root.passes,question:j.question,questions:groups(j).map(q=>({...q,...require('./editions.cjs').scope(j,q)})),round:j.root.round,
     changes:j.changes||[],drafts:j.drafts?.length||0,reviewer:j.reviewer||j.leader,tools,
     requirements:j.requirements,criteria:j.criteria,checks:j.checks,saved:j.saved,contentPassed:j.root.phase==='verified',
+    settingsOnly:!!j.settingsOnly,ignoredFiles:j.ignoredFiles,canCorrect:!!(j.product&&j.checks&&!j.checks.ok&&['failed','paused'].includes(j.stage)&&!j.question&&!j.changes?.length),
+    feeConflict:require('./fees.cjs').feeConflict(j),duplicateRows:j.duplicateRows,limits:require('./money-rules.cjs').overview(j),
     audit:j.audit?.mode==='parts'?{total:j.audit.count,done:j.audit.done.map(({name,start,end,report})=>({name,start,end,report})),
       cross:j.audit.cross,canShorten:j.root.phase==='reviewing'&&!j.question}:undefined,
     steps:j.steps.map((s,i)=>{

@@ -13,7 +13,7 @@ const questions=require('./questions.cjs');
 
 const name=id=>providers[id].name;
 const last=h=>h.material??h.entries.at(-1)?.id;
-const pause=message=>{throw Object.assign(Error('paused'),{pause:message});};
+const pause=(message,code='paused')=>{throw Object.assign(Error(code),{pause:message});};
 const canSwap=new Set(['quota','dsh-quota','dsh-rate','free-missing','opencode-running','opencode-offline','opencode-missing',
   'codex-login','codex-missing','local-unavailable','local-output']);
 const shortNotes=h=>h.entries.filter(e=>['note','progress','result','blocker'].includes(e.kind))
@@ -39,7 +39,7 @@ async function pipeline(env){
   }
 }
 
-async function run({job:j,request,guard,save,log,progress,invoke,budget=()=>{},supplements,output}){
+async function run({job:j,request,guard,save,log,progress,invoke,budget=()=>{},supplements,output,renderPdf}){
   const leader=j.leader,reviewer=j.reviewer||leader,people=await request('agents');
   if(questions.waiting(j,0))questions.checkpoint(j);
   j.criteria=contract(j);
@@ -82,7 +82,7 @@ async function run({job:j,request,guard,save,log,progress,invoke,budget=()=>{},s
   if(j.planOnly&&!j.root.id){
     delete j.planOnly;
     j.budgetHold=true;
-    pause('分工计划已生成，按你的选择停在这里。还未派发任务。请核对项目剩余轮数和费用后再决定是否执行。');
+    pause('分工计划已生成，按你的选择停在这里。还未派发任务。请核对项目剩余轮数和费用后再决定是否执行。','plan-stop');
   }
   const plan=currentPlan(j),root=j.root;
   // Before assigning anything, compare the actual plan with each connection.
@@ -187,7 +187,7 @@ async function run({job:j,request,guard,save,log,progress,invoke,budget=()=>{},s
       name(leader)+' 正在核对第 '+slot+' 项「'+unit.title+'」。');
     if(!h.task.result?.summary||!h.task.result.verification)throw Error('changed');
     const view=final?{...base(),...selected(j,reviewer),plan,approved,product:j.product,notes:shortNotes(h),previous:s.review,history:trace(h.entries)}:
-      {...base(slot),...selected(j,leader),scope:{...unit,owner:s.owner,brief:h.task.description},slot,
+      {...base(slot),...selected(j,leader,false,slot),scope:{...unit,owner:s.owner,brief:h.task.description},slot,
         delivery:h.task.result,records:shortNotes(h),history:trace(h.entries),previous:s.review,round:s.round};
     let r;
     if(final&&!j.checks.ok){
@@ -223,12 +223,12 @@ async function run({job:j,request,guard,save,log,progress,invoke,budget=()=>{},s
     let failure;
     try{
       await invoke({driver:runAs,role:'worker',slot,task:h.task,round,
-        contextSize:JSON.stringify([h.task,h.entries,selected(j,runAs)]).length,tools:valid=>{
+        contextSize:JSON.stringify([h.task,h.entries,selected(j,runAs,false,slot)]).length,tools:valid=>{
         const workerCall=taskTools({task:h.task,request,guard:valid});
         return {call:async(name,args)=>{
           const value=await workerCall(name,args);
           valid();
-          if(name==='read_task_memory'&&!args?.before)return {...value,...selected(j,runAs)};
+          if(name==='read_task_memory'&&!args?.before)return {...value,...selected(j,runAs,false,slot)};
           if(name==='append_task_memory'){s.progress=args.text;save();}
           return value;
         }};
@@ -303,6 +303,11 @@ async function run({job:j,request,guard,save,log,progress,invoke,budget=()=>{},s
         '整合成果已连续退回两次。请检查总验收意见后再继续。');
       master=await move(root,0,master,'in_progress',lead);
     }
+    if(j.reuseDelivery&&master.task.status==='in_progress'&&j.product&&root.delivery&&checkProduct(j).ok){
+      progress('merging','正用已有正文重新核对交付条件，无需重新生成。');
+      master=await move(root,0,master,'delivered',lead,{result:root.delivery});
+    }
+    if(j.reuseDelivery){delete j.reuseDelivery;save();}
     if(master.task.status==='in_progress'){
       root.phase='merging';
       budget();
@@ -310,7 +315,7 @@ async function run({job:j,request,guard,save,log,progress,invoke,budget=()=>{},s
       progress('merging',direct?name(leader)+' 正在按要求直接制作成果。':name(leader)+' 正在把已通过的 '+j.steps.length+' 项内容合成完整作品。');
       const product=await decisions('merge',mergeInput(leader,{...base(),...selected(j,leader),plan,approved,notes:shortNotes(master),
         previous:j.product,revision:root.review}),root);
-      validateFiles(product.files);j.product=product;
+      validateFiles(product.files);j.product=product;delete j.prints;delete j.officeFiles;
       delete j.saved;delete j.checks;delete j.audit;delete j.shorten;
       root.delivery={summary:product.summary,verification:product.verification,changed_files:product.files.map(f=>f.name)};
       save();
@@ -323,6 +328,8 @@ async function run({job:j,request,guard,save,log,progress,invoke,budget=()=>{},s
   j.checks=checkProduct(j);
   if(!j.checks.ok)pause('本地复查发现交付条件未满足，已停止保存。'+j.checks.errors.join('。'));
   progress('exporting','内容已通过。正在保存文件并逐个读回核对。');
+  await require('./office.cjs').prepare(j,guard,save,renderPdf);
+  guard();
   try{exportProduct(output,j);}catch{throw Error('export');}
   j.saved={at:new Date().toISOString(),count:j.product.files.length};
   log('已保存并校验 '+j.product.files.length+' 个文件。');

@@ -17,7 +17,66 @@ const DeliveryIntent=(()=>{
     const unit=/(?:^|[^\d])([1-9]|1[0-2]|[一二两三四五六七八九十])\s*[份张个]\s*(?:新的?|独立的?)?\s*$/.exec(text)?.[1];
     return !unit?1:unit==='两'?2:Number(unit)||'零一二三四五六七八九十'.indexOf(unit);
   }
-  function wanted(text,pos,token){
+  // Only parse the user's instructions. Text in attached files or a model answer
+  // is never a spending instruction or a new deliverable.
+  function spending(input=''){
+    const parts=String(input).normalize('NFKC').replace(/(\d),(?=\d{3}(?:\D|$))/g,'$1').split(/[。!?！？；;\n,]+/);
+    let max=null,unknown=false;
+    for(const raw of parts){
+      const s=raw.replace(/\s/g,'');
+      const scope=/(?:AI|模型|调用|推理|接口|API|余额|积分|token|Harness|DeepSeek|Codex|OpenCode|千问)/i;
+      const no=/(?:不要|别|不允许|不得|禁止|不能|不准|无需|不想|避免|不)(?:使用|用|调用|产生|额外|再|任何|花费|消耗|扣除|走|启用|让|AI|模型|接口|付费的){0,9}(?:扣费|扣款|收费|花钱|额外费用|扣钱|付费|扣余额|扣积分|消耗余额|使用余额|用余额)|(?:仅|只|限)(?:用|允许|使用|选择|能用|可用|能使用)?免费(?:的)?(?:AI|模型|额度|工具|接口)|(?:AI|模型|调用)(?:必须|只用|只要|完全|需要|用)?免费/i;
+      if(/(?:只用|仅用|用)?0元(?:AI|模型|接口)|(?:AI|模型|调用)(?:费|费用|预算)?(?:不得|不能|不许|不可|不要)?(?:超出|超过|高于)?0元/i.test(s)||no.test(s)&&(scope.test(s)||!/团建|活动|交通|公园|场地|门票|餐费|旅游|出行|住宿|游戏/.test(s))||/(?:别扣费|不要扣费|不扣费|不用付费模型|不使用付费模型)|^(?:免费|不花钱|只用免费|只要免费|免费模型|只用免费版)$/.test(s)){max=0;continue;}
+      if(!scope.test(s))continue;
+      const m=/(?:AI|模型|调用|推理|API|接口|token|Harness|DeepSeek|Codex|OpenCode|千问)(?:的|总|额外|本次|使用|调用|项目|合计|费用|费|用量|花费|成本|预算|金额|开销|最多|限额|上限|不超过|不能超过|控制在|不得超过|不能超过|限于|最多花|最多用|最多扣|是|为|设置|设|[:=≤]|人民币|¥){1,18}(\d+(?:\.\d+)?|零)(?![\d.万千wW])(?:元|块|人民币)?/i.exec(s);
+      if(m&&/预算|费|成本|上限|最多|限额|控制在|不超过|不能超过|不得超过|花费|开销|金额|≤/.test(m[0])){
+        if(m[1]==='零'||Number(m[1])===0)max=0;
+        else if(!/^\d{1,6}(?:\.\d{1,2})?$/.test(m[1]))unknown=true;
+        else max=Math.min(max??Infinity,Math.round(Number(m[1])*100));
+      }else if(/(?:AI|模型|调用|接口)(?:调用|总|的)?(?:费用|费|预算|成本)?(?:上限|最多|不超过|不得超过|限额|≤)/i.test(s))unknown=true;
+    }
+    return {max,unknown:unknown&&max!==0};
+  }
+  function feeGuard(input,feeFen){
+    const rule=spending(input);
+    if(rule.unknown)return {message:'没有读懂文字里的 AI 费用上限。请用数字明确金额并核对设置，尚未发送。'};
+    if(rule.max!=null&&(feeFen==null||feeFen>rule.max))return {...rule,message:'需求限制 AI 费用最多 '+rule.max/100+' 元，当前设置'+(feeFen==null?'未设上限':'为 '+feeFen/100+' 元')+'。请先核对，尚未发送。'};
+    return null;
+  }
+  // Ranges are inclusive. Equal names or equal cell contents are not identities.
+  function groupKey(f){
+    const s=f.selection;
+    return JSON.stringify([f.hash,f.name,s?.sheetIndex,s?.sheet,s?.total,[...(s?.columns||[])].sort((a,b)=>a-b),
+      [...(f.allow||[])].sort(),[...(f.slots||[])].sort(),f.kind]);
+  }
+  function overlaps(items=[]){
+    const groups=new Map();
+    items.forEach((f,index)=>{
+      if(!f.selection?.columns||!f.hash||f.revoked)return;
+      const key=groupKey(f);
+      if(!groups.has(key))groups.set(key,{key,index,name:f.name,sheet:f.selection.sheet,rows:new Set(),twice:new Set(),count:0});
+      const g=groups.get(key);
+      for(let n=f.selection.first;n<=f.selection.last;n++){
+        if(g.rows.has(n))g.twice.add(n);
+        g.rows.add(n);g.count++;
+      }
+    });
+    return [...groups.values()].filter(g=>g.twice.size).map(g=>({...g,covered:g.rows.size,duplicates:g.twice.size,
+      caption:g.name+(g.sheet?' · '+g.sheet:'')+' 覆盖 '+g.rows.size+' 行，其中 '+g.twice.size+' 行重复选择'}));
+  }
+  function mentionedAsInput(text,pos,token,sourceNames=[]){
+    const before=text.slice(Math.max(0,pos-100),pos).split(/[。！？，,；;\n]/).at(-1);
+    const after=text.slice(pos+token.length,pos+token.length+75).split(/[。！？，,；;\n]/)[0];
+    const prior=before+token;
+    const explicit=/(?:交付|另存为|写成|保存为|输出|导出|命名为|生成|提交|更新后另存|提供|必须给我|制作|转成|转为|改成)(?![^，。；]*上传)[^，。；]{0,25}$/;
+    if(explicit.test(before)&&!/(?:别|不|无需)(?:再)?(?:交付|导出|输出|生成|提供)/.test(before))return false;
+    if(/(?:上传了?|附上了|见附件|作为输入|提供的|给你的|给出的|我发的|参考|根据|读取|导入|按照|原有|收到的|发给你的|以附件|分析|查看|读一下|来自|所附)[^。；\n]{0,65}/.test(prior))return true;
+    if(/^\s*(?:[」》”"]?\s*)(?:里|中|里面|内|是这次|里是|用来|列出的是|为来源|作为(?:原始)?(?:输入|资料|来源|参考)|仅供|已上传|是(?:原始|来源|输入)|是我给的)/.test(after))return true;
+    if(/(?:只(?:需(?:要)?|写|要|给我|交付)|仅(?:需|写|要))\s*(?:写|给我|一份|一段|一条|简短|一则|一个|群|的)*(?:正文|通知|文字|文案|回复|摘要)/.test(text)&&!want.test(before))return true;
+    return sourceNames.some(n=>n&&prior.toLowerCase().endsWith(n.toLowerCase()))&&!want.test(before);
+  }
+  function wanted(text,pos,token,sourceNames=[]){
+    if(mentionedAsInput(text,pos,token,sourceNames))return false;
     const before=text.slice(Math.max(0,pos-100),pos).split(/[。！？，,；;\n]/).at(-1);
     const after=text.slice(pos+token.length,pos+token.length+32).split(/[。！？，,；;\n]/)[0];
     // A mention can describe an input or a format that is explicitly excluded.
@@ -41,6 +100,7 @@ const DeliveryIntent=(()=>{
       return source.replace(tokens,(token,pos)=>{
         const key=ext[token.replace(/^\./,'').toLowerCase()];
         if(!key||!mandatory&&!wanted(source,pos,token))return token;
+        if(key!=='ppt'&&!/^\.(?:docm?|xlsm?)$/i.test(token))return token;
         const [label,desc,suffix]=categories[key];
         groups.add(key);
         if(mandatory)explicit.add(key);
@@ -74,16 +134,16 @@ const DeliveryIntent=(()=>{
     }
     return {choices,nextBrief,nextNames};
   }
-  function outputs(text=''){
+  function outputs(text='',sourceNames=[]){
     const names=[],types=[],counts={};
-    const pattern=/(?:^|[^a-zA-Z\d_.:/\\-])([a-zA-Z\d_][a-zA-Z\d_./-]{0,99}\.(?:md|txt|tsv|csv|json|html|css|js|cjs|mjs|jsx|ts|tsx|py|java|go|rs|sql|xml|vue|yaml|yml|toml|c|cpp|h|cs))(?=$|[^a-zA-Z0-9_])/gi;
+    const pattern=/(?:^|[^a-zA-Z\d_.:/\\-])([a-zA-Z\d_][a-zA-Z\d_./-]{0,99}\.(?:md|txt|tsv|csv|xlsx|docx|pdf|json|html|css|js|cjs|mjs|jsx|ts|tsx|py|java|go|rs|sql|xml|vue|yaml|yml|toml|c|cpp|h|cs))(?=$|[^a-zA-Z0-9_])/gi;
     for(const m of text.matchAll(pattern)){
       const prefix=text.slice(0,m.index+1).split(/[。！？\n；，,]/).at(-1);
       if(/(?:输入|参考|读取|例子|例如|比如|忽略|不要|不需要|无需|改掉|原文件|根据|基于|分析|导入|使用)[^，。]{0,24}$/.test(prefix)&&
         !/(?:输出|导出|写为|写|另存为|生成|交付|文件名)[^，。]{0,12}$/.test(prefix))continue;
-      names.push(m[1]);
+      if(!mentionedAsInput(text,m.index+m[0].length-m[1].length,m[1],sourceNames))names.push(m[1]);
     }
-    const re=/(?:文件名|名称|命名|输出|交付|生成|创建|保存|导出|制作|给我|给出|写成|整理成|整理为|改为|改成|转成|写|提供|附上|网页|文件|做|[，,、和与及\s]|^)(?:为|叫|是|成|到)?[\s:：\x60“「《"]*(?:[一两二三四五12345]?[份张个]|一份名为)?[\s\x60“「《"]*([\u3400-\u9fff][\u3400-\u9fffa-zA-Z\d_./-]{0,90}?\.(?:md|txt|csv|tsv|json|html))(?=$|[^a-zA-Z0-9_])/gi;
+    const re=/(?:文件名|名称|命名|输出|交付|生成|创建|保存|导出|制作|给我|给出|写成|整理成|整理为|改为|改成|转成|写|提供|附上|网页|文件|做|[，,、和与及\s]|^)(?:为|叫|是|成|到)?[\s:：\x60“「《"]*(?:[一两二三四五12345]?[份张个]|一份名为)?[\s\x60“「《"]*([\u3400-\u9fff][\u3400-\u9fffa-zA-Z\d_./-]{0,90}?\.(?:md|txt|csv|tsv|xlsx|docx|pdf|json|html))(?=$|[^a-zA-Z0-9_])/gi;
     for(const m of text.matchAll(re)){
       let token=m[1].replace(/^(?:请帮我|帮我|请|分别|请分别|只|需要|再|并)?(?:给我|给出|交付|提供|提交|输出|生成|导出|附上|制作|创建|写成|写|做|要|保存为|改为|改成)(?:为|一份|一张|一个|两份|两张)?/,'');
       if(token.startsWith('.'))token=m[1];
@@ -91,7 +151,7 @@ const DeliveryIntent=(()=>{
       if(!token||/^(?:给我|帮我|请|做一|交付|生成|命名|输出|导出|离线|保存为|需要|根据|参考|读取|输入|使用|示例|不要|忽略|基于|导入|无需|不需要|不交付|不生成)(?!\.)/.test(token))continue;
       const before=text.slice(Math.max(0,pos-70),pos).split(/[，,。；;\n]/).at(-1);
       if(!before&&!m.index&&m[0]===token&&skip.test(m[0]))continue;
-      if(skip.test(before)&&!wanted(text,pos,token))continue;
+      if(mentionedAsInput(text,pos,token,sourceNames)||skip.test(before)&&!wanted(text,pos,token,sourceNames))continue;
       names.push(token);
     }
     const output=text.split(/[。；\n，,]/).filter(x=>!/(?:无需|不要|不需要|不交付|参考|示例|例如|演示如何)/.test(x)).join('\n');
@@ -105,8 +165,29 @@ const DeliveryIntent=(()=>{
       const type=m[1].toLowerCase().replace('markdown','md'),n=quantity(m[0].slice(0,-m[1].length));
       if(n>1){types.push(type);counts[type]=Math.max(counts[type]||1,n);}
     }
+    for(const m of text.matchAll(tokens)){
+      const token=m[0],key=ext[token.replace(/^\./,'').toLowerCase()];
+      const type=({word:'docx',excel:'xlsx',pdf:'pdf'})[key];
+      if(!type||/^\.(?:docm?|xlsm?)$/i.test(token)||!wanted(text,m.index,token))continue;
+      types.push(type);
+      const n=quantity(text.slice(Math.max(0,m.index-18),m.index));
+      if(n>1)counts[type]=Math.max(n,counts[type]||1);
+    }
+    if(/(?:更新|修改|编辑|补全|补齐|填好)[^，。；\n]{0,30}(?:表格|这张表|名单|Excel|xlsx)[^。；\n]{0,24}(?:另存|重新交付|交回|导出|保存一份)/i.test(text)&&!types.some(t=>t==='xlsx'||t==='csv'))
+      types.push(sourceNames.some(n=>/\.csv$/i.test(n))?'csv':'xlsx');
     return {names:unique(names),types:unique(types),counts};
   }
-  return {office,outputs,list};
+  function adjusted(auto,ignored=[]){
+    if(!Array.isArray(ignored)||ignored.length>48||ignored.some(x=>typeof x!=='string'||x.length>130))throw Error('交付设置有变化，请重新确认。');
+    const names=auto.names.filter(n=>!ignored.includes('name:'+n));
+    const types=auto.types.filter(n=>!ignored.includes('type:'+n));
+    return {names,types,counts:Object.fromEntries(Object.entries(auto.counts||{}).filter(([t])=>types.includes(t)))};
+  }
+  function inferred(text,manual='',sources=[]){
+    const auto=outputs(text,sources),fixed=list(manual);
+    return [...(fixed.length?[]:auto.names.map(n=>({key:'name:'+n,label:n}))),
+      ...auto.types.filter(t=>!fixed.some(n=>n.toLowerCase().endsWith('.'+t))||auto.counts[t]>1).map(t=>({key:'type:'+t,label:t.toUpperCase()+(auto.counts[t]?' × '+auto.counts[t]:'')}))];
+  }
+  return {office,outputs,list,adjusted,inferred,spending,feeGuard,overlaps,groupKey};
 })();
 if(typeof module!=='undefined')module.exports=DeliveryIntent;

@@ -14,6 +14,16 @@ function cap(fen){
 const yuan=n=>(n/1000000).toFixed(6).replace(/(\.\d\d[0-9]*?)0+$/,'$1');
 const cost=(input,output,rate)=>input*rate.input+output*rate.output;
 const inputBound=prompt=>Buffer.byteLength(JSON.stringify(prompt),'utf8')+8192;
+// Illustration for the local form. Real dispatch always uses the exact
+// serialized prompt bound, never this example or rounded display strings.
+function example({brief='',direct=false,lead=false,tuning}={}){
+  const role=direct?'merge':lead?'plan':'worker';
+  const job={mode:direct?'direct':'team',brief:String(brief).slice(0,10000),tuning:require('./tuning.cjs').normalize(tuning)};
+  const a=require('./limits.cjs').allocation({role,job,driver:'dsh',mode:'native'});
+  const model=a.model===pro?'pro':'flash',bytes=4096;
+  const reserve=cost(inputBound('x'.repeat(bytes-2)),a.maxTokens,rates[model]);
+  return {role,maxTokens:a.maxTokens,model,bytes,reserve};
+}
 function totals(job){
   let spent=0,held=0,missing=0,count=0,over=false;
   for(const t of job.turns){
@@ -63,7 +73,16 @@ function checkAccount(snapshot){
      !windows.length||windows.some(w=>!Number.isFinite(w.usedPercent)||w.usedPercent<0||w.usedPercent>=100))
     throw stop('无法确认 Codex 只会使用套餐内额度。已在发送前暂停，项目金额上限保持不变。请检查套餐余量和额外积分，或改用可计费的连接。');
 }
+// Check raw user instructions independently of the renderer. A phrase may
+// restrict an existing allowance, never grant one. Check again at dispatch
+// because a reply or a revision can arrive after queueing.
+function feeConflict(job,answers=[]){
+  const text=[job.brief,...(job.changes||[]).map(c=>c.text),...(job.replies||[]).map(r=>r.answer),...answers].filter(s=>typeof s==='string').join('\n');
+  return require('../ui/requests.js').feeGuard(text,job.feeFen);
+}
 function meter(job,turn,{mode,save,guard}){
+  const conflict=feeConflict(job);
+  if(conflict)throw stop(conflict.message);
   const capped=job.feeFen!=null||turn.driver==='dsh'&&job.harnessFen!=null;
   const native=turn.driver==='dsh'&&mode==='native';
   const unknown=turn.driver==='qwenwork'||turn.driver==='dsh'&&!native;
@@ -105,4 +124,4 @@ function meter(job,turn,{mode,save,guard}){
   }
   return {capped,reserve:native?reserve:undefined,receipt:native?receipt:undefined};
 }
-module.exports={price,rates,cap,editFee,checkFees,checkAccount,totals,meter,inputBound,yuan};
+module.exports={price,rates,example,cap,editFee,checkFees,checkAccount,totals,meter,inputBound,yuan,feeConflict};

@@ -14,7 +14,7 @@ function usage(job,channels={}){
   const row=id=>byDriver.find(r=>r.driver===id);
   const more=(id,n=1)=>{const r=row(id);if(r)r.needed+=n;};
   const {leader,root,steps,plan,audit}=job,final=job.reviewer||leader;
-  if(job.stage!=='done'&&root.phase!=='verified'){
+  if(!['done','ended','cancelled'].includes(job.stage)&&root.phase!=='verified'){
     if(!plan)more(leader);
     for(const step of steps){
       if(step.phase==='verified')continue;
@@ -22,7 +22,7 @@ function usage(job,channels={}){
       more(leader);
     }
     if(plan){
-      const merge=!root.delivery||root.changed||job.shorten||['merging','rework'].includes(root.phase);
+      const merge=!root.delivery||root.changed||job.shorten||(!job.reuseDelivery&&['merging','rework'].includes(root.phase));
       if(merge)more(leader);
       if(job.mode!=='direct')more(final,!merge&&audit?.mode==='parts'?Math.max(0,audit.count-audit.done.length)+1:1);
     }

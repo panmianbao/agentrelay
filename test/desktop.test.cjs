@@ -460,7 +460,7 @@ test('a generated configuration starts the MCP adapter and discovers the desktop
 test('progress card discloses only counts by default and alerts are opt-in transitions, never replay',()=>{
   const {preferences,Changes,status,placement,visible}=require('../desktop/team/mini.cjs');
   const off=preferences({waiting:1,bubble:'yes',privacy:null});
-  assert.deepEqual(off,{single:true,privacy:true,bubble:false,done:false,waiting:false,failed:false});
+  assert.deepEqual(off,{attention:false,single:true,privacy:true,bubble:false,done:false,waiting:false,failed:false});
   const j={id:'proj1',stage:'working',brief:'私人标题',leader:'codex',updated:'2026',steps:[{phase:'running',owner:'opencode'}],
     plan:{title:'私人标题',units:[{title:'清点人数'}]},message:'私人状态'};
   const raw=[j,{id:'abc',stage:'draft',brief:'草稿'},{stage:'done',archived:true},{state:'closed'}];

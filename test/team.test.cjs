@@ -941,7 +941,7 @@ test('everyday queued work loses auto-start on restart, and project limits are n
 });
 test('unsupported deliveries stay editable in drafts, while starting or queuing never sends a request',testOptions,async t=>{
   const s=await setup(t);
-  const fields={brief:'提交 Word 方案和一份 Excel 预算表。',mode:'direct',leader:'codex',members:['codex']};
+  const fields={brief:'提交方案.doc和预算.xls。',mode:'direct',leader:'codex',members:['codex']};
   const {id}=await s.team.act('draft',fields);
   assert.deepEqual(s.team.ctx.jobs.get(id).criteria.unsupported,['Word','Excel']);
   for(const action of ['start','enqueue'])await assert.rejects(s.run({...fields,draftId:id},action),/Word、Excel/);
@@ -1196,4 +1196,220 @@ test('required members survive drafts and a disconnect stops resume before any n
   await s.run({id:j.id},'resume');
   assert.equal(j.stage,'done',j.message);
   assert.ok(s.runs.some(r=>r.driver==='opencode'&&r.role==='worker'));
+});
+
+test('waiting projects can end, persist costs and private replies, then reopen only on request',testOptions,async t=>{
+  const {persist}=require('../desktop/team/departure.cjs');
+  const {overview}=require('../desktop/team/board.cjs');
+  const {usage}=require('../desktop/team/usage.cjs');
+  const s=await setup(t,async r=>{
+    if(r.role==='merge'&&r.round===1){
+      await r.call('read_project');return r.call('ask_owner',{question:'在哪里集合？'});
+    }
+    return regular(r);
+  });
+  const j=await s.run({mode:'direct',leader:'codex',members:['codex'],limit:5});
+  assert.equal(j.stage,'waiting');assert.equal(overview(j).attention,'answer');
+  const id=j.id,before=s.runs.length,question=j.question.id;
+  await assert.rejects(s.team.act('end',{id,updated:'old'}),/刷新/);
+  await persist(s.team,{replies:[{id,question,value:'在北门'}],draft:{unassigned:true,brief:'没有发出的需求'}});
+  assert.equal(j.replies.length,0);
+  assert.doesNotMatch(JSON.stringify(overview(j)),/在北门/);
+  assert.deepEqual(await s.team.act('search',{query:'北门',deep:true}),[]);
+  await s.team.act('end',{id,updated:j.updated});
+  assert.equal(j.stage,'ended');assert.equal(overview(j).attention,'');
+  assert.equal(usage(j).needed,0);
+  await s.team.act('archive',{id,value:true});
+  await s.team.close();
+  const restored=new Team({hub:s.hub,pickup:s.pickup,profile:s.profile,drivers:s.team.drivers,detect:s.team.detect});
+  t.after(()=>restored.close());
+  const old=restored.ctx.jobs.get(id);
+  assert.equal(old.stage,'ended');assert.equal(old.archived,true);assert.equal(old.unsent[0].value,'在北门');
+  assert.equal(usage(old).used,usage(j).used);
+  await assert.rejects(restored.act('resume',{id,answer:'提前执行'}),/无需继续/);
+  assert.ok([...restored.ctx.jobs.values()].some(r=>r.stage==='draft'&&r.brief==='没有发出的需求'));
+  await restored.act('reopen',{id,updated:old.updated});
+  assert.equal(old.archived,false);assert.equal(old.stage,'waiting');assert.equal(s.runs.length,before);
+  await restored.act('resume',{id,answer:'在北门'});await restored.active?.promise;
+  assert.equal(old.stage,'done',old.message);assert.equal(old.unsent.length,0);
+  assert.deepEqual(await restored.act('search',{query:'北门'}),[]);
+  assert.deepEqual(await restored.act('search',{query:'北门',deep:true}),[{id,hits:['历史回答']}]);
+});
+
+test('follow-up material reaches the blocked unit and reviewers but preserves the other verified unit',testOptions,async t=>{
+  let attached;
+  const s=await setup(t,async r=>{
+    if(r.role==='worker'){
+      const {task,materials}=await r.call('read_task_memory');
+      if(task.team.slot===1&&r.round===1){
+        await r.call('update_task',{action:'accept'});await r.call('update_task',{action:'start'});
+        return r.call('append_task_memory',{kind:'blocker',text:'需要实际名单'});
+      }
+      if(task.team.slot===1)attached=materials;
+    }
+    return regular(r);
+  });
+  const j=await s.run({leader:'codex',members:['codex','opencode']});
+  assert.equal(j.stage,'waiting');assert.equal(j.steps[1].phase,'verified');
+  const id=j.id,file=join(s.profile,'名单.csv');
+  await fs.writeFile(file,'名字,备注\n小王,私人备注\n小李,不选这行');
+  const {token}=await s.team.act('preview',{handle:s.team.openMaterial(file).handle,first:1,last:1,columns:[0]});
+  const input={id,updated:j.updated,question:j.question.id,source:{token,allow:['codex','opencode']}};
+  const n=s.runs.length;
+  await assert.rejects(s.team.act('replyFile',{...input,question:'stale'}),/已变化/);
+  await assert.rejects(s.team.act('replyFile',{...input,source:{token,allow:['codex']}}),/所有成员/);
+  await s.team.act('replyFile',input);
+  assert.equal(s.runs.length,n);assert.equal(j.stage,'waiting');
+  assert.equal(j.sources[0].responseTo,input.question);
+  const {selected}=require('../desktop/team/materials.cjs');
+  assert.deepEqual(selected(j,'opencode',false,2),{});
+  assert.match(selected(j,'codex').materials[0].text,/小王/);
+  assert.doesNotMatch(JSON.stringify(j),/私人备注|不选这行/);
+  await s.run({id,answer:'已附名单'},'resume');
+  assert.equal(j.stage,'done',j.message);assert.match(attached[0].text,/小王/);
+  assert.equal(j.steps[1].round,1);assert.equal(j.steps[0].round,2);
+  assert.deepEqual(await s.team.act('search',{query:'小王',deep:true}),[]);
+  await assert.rejects(s.team.act('replyFile',input),/已变化/);
+});
+
+test('new versions carry a manifest through drafts, never implicitly resend an old file',testOptions,async t=>{
+  const s=await setup(t),file=join(s.profile,'原始名单.txt');
+  const options={mode:'direct',leader:'codex',reviewer:'codex',members:['codex']};
+  await fs.writeFile(file,'旧版片段\n不选');
+  const {token}=await s.team.act('preview',{handle:s.team.openMaterial(file).handle,first:1,last:1});
+  const j=await s.run({...options,sources:[{token,allow:['codex']}]});
+  const {ref,hash}=j.sources[0],edition={parent:j.id,items:[{ref,status:'pending'}]};
+  const draft=await s.run({...options,edition},'draft');
+  assert.equal(draft.edition.number,2);assert.equal(draft.sources.length,0);
+  assert.doesNotMatch(JSON.stringify(draft),/旧版片段/);
+  const next={...options,draftId:draft.id,edition};
+  await assert.rejects(s.run(next),/待确认/);
+  await assert.rejects(s.run(next,'enqueue'),/待确认/);
+  await assert.rejects(s.run({...options,draftId:draft.id}),/待确认/);
+  assert.equal(s.runs.length,1);
+  const prior=await s.team.act('prior',{id:j.id,hash,ref});
+  assert.equal(prior.text,'旧版片段');
+  const sources=[{token:prior.token,allow:['codex'],priorRef:ref}];
+  const reusable=await s.run({...next,sources},'draft');
+  const result=await s.team.act('loadDraft',{id:reusable.id});
+  const second=await s.run({...next,sources:result.sources});
+  assert.equal(second.stage,'done',second.message);assert.equal(second.edition.items[0].status,'reuse');
+  assert.equal(second.sources[0].text,'旧版片段');assert.notEqual(second.sources[0].ref,ref);
+  const skipped=await s.run({...options,edition:{parent:j.id,items:[{ref,status:'skip'}]}});
+  assert.equal(skipped.edition.number,3);assert.equal(skipped.sources.length,0);
+  await s.team.act('withdraw',{id:j.id,ref});
+  await assert.rejects(s.team.act('prior',{id:j.id,ref,hash}),/撤回/);
+  await assert.rejects(s.run({...options,edition,sources}),/撤回/);
+});
+
+test('local search includes archives and pin withdrawals and never returns paragraphs or sends requests',testOptions,async t=>{
+  const s=await setup(t,async r=>{
+    await r.call('read_project');
+    await r.call('write_product',{name:'Merit.csv',text:'栏目,数值\n北门,8'});
+    return r.call('submit_product',{...product,document:'明早见面，另见附件。'});
+  });
+  const j=await s.run({mode:'direct',leader:'codex',members:['codex']});
+  assert.equal(j.stage,'done',j.message);
+  const {id}=j;
+  const pin=await s.team.act('pin',{id,text:'入口在图书馆南侧'});
+  const search=(query,deep=false)=>s.team.act('search',{query,deep});
+  await s.team.act('archive',{id,value:true});
+  for(const [word,hit] of [['报告','标题'],['MERIT','文件名'],['图书馆','已确认约定'],['五人','结果摘要']])
+    assert.deepEqual(await search(word),[{id,hits:[hit]}]);
+  assert.deepEqual(await search('北门'),[]);
+  assert.deepEqual(await search('北门',true),[{id,hits:['成果正文']}]);
+  assert.deepEqual(await search('明早',true),[{id,hits:['成果正文']}]);
+  await s.team.act('unpin',{id,pin:pin.id});
+  assert.deepEqual(await search('图书馆'),[]);assert.deepEqual(await s.team.act('pins'),[]);
+  assert.equal(s.runs.length,1);
+});
+
+test('require every selected tool pauses before assignment, while optional work records absences',testOptions,async t=>{
+  const {participation}=require('../desktop/team/workspace.cjs');
+  const s=await setup(t,async r=>{
+    if(r.role!=='plan')return regular(r);
+    await r.call('read_project');return r.call('submit_plan',plan('codex','codex'));
+  });
+  const fields={leader:'codex',members:['codex','opencode']};
+  const strict=await s.run({...fields,strictTeam:true});
+  assert.equal(strict.stage,'paused');assert.equal(strict.root.id,undefined);
+  assert.match(strict.message,/遗漏/);assert.equal(s.runs.length,1);
+  await s.team.act('adjust',{id:strict.id,owners:['opencode','codex']});
+  await s.run({id:strict.id},'resume');
+  assert.equal(strict.stage,'done');assert.match(participation(strict)[1].roles.join(),/核算人数/);
+  const flex=await s.run(fields);
+  assert.equal(flex.stage,'done');assert.match(participation(flex)[1].reason,/没有分配/);
+});
+
+test('privacy removes only confirmed local project records, refreshes replay and leaves exports and older backups unchanged',testOptions,async t=>{
+  const {createBackup,preview,restore}=require('../desktop/team/backup.cjs');
+  const {WorkFeed}=require('../desktop/team/board.cjs');
+  const ui=require('../desktop/ui/updates.js');
+  const s=await setup(t);
+  const feed=new WorkFeed(s.hub,s.pickup,s.team);
+  const file=join(s.profile,'名单.txt');
+  await fs.writeFile(file,'private-list-ZA331');
+  const {handle}=s.team.openMaterial(file);
+  const part=await s.team.act('preview',{handle,first:1,last:1});
+  const fields={brief:'private-title-ZA331',leader:'codex',members:['codex','opencode'],sources:[{token:part.token,allow:['codex','opencode']}]};
+  const j=await s.run(fields);
+  assert.equal(j.stage,'done',j.message);
+  const exported=s.team.folder(j.id),publicJob=await s.run({brief:'不相关的另一项'});
+  const info=()=>({id:j.id,updated:j.updated});
+  const first=await s.team.act('previewRemoval',info());
+  assert.equal(first.tasks,3);assert.ok(first.events>=10);assert.equal(first.materials,1);
+  await s.team.act('pin',{id:j.id,text:'private-note-ZA331'});
+  await assert.rejects(s.team.act('removeProject',{...info(),nonce:first.nonce,confirm:true,keep:true}));
+  const backup=await createBackup(s.config.dir,s.profile);
+  const snap=await feed.read({full:true,project:j.id});
+  const before=ui.apply({},snap,{full:true,project:j.id});
+  assert.ok(before.tasks.some(t=>t.team?.id===j.id));
+  const args={...info(),nonce:(await s.team.act('previewRemoval',info())).nonce,confirm:true,keep:true};
+  const n=s.runs.length;
+  const done=await s.team.act('removeProject',args);
+  assert.ok(done.kept);
+  await assert.rejects(s.team.act('removeProject',args));
+  assert.equal(s.team.ctx.jobs.has(j.id),false);
+  assert.equal((await s.team.act('search',{query:'ZA331',deep:true})).length,0);
+  assert.ok(s.team.ctx.jobs.has(publicJob.id));
+  assert.equal(s.runs.length,n);assert.equal(await fs.readFile(file,'utf8'),'private-list-ZA331');
+  assert.ok((await fs.readdir(exported)).length);
+  await assert.rejects(s.team.act('preview',{handle,first:1,last:1}));
+  await assert.rejects(s.team.act('draft',fields));
+  const delta=await feed.read(ui.state(before,true,j.id));
+  assert.ok(delta.reset);assert.doesNotMatch(JSON.stringify(delta),/ZA331/);
+  assert.ok(delta.tasks.every(t=>t.team?.id!==j.id));
+  const fresh=await createBackup(s.config.dir,s.profile);
+  assert.equal(fresh.counts.digests,1);assert.equal(fresh.counts.unlinked,0);
+  assert.ok(!(await fs.readFile(join(fresh.dir,'relay.db'))).includes(Buffer.from('ZA331')));
+  assert.equal((await preview(backup.dir)).counts.projects,2);
+  const restored=await restore(fresh.dir,s.profile,await preview(fresh.dir));
+  await s.hub.open({dir:restored.dir,port:s.config.port});
+  assert.equal(s.team.ctx.jobs.size,1);
+  assert.equal(s.team.ctx.find(s.profile).length,0);
+  const [row]=await s.team.act('historySummaries');
+  assert.equal(row.turns,7);assert.ok(!JSON.stringify(row).includes(j.id));
+  assert.deepEqual(await s.team.act('removeSummary',{key:row.key,confirm:true}),[]);
+});
+test('a cancelled draft stays local until explicitly cleared and cannot be sent by an old token',testOptions,async t=>{
+  const s=await setup(t);
+  const f=join(s.profile,'示例.txt');await fs.writeFile(f,'sensitive-row-BB209');
+  const {handle}=s.team.openMaterial(f);
+  const {token}=await s.team.act('preview',{handle,first:1,last:1});
+  const inputs={brief:'sensitive-brief-BB209',leader:'codex',members:['codex'],mode:'direct',sources:[{token,allow:['codex']}]};
+  const j=await s.run(inputs,'draft');
+  const args=()=>({id:j.id,updated:j.updated});
+  await assert.rejects(s.team.act('previewRemoval',args()));
+  const fromDraft=(await s.team.act('loadDraft',args())).sources[0];
+  await s.team.act('cancel',args());
+  assert.equal(j.sources[0].text,'sensitive-row-BB209');
+  await assert.rejects(s.team.act('loadDraft',args()));
+  const req={...args(),nonce:(await s.team.act('previewRemoval',args())).nonce,keep:false};
+  await assert.rejects(s.team.act('removeProject',req));
+  assert.ok(s.team.ctx.jobs.has(j.id));
+  await s.team.act('removeProject',{...req,nonce:(await s.team.act('previewRemoval',args())).nonce,confirm:true});
+  assert.equal(s.team.ctx.jobs.size,0);
+  assert.equal((await s.team.act('historySummaries')).length,0);
+  await assert.rejects(s.team.act('start',{...inputs,sources:[fromDraft]}));
+  assert.equal(s.runs.length,0);
 });

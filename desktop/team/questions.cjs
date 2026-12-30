@@ -49,10 +49,11 @@ function answers(j,fields){
     const keep=[];
     for(const r of pending(j)){
       const answer=resolved.get(key(r.text));
-      if(answer)j.replies.push({slot:r.slot,text:r.text,answer,id:randomUUID()});
+      if(answer)j.replies.push({slot:r.slot,text:r.text,answer,id:randomUUID(),afterChange:j.changes?.length||0});
       else keep.push(r);
     }
     put(j,keep);
+    if(j.unsent)j.unsent=j.unsent.filter(r=>keep.some(q=>q.id===r.question));
   };
 }
 function revise(j,slots){

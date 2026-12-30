@@ -4,7 +4,8 @@ const {join}=require('node:path');
 const {pathToFileURL}=require('node:url');
 const {randomUUID}=require('node:crypto');
 const {providers}=require('./roster.cjs');
-const defaults={single:true,privacy:true,bubble:false,waiting:false,failed:false,done:false};
+const {attention}=require('./workspace.cjs');
+const defaults={attention:false,single:true,privacy:true,bubble:false,waiting:false,failed:false,done:false};
 function preferences(value){
   return Object.fromEntries(Object.keys(defaults).map(k=>[k,typeof value?.[k]==='boolean'?value[k]:defaults[k]]));
 }
@@ -24,17 +25,29 @@ const safe=text=>String(text||'').replace(/[\u0000-\u001f\u202a-\u202e\u2066-\u2
 const state=j=>j.stage||({delivered:'done',running:'working'}[j.state]||j.state);
 const labels={waiting:'等你补充',failed:'需要关注',paused:'已暂停',done:'已完成',merging:'正在整合',
   queued:'在排队',reviewing:'正在检查',final:'最后检查',exporting:'正在保存',working:'正在处理',planning:'安排分工'};
-const notice={waiting:'有问题等你补充。',failed:'有工作未完成，请检查。',done:'有新的成果可以查看。'};
+const notice={attention:'有项目需要你处理。请在看板查看原因。',connection:'连接已中断，工作已暂停。',waiting:'有问题等你补充。',failed:'有工作未完成，请检查。',done:'有新的成果可以查看。'};
 // A new workspace or a restart is a baseline. There is no replay of old alerts.
 class Changes{
-  constructor(){this.last=new Map();}
+  constructor(){this.last=new Map();this.blocks=new Map();}
   next(key,jobs,opts){
-    const fresh=new Map(),hits=new Set();
+    const fresh=new Map(),hits=new Set(),same=!!key&&key===this.key;
+    if(!same)this.blocks.clear();
     for(const j of jobs){
       const stage=state(j),previous=this.last.get(j.id);
       fresh.set(j.id,stage);
-      if(key&&key===this.key&&previous&&previous!==stage&&Object.hasOwn(notice,stage)&&opts[stage])hits.add(stage);
+      const reason=j.stage?attention(j):['waiting','failed'].includes(stage)?stage:'';
+      const block=reason&&reason!=='parked';
+      // An unsuccessful retry may briefly go through 'working'. Only a new
+      // question, new completed work or a different cause earns another alert.
+      const signature=block?[reason,j.question?.id,j.turns?.filter(t=>t.state==='completed').length,j.steps?.filter(s=>s.phase==='verified').length].join('|'):'';
+      const changed=signature!==this.blocks.get(j.id);
+      if(signature)this.blocks.set(j.id,signature);
+      if(stage==='done')this.blocks.delete(j.id);
+      if(!same||!previous)continue;
+      if(opts.attention&&block){if(changed)hits.add('attention');}
+      else if(previous!==stage&&Object.hasOwn(notice,stage)&&opts[stage])hits.add(stage);
     }
+    for(const id of this.blocks.keys())if(!fresh.has(id))this.blocks.delete(id);
     this.key=key;this.last=fresh;
     return [...hits];
   }
@@ -42,13 +55,14 @@ class Changes{
 function visible({team,pickup,hub}){
   if(hub.phase!=='ready')return [];
   return [...(team.ctx?.jobs.values()||[]),...(pickup.context?.jobs.values()||[])]
-    .filter(j=>!j.archived&&Object.hasOwn(labels,state(j)));
+    .filter(j=>!j.archived&&Object.hasOwn(labels,state(j))&&attention(j)!=='parked');
 }
 function status(jobs,privacy,ready=true){
   const counts={working:0,attention:0,queued:0,done:0};
   let rank=99,pick;
   for(const j of jobs){
     const stage=state(j);
+    if(attention(j)==='parked'||stage==='ended')continue;
     const kind=['waiting','failed','paused'].includes(stage)?'attention':stage==='done'?'done':stage==='queued'?'queued':'working';
     counts[kind]++;
     const pos={waiting:1,failed:3,paused:4,queued:5,done:6}[stage]||2;
@@ -62,7 +76,7 @@ function status(jobs,privacy,ready=true){
     [provider(s.phase==='reviewing'?j.leader:s.owner)+' · '+(s.phase==='reviewing'?'检查':'')+safe(j.plan?.units?.[i]?.title)]:[]);
   if(!work.length)work.push(provider(stage==='final'?j.reviewer||j.leader:j.leader||j.driver)+' · '+
     (stage==='merging'&&j.mode==='direct'?'直接做':labels[stage]));
-  return {...base,focus:{id:j.id,title,work:work.slice(0,2),project:isProject,
+  return {...base,reason:attention(j),focus:{id:j.id,title,work:work.slice(0,2),project:isProject,
     message:safe(j.question?.text||j.questions?.[0]?.text||j.message||(isProject?'':stage==='done'?'请到任务看板验收。':'可在任务看板查看。')),
     files:stage==='done'&&isProject?j.product?.files?.length||0:0,
     approved:j.steps?.filter(s=>s.phase==='verified').length||0,total:j.steps?.length||0}};
@@ -125,7 +139,7 @@ class Mini{
     if(!Object.hasOwn(defaults,key)||typeof enabled!=='boolean')return false;
     const next={...this.opts,[key]:enabled};
     try{savePrefs(this.file,next);}catch{this.menu();return false;}
-    this.opts=next;
+    this.opts=next;this.onPrefs?.(next);
     if(key==='bubble'){
       if(enabled)this.ball();else this.ballView?.destroy();
     }
@@ -139,7 +153,7 @@ class Mini{
       check('单击托盘图标打开进度卡','single'),
       check('悬浮球','bubble'),
       check('隐私模式 · 只显示状态','privacy'),
-      {label:'提醒我',submenu:[check('需要我补充时','waiting'),check('处理失败时','failed'),check('完成时','done')]},
+      {label:'提醒我',submenu:[check('需要我处理时提醒','attention'),check('需要我补充时','waiting'),check('处理失败时','failed'),check('完成时','done')]},
       {type:'separator'},
       {label:'工作区设置',click:()=>this.go('settings')},
       {label:'退出 AgentRelay',click:()=>this.quit()}
@@ -153,6 +167,9 @@ class Mini{
     if(this.closed)return;
     const current=this.live(),jobs=visible(current);
     const changed=this.changes.next(current.hub.phase==='ready'?current.team.ctx:null,jobs,this.opts);
+    const readyNow=current.hub.phase==='ready';
+    if(!readyNow&&this.wasWorking&&this.opts.attention)this.signal('connection');
+    this.wasWorking=readyNow&&jobs.some(j=>['planning','working','merging','reviewing','final','exporting','queued'].includes(state(j)));
     for(const key of changed)this.signal(key);
     const {counts:c,ready}=status(jobs,true,current.hub.phase==='ready');
     const title=ready?[c.working&&c.working+' 项处理中',c.attention&&c.attention+' 项等你查看',c.queued&&c.queued+' 项排队',c.done&&c.done+' 项完成'].filter(Boolean).join('，')||'本机服务已连接':'本机服务未连接';

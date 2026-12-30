@@ -11,7 +11,7 @@ const ModelScope=(()=>{
       ...((opts.reviewer||opts.leader)===id?['final']:[])];
   }
   function remaining(opts,id){
-    if(!opts?.members?.includes(id)||opts.contentPassed||opts.root?.phase==='verified'||['done','cancelled'].includes(opts.stage))return [];
+    if(!opts?.members?.includes(id)||opts.contentPassed||opts.root?.phase==='verified'||['done','cancelled','ended'].includes(opts.stage))return [];
     if(opts.mode==='pickup')return ['worker'];
     if(opts.planOnly)return id===opts.leader?['plan']:[];
     if(opts.mode==='direct')return id===opts.leader?['direct']:[];

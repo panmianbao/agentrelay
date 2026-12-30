@@ -1,9 +1,10 @@
 'use strict';
 // Overview rows keep long documents, task histories and file receipts out of
 // renderer memory until a project is actually opened.
+const {identity}=require('./workspace.cjs');
 function overview(j){
   const roles=[...new Set(j.turns.filter(t=>t.sentAt||t.state==='completed'||t.state==='running').map(t=>t.driver))];
-  return {compact:true,id:j.id,archived:!!j.archived,mode:j.mode||'team',leader:j.leader,stage:j.stage,
+  return {...identity(j),compact:true,id:j.id,archived:!!j.archived,mode:j.mode||'team',leader:j.leader,stage:j.stage,
     created:j.created,queuedAt:j.queuedAt,updated:j.updated,title:j.plan?.title||j.brief.slice(0,56),message:j.message?.slice(0,180),
     question:j.question?{text:'等待补充'}:undefined,steps:j.steps.map(s=>({phase:s.phase})),
     tools:roles.map(driver=>({driver})),result:j.stage==='done'?{summary:j.product.summary.slice(0,160)}:undefined};
@@ -11,7 +12,8 @@ function overview(j){
 class WorkFeed{
   constructor(hub,pickup,team){
     Object.assign(this,{hub,pickup,team});
-    this.version=0;
+    this.version=0;this.purgedAt=0;
+    team.on('purged',()=>{this.purgedAt=++this.version;});
     this.tick=()=>this.version++;
     team.on('changed',this.tick);pickup.on('changed',this.tick);
     hub.on('status',this.tick);
@@ -19,6 +21,7 @@ class WorkFeed{
   async read({key,after,full,project='',stamp}={}){
     const serial=this.hub.serial;
     const version=this.version;
+    if(this.purgedAt&&(stamp==null||stamp<this.purgedAt)){key='';after=0;}
     const data=await this.hub.feed({key,after,full:full===true});
     if(serial!==this.hub.serial)throw Error('工作区已切换。');
     if(!data.legacy&&data.unchanged&&stamp===version)return {unchanged:true};
