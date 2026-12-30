@@ -2,13 +2,15 @@
 
 **在一台电脑上，让不同的 AI 工具交接任务。** 通过本地 MCP 接入千问办公、Codex、OpenCode 和 DeepSeek Harness，用 Windows 桌面应用或网页看板查看分工、跟踪文件冲突、回放交付与验收过程。
 
-**Windows x64 · v1.5.0**　[下载与校验值](https://github.com/panmianbao/agentrelay/releases/tag/v1.5.0) · [本版说明](docs/release-1.5.0.md) · [桌面版指南](docs/desktop.md) · [参赛时的源码](https://github.com/panmianbao/agentrelay/tree/05292025cf924bd518cef4a8ae3e16d6e24240e4)
+**Windows x64 · v1.5.1**　[下载与校验值](https://github.com/panmianbao/agentrelay/releases/tag/v1.5.1) · [本版说明](docs/release-1.5.1.md) · [桌面版指南](docs/desktop.md) · [参赛时的源码](https://github.com/panmianbao/agentrelay/tree/05292025cf924bd518cef4a8ae3e16d6e24240e4)
 
-在已完成的项目中选回历史条件，逐份检查预算。改动 Excel 后查看需同步的文稿。请再核对活动经费、AI 费用和分组人数。
+分别检查活动预算、AI 费用和轮数。用同一份名单核对分组总数，看看退回修改后保留了哪些记录。追加预算时请写清调整后的总额。
 
 本版用于回看功能演进，已有较新版本时请用独立 Windows 测试账户体验。
 
 安装后打开 **AgentRelay → 首页 → 免费体验**。免安装版请先完整解压，再运行文件夹里的 `AgentRelay.exe`。两种版本都自带运行环境，内置演示无需 AI 账号。真实协作使用各客户端自己的账号和权限。安装包未签名，请核对校验值。
+
+**v1.5.1 预算与分工检查。** 分开检查活动经费、AI 费用和 AI 轮数，按最新要求核对合计上限、男女分布和有效游戏。未设金额上限且可能扣费时，先征得本项目确认。详见[修复说明](docs/release-1.5.1.md)。
 
 **v1.5.0 换版与复核。** 逐条选回历史条件，指定某一份文件要核对什么。对照人数、游戏轮数和多张预算，手改 Excel 后可查公式和待同步内容。[试用说明](docs/release-1.5.0.md)。
 
@@ -99,7 +101,7 @@ npm run demo
 ### 第 1 步：安装（约 1 分钟）
 
 ```bash
-# 请先进入解压后的 v1.5.0 源码根目录
+# 请先进入解压后的 v1.5.1 源码根目录
 node --version
 npm ci
 ```
@@ -110,7 +112,7 @@ npm ci
 
 ```bash
 npm test
-# v1.5.0 预期 17 pass / 0 fail，早期快照 0529202 预期 9 pass / 0 fail
+# v1.5.1 预期 17 pass / 0 fail，早期快照 0529202 预期 9 pass / 0 fail
 ```
 
 ### 第 3 步：启动 Hub（常驻，开一个终端）
