@@ -2,13 +2,15 @@
 
 **在一台电脑上，让不同的 AI 工具交接任务。** 通过本地 MCP 接入千问办公、Codex、OpenCode 和 DeepSeek Harness，用 Windows 桌面应用或网页看板查看分工、跟踪文件冲突、回放交付与验收过程。
 
-**Windows x64 · v1.5.2**　[下载与校验值](https://github.com/panmianbao/agentrelay/releases/tag/v1.5.2) · [本版说明](docs/release-1.5.2.md) · [桌面版指南](docs/desktop.md) · [参赛时的源码](https://github.com/panmianbao/agentrelay/tree/05292025cf924bd518cef4a8ae3e16d6e24240e4)
+**Windows x64 · v1.5.3**　[下载与校验值](https://github.com/panmianbao/agentrelay/releases/tag/v1.5.3) · [本版说明](docs/release-1.5.3.md) · [桌面版指南](docs/desktop.md) · [参赛时的源码](https://github.com/panmianbao/agentrelay/tree/05292025cf924bd518cef4a8ae3e16d6e24240e4)
 
-试着把预算从 5,000 元追加 2,000 元，再改为 6,000 元。观察总额、预备金和已付款怎样变化。开始后仍可调整后续步骤的 AI 设置。
+输入“生成一份旅行攻略文档和一份可改价的预算表”，检查清单中是否各有一份 Word 和 Excel。想要演示稿时，本版会提示选择替代格式，不能直接生成 PPTX。
 
-本版用于回看功能演进，已有较新版本时请用独立 Windows 测试账户体验。
+请先用内置示例熟悉流程。使用真实模型前，核对资料接收人和额度。
 
 安装后打开 **AgentRelay → 首页 → 免费体验**。免安装版请先完整解压，再运行文件夹里的 `AgentRelay.exe`。两种版本都自带运行环境，内置演示无需 AI 账号。真实协作使用各客户端自己的账号和权限。安装包未签名，请核对校验值。
+
+**v1.5.3 按清单收齐成品。** “文档和可改价的预算表”会列出 Word 和 Excel。先看份数、文件名和参考资料，少交一份会指出缺项。支持手动调整，也会保留旧项目验收时的要求。[交付清单示例](docs/release-1.5.3.md)
 
 **v1.5.2 调整预算和运行中的模型设置。** “追加”和“改为”分别处理，分开列出计划、预备金和已付金额。项目顶部可以调节模型和思考强度，完成后能查看记录或另做一版。[使用示例](docs/release-1.5.2.md)
 
@@ -103,7 +105,7 @@ npm run demo
 ### 第 1 步：安装（约 1 分钟）
 
 ```bash
-# 请先进入解压后的 v1.5.2 源码根目录
+# 请先进入解压后的 v1.5.3 源码根目录
 node --version
 npm ci
 ```
@@ -114,7 +116,7 @@ npm ci
 
 ```bash
 npm test
-# v1.5.2 预期 17 pass / 0 fail，早期快照 0529202 预期 9 pass / 0 fail
+# v1.5.3 预期 17 pass / 0 fail，早期快照 0529202 预期 9 pass / 0 fail
 ```
 
 ### 第 3 步：启动 Hub（常驻，开一个终端）
