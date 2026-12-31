@@ -78,6 +78,9 @@ function contract(job,{allowUnsupported=false}={}){
   let names=explicitRules.names.length?explicitRules.names:auto.names;
   let columns=explicitRules.columns.length?explicitRules.columns:auto.columns;
   let types=auto.types,counts=auto.counts,conflicts=[];
+  const bounds=require('./output-scope.cjs').boundaries(job);
+  let history=job.brief;
+  const withdrawals=new Map();
   const indexed=new Map();
   const add=x=>{if(x)indexed.set(x.seats?'#seats':x.label,x);};
   add(seats(job.brief));
@@ -85,7 +88,9 @@ function contract(job,{allowUnsupported=false}={}){
   function update(change){
     const conflict=DeliveryIntent.office(change.text,'',inputs).choices;
     const next=natural(change.text,inputs);
-    const revised=DeliveryIntent.revise({names,types,counts},change.text,inputs);
+    const revised=DeliveryIntent.revise({names,types,counts},change.text,inputs,history,withdrawals);
+    bounds.change({names,types,counts},{...revised,raw:change.text});
+    history+='\n'+change.text;
     const {replace,drops}=revised;
     if(replace)conflicts=[];
     conflicts=conflicts.filter(c=>!drops.has(c.key)).concat(conflict);
@@ -103,11 +108,19 @@ function contract(job,{allowUnsupported=false}={}){
   }
   for(const change of job.changes||[])update(change);
   if(conflicts.length)throw Object.assign(Error('format'),{pause:'更改要求中包含暂不支持的 '+unique(conflicts.map(c=>c.label)).join('、')+'。请明确改用 .docx、.xlsx 或 .pptx 等支持的格式。'});
-  const extra=require('./file-rules.cjs').contract(job,explicit,names,types,columns);
+  const latest=bounds.effective(job,names,types);
+  const extra=require('./file-rules.cjs').contract(latest,explicit,names,types,columns);
   if(job.requirements?.fileCounts&&DeliveryIntent.items({names,types,counts}).reduce((n,row)=>n+row.quantity,0)>12)
     throw Error('每次最多交付 12 份文件，请减少份数。');
   const {offline}=DeliveryIntent.webRules(userRequest(job));
-  return {names,types,...extra,...(Object.keys(counts).length?{counts}:{}),columns,numbers:[...indexed.values()],offline,...(unsupported.length?{unsupported}:{})};
+  const itinerary=require('./trip-dates.cjs').itinerary(require('./money-rules.cjs').entries(job).map(x=>x.text));
+  if(itinerary)extra.itinerary=itinerary;
+  const meeting=require('./activity.cjs').resolve(job,rule);
+  if(meeting){
+    if(meeting.expression&&(meeting.seatEdit||!indexed.has('#seats')))add(meeting.expression);
+    extra.event=meeting.event;
+  }
+  return {names,types,...extra,...bounds.fields(),...(Object.keys(counts).length?{counts}:{}),columns,numbers:[...indexed.values()],offline,...(unsupported.length?{unsupported}:{})};
 }
 
 const {table}=require('./table.cjs');
@@ -118,7 +131,7 @@ const visible=text=>(text.match(/<body\b[^>]*>([\s\S]*?)<\/body\s*>/i)?.[1]||'')
 
 function isSeatPart(text,offset){
   // A single row in a printed/Markdown table may say "一组 | 8 人 | 8 席".
-  const before=text.slice(Math.max(0,offset-45),offset).replace(/[|—*:：,\x60]/g,' ').trimEnd();
+  const before=text.slice(Math.max(0,offset-45),offset).replace(/[|—·•、*:：,\x60]/g,' ').trimEnd();
   return /(?:预留|另留|留出|另加|加上|备用|追加|新增|增加|小计|每组|每人|每位|多留|再留|留|加|补|组|读者|志愿者|工作人员|区域|排|桌|\+)(?:席位|席|座位)?\s*(?:\d{1,7}\s*人\s*)?(?:了|共|有|为|各|需|需要|安排|各需|共需)?$/.test(before)||
     /(?:原来|原有|旧版|之前|原计|从)\s*(?:是|为|共)?$/.test(before);
 }
@@ -151,6 +164,10 @@ function checkProduct(job,product=job.product,{legacy=false,saved=false}={}){
     if(spec.names.filter(v=>v.toLowerCase().endsWith('.'+type)).length>=n)continue;
     const label=formats[type]||type.toUpperCase()+' 文件';
     check(label+(n>1?' × '+n:''),found>=n,n>1?'需要 '+n+' 份'+label+'，只收到 '+found+' 份':'缺少'+label+'（.'+type+'）');
+  }
+  if(!legacy&&!saved){
+    require('./output-scope.cjs').checkScope(files,spec,check);
+    if(spec.itinerary?.question)check('出行日期与天数一致',false,spec.itinerary.question);
   }
   const request=legacy||saved?'':userRequest(job);
   const single=DeliveryIntent.webRules(request).single&&(spec.types.includes('html')||spec.names.some(n=>/\.html$/i.test(n)));
@@ -200,6 +217,7 @@ function checkProduct(job,product=job.product,{legacy=false,saved=false}={}){
     const content=require('./content-check.cjs');
     for(const source of sources)content.inspect(source,request,check,msg=>notes.push(msg));
     content.gameplay(files,request,check,msg=>notes.push(msg));
+    require('./activity.cjs').inspect(spec.event,sources,files,tables,check,msg=>notes.push(msg));
   }
   const sets=legacy?[]:spec.fileRules||[];
   function columnsFor(columns,scope={}){
@@ -256,7 +274,7 @@ function checkProduct(job,product=job.product,{legacy=false,saved=false}={}){
     check(title,present&&!bad,bad?bad.name+' 写了 '+bad.v+'，应为 '+title:'请在交付文件中明确写出 '+title);
   }
   const errors=items.filter(x=>!x.ok).map(x=>x.detail);
-  return {revision:11,...(finance?{finance}:{}),notes,items:items.map(x=>x.ok?{label:x.label,ok:true}:x),errors,ok:!errors.length,
+  return {revision:12,...(finance?{finance}:{}),notes,items:items.map(x=>x.ok?{label:x.label,ok:true}:x),errors,ok:!errors.length,
     files:files.map(({name,sha256,text})=>({name,sha256,characters:text.length}))};
 }
 module.exports={contract,checkProduct,table,equation,explicit};

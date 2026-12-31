@@ -16,7 +16,7 @@ function attention(j){
 function reason(e,job){
   if(e.waiting)return 'answer';
   if(e.message==='budget')return /授权剩|本项目至少还需|轮数上限|轮上限/.test(e.pause||'')?'rounds':'fee';
-  if(/^(?:channel-|shift-offline|opencode-offline|codex-login|dsh-login|local-unavailable|queue-offline|interrupted)/.test(e.message))return 'connection';
+  if(/^(?:channel-|shift-offline|opencode-offline|codex-prepare|codex-login|dsh-login|local-unavailable|queue-offline|interrupted)/.test(e.message))return 'connection';
   if(e.message==='plan-stop')return 'parked';
   return attention({stage:'failed',message:job.message});
 }

@@ -37,8 +37,9 @@ function qwenClient(config,fetcher=fetch){
       body:body?JSON.stringify(body):undefined});
     return read(response);
   }
-  async function send({prompt,opened,sent,signal}){
+  async function send({prompt,opened,sent,beforeSend,signal}){
     signal.throwIfAborted();
+    beforeSend?.();
     let session,finished=false,created=false;
     try{
       // POST may have committed even if the network failed before its reply.

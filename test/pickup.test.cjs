@@ -340,3 +340,60 @@ test('a missing Windows desktop never blocks startup or forces a new shortcut',(
   assert.deepEqual(checked,[join(home,'Microsoft','Windows','Start Menu','Programs','OpenCode.lnk')]);
   assert.equal(desktopExe({readShortcutLink(){throw Error('missing');}},home,home),null);
 });
+
+test('Codex distinguishes setup errors, checks revisions on safe reconnect and never repeats a submitted turn',{timeout},async t=>{
+  const dir=await fs.mkdtemp(join(tmpdir(),'AgentRelay session '));
+  t.after(()=>fs.rm(dir,{recursive:true,force:true,maxRetries:5}));
+  const {errors}=require('../desktop/dispatch/queue.cjs');
+  assert.match(errors['codex-prepare'],/尚未发出/);
+  assert.ok(!errors['codex-prepare'].includes('更新'));
+  async function attempt(kind,expected,opens,sends){
+    let starts=0,submitted=0,charged=0,guards=0;
+    const launch=()=>{
+      const child=Object.assign(new EventEmitter(),{stdin:new PassThrough(),stdout:new PassThrough(),exitCode:0});
+      const input=createInterface({input:child.stdin});
+      const write=o=>child.stdout.write(JSON.stringify(o)+'\n');
+      input.on('line',s=>{
+        const {method,id}=JSON.parse(s);
+        if(id==null)return;
+        const fail=message=>write({id,error:{code:-32000,message:message+' secret-not-for-storage'}});
+        if(method==='account/read')return write({id,result:{account:{type:'chatgpt'}}});
+        if(method==='thread/start'){
+          starts++;
+          if(kind==='unknown')return fail('session initialization failed');
+          if(kind==='incompatible')return fail('unknown field isolatedDynamicTools');
+          if(kind==='quota')return fail('usage limit, server is busy');
+          if(kind==='busy'||starts===1&&kind!=='submitted')return fail('server is busy');
+          return write({id,result:{thread:{id:'test-session',ephemeral:true},isolatedDynamicTools:true,modelProvider:'openai',model:'test'}});
+        }
+        if(method==='turn/start'){
+          submitted++;
+          if(kind==='submitted')return fail('server is busy');
+          write({id,result:{turn:{id:'run'}}});
+          setImmediate(()=>write({method:'turn/completed',params:{threadId:'test-session',turn:{id:'run',status:'completed'}}}));
+          return;
+        }
+        write({id,result:{}});
+      });
+      return child;
+    };
+    const promise=runCodex({folder:dir,signal:AbortSignal.timeout(5000),launch,executable:join(dir,'codex.exe'),
+      task:{id:'case'},opened:()=>{},sent:()=>{charged++;},
+      beforeSend:()=>{guards++;if(kind==='edited'&&starts===1)throw Object.assign(Error('changed'),{unsent:true});}});
+    if(expected)await assert.rejects(promise,e=>{
+      assert.equal(e.message,expected);assert.equal(e.unsent,!sends);
+      assert.ok(!JSON.stringify(e).includes('secret-not-for-storage'));
+      return true;
+    });
+    else await promise;
+    assert.equal(starts,opens);assert.equal(submitted,sends);assert.equal(charged,sends);
+    assert.ok(guards>=2);
+  }
+  await attempt('unknown','codex-prepare',1,0);
+  await attempt('incompatible','protocol',1,0);
+  await attempt('quota','quota',1,0);
+  await attempt('busy','codex-prepare',2,0);
+  await attempt('edited','changed',1,0);
+  await attempt('ready',null,2,1);
+  await attempt('submitted','codex-turn',1,1);
+});

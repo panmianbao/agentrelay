@@ -1427,3 +1427,34 @@ test('budget clarification waits locally before planning, survives reload and on
   assert.equal(result.stage,'done',result.message);assert.equal(result.replies.length,1);
   assert.equal(require('../desktop/team/money-rules.cjs').rules(result).total.value,600000);
 });
+
+test('1.6.5 · 发出复核前收到变更会撤回旧请求，不占轮次；备注不拦截',testOptions,async t=>{
+  let edit=false,sent=0,held=0;
+  const s=await setup(t,async r=>{
+    if(r.role!=='final')return regular(r);
+    const root=s.team.ctx.jobs.get(r.project).root.id;
+    if(!edit){
+      edit=true;
+      const what={id:root,kind:'change',text:'取消额外说明，保留原来的简报。',request_id:'dispatch-guard'};
+      const saved=await s.hub.act('memory',what),again=await s.hub.act('memory',what);
+      assert.equal(saved.id,again.id);
+      assert.throws(()=>r.beforeSend(),e=>e.message==='changed'&&e.unsent);
+      held++;
+    }else{
+      await s.hub.act('memory',{id:root,kind:'memo',text:'只记一条备注。'});
+    }
+    r.beforeSend();r.sent();sent++;
+    return regular(r);
+  });
+  const j=await s.run({limit:24});
+  assert.equal(j.stage,'done',j.message);
+  assert.equal(held,1);
+  assert.equal(sent,1);
+  const stopped=j.turns.filter(x=>x.superseded);
+  assert.equal(stopped.length,1);assert.ok(stopped[0].localStop);
+  assert.ok(!stopped[0].sentAt&&!stopped[0].fee);
+  assert.equal(j.changes.length,1);
+  assert.equal(j.drafts.length,1);
+  assert.equal(s.team.ctx.latestChange(j.id),j.changes[0].id);
+  assert.equal(require('../desktop/team/usage.cjs').usage(j).used,j.turns.length-1);
+});

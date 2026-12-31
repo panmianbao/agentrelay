@@ -16,7 +16,7 @@ function metrics(copy){
   const participants=read('(?<![第每\\d])('+n+')(?:个)?人(?:同(?:行|游)|出行|成团|出游|旅行|游玩|上海游|自由行|之旅|一行|全程)');
   const party=read('(?:^|[,#(])('+n+')(?:个)?人(?=,|\\)|$)',m=>!/(?:住宿|每间|每房|分组|单次|一间|各住|每组|标间|双人间|另有)[^,]{0,6}$/.test(text.slice(0,m.index)));
   const days=read('(?<![第每\\d])('+n+')(?:天|日游)(?=[一二两三四五六七八九十0-9]+[晚夜]|游|,|\\)|行程|旅[行游]|安排|$)',m=>
-    !/(?:提前|第|剩|至少|预留|停留|游览|活动|住满|建议|取消|约需|连续)$/.test(text.slice(0,m.index)));
+    require('../ui/calendar.js').validDuration(text,m.index)&&!/(?:提前|第|剩|至少|预留|停留|游览|活动|住满|建议|取消|约需|连续)$/.test(text.slice(0,m.index)));
   const nights=read('[一二两三四五六七八九十0-9]+天('+n+')(?:晚|夜)');
   for(const m of text.matchAll(/(?:全程共住|全程住宿|共住|连住|住满|连续住|住宿共计|住宿共|住宿|合计住|间住|住店)(?:为|:|=)?([一二两三四五六七八九十\d]{1,3})(?:晚|夜)(?!游)/g)){
     const count=checklist.number(m[1]);
@@ -123,10 +123,12 @@ function verify(job,files,tables,finance,check,note){
   if(trip)for(const f of files.filter(f=>f.ext==='xlsx'&&one?.name===f.name))compare(records.get(f),f);
   for(const f of docs){
     let dated=false;
-    const daily=/每日安排|每天安排|逐日安排|每日行程|逐日行程|每天的?行程|按天列/.test(request);
+    const perDate=/(?:以|按|用)日期(?:作为?|为|当作|列出)?(?:每天|逐日|每日)的?(?:小?标题|行程|安排)|每天(?:一段|一条|一行|一个小?标题)(?:具体)?(?:路线|行程|安排)?/.test(request);
+    const every=/每日安排|每天安排|逐日安排|每日行程|逐日行程|每天的?行程|按天列/.test(request);
+    const daily=every||perDate&&f.ext==='docx';
     if(trip){
       compare(records.get(f),f);
-      dated=dates.checkDays(f,window.trip,daily&&(f.ext==='pptx'||docs.length===1||/(?:各份|每份|攻略(?:正文)?(?:里|中)?(?:都|也)?(?:写明|列出|列明|包括|含))[^，。\n]{0,12}(?:每日|逐日)/.test(request)),check,note);
+      dated=dates.checkDays(f,window.trip,daily&&(perDate&&f.ext==='docx'||f.ext==='pptx'||docs.length===1||/(?:各份|每份|攻略(?:正文)?(?:里|中)?(?:都|也)?(?:写明|列出|列明|包括|含))[^，。\n]{0,12}(?:每日|逐日)/.test(request)),check,note);
     }
     const grids=markdown(f).map(grid=>({grid,cost:costs(grid)})).filter(x=>x.cost);
     if(grids.length===1){

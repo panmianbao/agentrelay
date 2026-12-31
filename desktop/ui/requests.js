@@ -260,21 +260,83 @@ const DeliveryIntent=(()=>{
   }
   // A correction concerns the named file or format. A change to dates or
   // money must not silently clear unrelated files from the checklist.
-  function revise(current,text,inputs=[]){
+  function restrict(text){
+    // A nearby format is not sufficient. In “PPT 保留，只要改预算” the
+    // second clause limits the edit, not the set of files.
+    return text.split(/[，,。；;\n!！]/).some(clause=>{
+      const match=/^\s*(?:请|这次|现在|最后|最终|文件|成品|交付物|交付要求|需要|我|其余不变|改成|改为)*\s*(?:只|仅)(?:交付?|保留|留|要|需要?|给我?|输出|提交|提供|生成|做)(?!求|有|写明|包括|包含|列出|检查|改动|修改|调整|删|撤|取消)/.exec(clause);
+      return !!match&&parser.parse(clause).entries.length>0;
+    });
+  }
+  // Bind unformatted titles back to their declared format. A user may
+  // cancel a "主持稿" without repeating Word. Do not assume an arbitrary
+  // "汇报" implies PPT unless it was part of the requested deliverables.
+  function titleEdits(current,text,history,parsed,withdrawals){
+    const single=new Map();
+    const prior=history.replace(/[ \t]/g,'');
+    for(const [type,fmt,titles] of [
+      ['docx','(?:Word|docx|文档)',['主持稿','主持词','发言稿','演讲稿','讲解稿','邀请函','通知书','旅行攻略']],
+      ['pptx','(?:PPTX?|PowerPoint|幻灯片|演示文稿)',['汇报稿','汇报','演示汇报','汇报材料']]
+    ]){
+      for(const title of titles){
+        const previous=new RegExp(fmt+'(?:版的?|格式的?|的)?'+title+'|'+title+'(?:都|请)?(?:做成|用|[（(]|采用|写成|[.])'+fmt,'i');
+        if(!previous.test(prior)&&!current.names.some(n=>n.includes(title)&&n.toLowerCase().endsWith('.'+type)))continue;
+        const ref=new RegExp('(?:^|[，,。；;！!、])(?:请|先|再交|再给|再附|再|之前说的|上次说的|之前的|原来的|原本的|另外|还有|那份|现在|这次|也|连|把|一份|只|仅|的|'+fmt+'|不要|取消|删掉|删去|删除|去掉|不需要|不用|无需|不再需要|恢复|保留|还要|还是要|还是需要|重新加上|重新要|重新交){0,8}'+title+'([^，,。；;！!、]*)','ig');
+        for(const m of text.replace(/[ \t]/g,'').matchAll(ref)){
+          const before=m[0].slice(0,m[0].lastIndexOf(title));
+          const drop=parser.withdrawn(m[1])||!/不要取消|不用取消|别取消|不取消/.test(before)&&/取消|删除|删去|删掉|去掉|不需要|不要|不用|无需/.test(before)&&/^(?:了|吧)?$/.test(m[1]);
+          const refKey=type+':'+title;
+          const priorDrop=withdrawals.get(refKey);
+          const files=current.names.filter(n=>n.toLowerCase().endsWith('.'+type));
+          const count=Math.max(files.length,current.counts?.[type]||Number(current.types.includes(type)));
+          if(!drop){
+            if(!parsed.drops.has(type)&&/(?:恢复|保留|还要|还是要|还是需要|重新加上|重新要|重新交|再交|再给|再附)/.test(before)){
+              if(priorDrop){
+                const size=priorDrop.name&&files.includes(priorDrop.name)?count:count+1;
+                parsed.entries.push({ext:type,count:size,...(priorDrop.name?{name:priorDrop.name}:{})});
+                withdrawals.delete(refKey);
+              }else if(!parsed.entries.some(x=>x.ext===type))parsed.entries.push({ext:type,count:1});
+            }
+            continue;
+          }
+          // Repeating the same cancellation must not remove the remaining
+          // file of the same type. A later restoration recovers the name.
+          if(priorDrop){
+            if(count)parsed.drops.delete(type);
+            parsed.entries=parsed.entries.filter(t=>t.ext!==type||t.name&&!t.name.includes(title));
+            continue;
+          }
+          const match=files.find(n=>n.includes(title));
+          if(count&&(match||count>files.length))withdrawals.set(refKey,{name:match});
+          if(count>1){
+            parsed.drops.delete(type);
+            if(match)parsed.dropNames.add(match);
+            else if(count>files.length)single.set(type,title);
+          }else if(count)parsed.drops.add(type);
+          parsed.entries=parsed.entries.filter(t=>t.ext!==type||t.name&&!t.name.includes(title));
+        }
+      }
+    }
+    return single;
+  }
+  function revise(current,text,inputs=[],history='',withdrawals=new Map()){
     const parsed=parser.parse(text,inputs);
+    const partial=titleEdits(current,text,history,parsed,withdrawals);
     const next=parser.summarize(parsed.entries);
     const changed=next.types.length||next.names.length||parsed.entries.some(t=>t.kind);
     const onlyText=parser.textOnly(text)||/(?:只要|只交|只保留|只需|仅需|仅要)(?:给我|一段)?(?:正文|文字)(?:即可|就好|就行|了)?(?:[。！!，,；;\n]|$)/.test(text);
     const target=/(文档|预算表|表格|Word|Excel|PDF|CSV|PPTX?|PowerPoint|幻灯片|演示文稿|演示稿)\s*(?:文件|格式)?\s*(?:都|请)?(?:改为|改成|替换为|换成)/i.exec(text);
-    const replace=onlyText||!!(changed&&!target&&/(?:^|[\n。！!，,；;])\s*(?:请|现在|最后|最终|交付物|文件|格式|文件名|交付要求|需求|全部|都|统一|直接|请把交付物)*(?:改为|改成|替换为|换成|只交|只要|改交|只需|仅需|指定文件|改名|更名)/.test(text));
+    const exclusive=!!(onlyText||changed&&!target&&restrict(text));
+    const replace=exclusive||!!(changed&&!target&&/(?:^|[\n。！!，,；;])\s*(?:请|现在|最后|最终|交付物|文件|格式|文件名|交付要求|需求|全部|都|统一|直接|请把交付物)*(?:改为|改成|替换为|换成|改交|指定文件|改名|更名)/.test(text));
     const {drops,dropNames}=parsed;
     if(changed&&target)drops.add(({文档:'docx',word:'docx',表格:'xlsx',预算表:'xlsx',excel:'xlsx',pdf:'pdf',csv:'csv',ppt:'pptx',pptx:'pptx',powerpoint:'pptx',演示文稿:'pptx',幻灯片:'pptx',演示稿:'pptx'})[target[1].toLowerCase()]);
-    if(replace)return {...next,replace,drops};
-    const names=current.names.filter(n=>!dropNames.has(n)&&!drops.has(n.split('.').at(-1).toLowerCase()));
+    if(replace)return {...next,replace,drops,dropNames,exclusive,partial};
+    const remove=new Set([...dropNames].map(n=>n.toLowerCase()));
+    const names=current.names.filter(n=>!remove.has(n.toLowerCase())&&!drops.has(n.split('.').at(-1).toLowerCase()));
     const kept={names,types:[],counts:{}};
     for(const t of current.types){
       if(drops.has(t))continue;
-      const n=(current.counts?.[t]||1)-countNames(current.names,t)+countNames(names,t);
+      const n=(current.counts?.[t]||1)-countNames(current.names,t)+countNames(names,t)-Number(partial.has(t));
       if(n<1)continue;
       kept.types.push(t);
       if(n>1)kept.counts[t]=n;
@@ -287,7 +349,7 @@ const DeliveryIntent=(()=>{
       const n=Math.max(countNames(combined,t),prior,add?prior+size:size);
       if(n>1)kept.counts[t]=n;
     }
-    return {names:combined,types:unique([...kept.types,...next.types]),counts:kept.counts,replace,drops};
+    return {names:combined,types:unique([...kept.types,...next.types]),counts:kept.counts,replace,drops,dropNames,exclusive,partial};
   }
   function moneyModes(text){
     const kinds=[];
@@ -328,6 +390,6 @@ const DeliveryIntent=(()=>{
     }
     return {offline,single};
   }
-  return {office,substitutions,outputs,items,revise,list,adjusted,inferred,pageTarget,choices,toggle,quickFormats,selected,additions,countEdits,editable,verifyCounts,correctionAllowed,rounds,roundWarning,spending,feeGuard,overlaps,groupKey,moneyModes,askBudget,webRules};
+  return {office,substitutions,outputs,items,revise,restrict,list,adjusted,inferred,pageTarget,choices,toggle,quickFormats,selected,additions,countEdits,editable,verifyCounts,correctionAllowed,rounds,roundWarning,spending,feeGuard,overlaps,groupKey,moneyModes,askBudget,webRules};
 })();
 if(typeof module!=='undefined')module.exports=DeliveryIntent;

@@ -45,18 +45,11 @@ const ProjectChecklist=(()=>{
     }
     return count;
   }
+  const chronology=typeof module!=='undefined'?require('./calendar.js'):TripCalendar;
   function facts(parts){
-    let people,days,nights;
-    for(const value of parts){
-      const t=normal(value);
-      people=partySize(t,people);
-      const duration=list(t,'(?<![第每再加减.\\d])('+n+')(?:个)?(?:天|日游)(?!前|后|内)(?:[，,、和]?('+n+')(?:晚|夜))?').at(-1);
-      const length=new RegExp('(?:旅途天数|行程天数|天数)(?:为|是|:|=)?('+n+')(?![晚日元0-9])').exec(t);
-      if(length&&number(length[1])){days=number(length[1]);nights=undefined;}
-      if(duration&&number(duration[1])){days=number(duration[1]);nights=number(duration[2]);}
-      const stay=list(t,'(?:住|住宿|共住|连住|共计)('+n+')(?:晚|夜)').at(-1);
-      if(stay)nights=number(stay[1]);
-    }
+    let people;
+    for(const value of parts)people=partySize(normal(value),people);
+    const {days,nights}=chronology.resolve(parts,number);
     return {people,days,nights};
   }
   // Bare “上海攻略” needs travel questions. Exclude tool guides and

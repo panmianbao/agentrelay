@@ -311,6 +311,28 @@ function createTeamBoard({modal,current,events,visible,sync,toast,problem,curren
       '</div>'+(plan.trip?'<p class="brief-terms">旅行预算只用于计算旅费，不会改动 AI 费用设置。</p>':''),
       [...(optional?[['其余先按估算',()=>save(true)]]:[]),['补充到需求',()=>save(false)]],validate);
   }
+  function latestTerms(c){
+    if(!c)return '';
+    const items=[],trip=c.itinerary,event=c.event;
+    if(trip?.question)items.push(trip.question);
+    else if(trip?.start)items.push(trip.start+'至'+trip.end+'，'+trip.days+' 天'+(trip.nights!=null?' '+trip.nights+' 晚':''));
+    if(event?.question)items.push(event.question);
+    else if(event){
+      const when=[event.date,event.time].filter(Boolean).join(' ');
+      if(when)items.push(when);
+      if(event.checkinLimit!=null)items.push('最多签到 '+event.checkinLimit+' 人');
+      else if(event.people!=null)items.push('参加 '+event.people+' 人');
+      if(event.reserve!=null)items.push('预留 '+event.reserve+' 席');
+      if(event.total!=null)items.push('共 '+event.total+' 席');
+      if(event.removedSteps?.length)items.push('取消'+event.removedSteps.join('、'));
+      if(event.removedGroups?.length)items.push(event.removedGroups.join('、')+'不参加');
+    }
+    const names={docx:'Word',xlsx:'Excel',pptx:'PPT',html:'网页',md:'Markdown'};
+    const omitted=[...(c.excludedNames||[]),...(c.excludedTypes||[]).map(t=>names[t]||t.toUpperCase()),...Object.values(c.excludedTitles||{})];
+    if(omitted.length)items.push('不再交付 '+omitted.join('、'));
+    if(c.onlyListed)items.push('只交清单内的文件');
+    return items.join(' · ');
+  }
   function workingList(j){
     if(!j.criteria||j.stage==='done'||j.stage==='ended')return '';
     const rows=DeliveryIntent.items(j.criteria);
@@ -320,7 +342,9 @@ function createTeamBoard({modal,current,events,visible,sync,toast,problem,curren
     const message=j.usage?.editable?'待确认分工':!j.steps.length?(j.mode==='direct'?lead+' 负责制作':lead+' 负责安排分工'):
       owners.length?owners.join('　'):j.stage==='exporting'?'正在保存到本机':lead+' 负责汇总，'+label(j.reviewer||j.leader)+' 复核';
     const missing=(j.checks?.errors||[]).filter(t=>/缺少指定文件|缺少.*（\.|只收到/.test(t));
+    const terms=j.changes?.length?latestTerms(j.criteria):'';
     return '<div class="working-files"><div><b>交付清单</b>　'+esc(rows.map(r=>r.label).join('、'))+'</div>'+
+      (terms?'<div><b>按最新要求</b>　'+esc(terms)+'</div>':'')+
       '<small>'+esc(message)+'</small>'+(missing.length?'<strong>尚未交齐　请对照上方缺失项核对。补交会再次调用 AI。</strong>':'')+'</div>';
   }
   function formatBar(rows,items,manual){
@@ -751,9 +775,9 @@ function createTeamBoard({modal,current,events,visible,sync,toast,problem,curren
     const cash=n=>n==null?'未注明':(n/100).toLocaleString('zh-CN',{maximumFractionDigits:2})+' 元';
     const cell=(k,v)=>'<div><dt>'+k+'</dt><dd>'+esc(cash(v))+'</dd></div>';
     const delta=values?.limit!=null&&values.sum!=null?values.limit-values.sum:null;
-    const variation=delta==null||j.checks?.revision<11&&values.limit!==limit?.amount||!j.checks?.ok||values.missing?.length?'':(delta===0?'正好达到'+(values.hard?'上限':'目标'):(delta<0?'高出':'低于')+(values.hard?'上限 ':'目标 ')+cash(Math.abs(delta)));
+    const variation=delta==null||j.checks?.revision<12&&values.limit!==limit?.amount||!j.checks?.ok||values.missing?.length?'':(delta===0?'正好达到'+(values.hard?'上限':'目标'):(delta<0?'高出':'低于')+(values.hard?'上限 ':'目标 ')+cash(Math.abs(delta)));
     const detail=values?
-      (j.checks.ok?'':'有不一致，待更正。')+(j.checks.revision<11?'这是当时的验收结果，以上条件按新版识别。':'')+'依据 '+values.source+' 复算，AI 服务费另计。'+
+      (j.checks.ok?'':'有不一致，待更正。')+(j.checks.revision<12?'这是当时的验收结果，以上条件按新版识别。':'')+'依据 '+values.source+' 复算，AI 服务费另计。'+
         (values.reserve!=null?'预备金已计入合计。':'')+(values.paid!=null?'已付只作记录，不重复相加。':'未注明不等于 0 元。')+
         (values.missing?.length?' 还需核对 '+values.missing.join('、')+'。':''):
       (j.checks?.revision&&j.checks.revision<5?'历史项目仅展示当前规则对原始要求的解读，文件保持原验收记录。':'这是项目预算，AI 服务费另计。');
@@ -768,11 +792,12 @@ function createTeamBoard({modal,current,events,visible,sync,toast,problem,curren
     const game=/贪吃蛇|[小网]游戏|小游戏|网页游戏|互动游戏|做.{0,10}游戏/.test(task)&&files.some(f=>/\.(?:html|js|py)$/i.test(f));
     const web=files.some(f=>/\.(?:html|js|py|ts|go|rs|cpp|java)$/i.test(f));
     const trip=/旅行|旅游|出游|游玩|[一二三四五六七八九十\d]+日游|旅程|攻略/.test(task);
-    const gaps=game?'操作、计分和重新开始还没有实玩验证。程序不会自动运行生成的代码。':
+    const capacity=web&&j.criteria?.event?.checkinLimit;
+    const gaps=capacity?'签到只核对了能识别的文字和代码，尚未运行网页。':game?'操作、计分和重新开始还没有实玩验证。程序不会自动运行生成的代码。':
       trip?'没有联网核实实时票价、房价、余票或临时闭馆安排。':
       j.checks?.finance?'没有核实报价、付款凭证或实际执行情况。':
       web?'程序只做静态检查，未运行代码或测试实际操作。':'资料真实性和实际执行效果需要另行确认。';
-    const next=game?'先检查源码，确认可信后在隔离环境试玩，检查转向、计分、结束和重开。':
+    const next=capacity?'在可信的测试环境连续签到 '+capacity+' 人，再多点一次，确认人数不再增加。试一下撤销和清零。':game?'先检查源码，确认可信后在隔离环境试玩，检查转向、计分、结束和重开。':
       trip?'先确认出行年份，再到官方渠道查票价、开放日和住宿条件，按实价更新预算。':
       j.checks?.finance?'用实际报价核对数量、单价和预备金。变更后请同步更新配套文档。':
       web?'请先检查源码，再在隔离环境测试主要操作。':'对照原始资料确认关键事实和文件内容。';
@@ -789,6 +814,7 @@ function createTeamBoard({modal,current,events,visible,sync,toast,problem,curren
       pill(report?(fail?'程序检查有问题':report.notes?.length?'已检查列出条件，仍有待确认项':'列出的检查已通过'):'等待程序检查',report?(fail||report.notes?.length?'gold':'green'):'gray')+
       (j.mode==='direct'?pill('未另请 AI 复核'):pill(j.contentPassed?'内容已通过':label(j.reviewer||j.leader)+' 复核',j.contentPassed?'green':'gray'))+
       pill(j.saved?'已保存并读回 '+j.saved.count+' 个文件':'还没保存',j.saved?'green':'gray')+'</div>'+
+      (j.changes?.length&&['done','ended'].includes(j.stage)&&latestTerms(c)?'<p><b>按最新要求</b>　'+esc(latestTerms(c))+'</p>':'')+
       (rules.length?'<p>要核对的内容　'+esc(rules.join(' · '))+'</p>':'')+
       (report?.notes?.length?'<div class="check-notes"><b>需你确认</b>'+report.notes.map(n=>'<p>'+esc(n)+'</p>').join('')+'</div>':'')+
       (report?'<details data-open="checks"'+(fail?' open':'')+'><summary>已检查的内容与待修改项</summary>'+
@@ -1024,7 +1050,7 @@ function createTeamBoard({modal,current,events,visible,sync,toast,problem,curren
       daily.budget(j)+TeamGuide.usage(j,busy,source().channels)+
       (j.passes?revisions(j.root,'root'):'')+
       (j.changes?.length?'<details class="crew-extra" data-open="changes"'+(done?'':' open')+'><summary>要求已更新 '+j.changes.length+' 次</summary>'+
-        j.changes.map(x=>'<p><b>'+esc(x.author)+' · 影响第 '+esc(x.affects.join('、'))+' 项</b><br>'+esc(x.text)+'</p>').join('')+'</details>':'')+
+        j.changes.map(x=>'<p><b>'+esc(x.author)+' · '+(x.affects?.length?'影响第 '+esc(x.affects.join('、'))+' 项':j.mode==='direct'?'更新本次交付':'影响整个项目')+'</b><br>'+esc(x.text)+'</p>').join('')+'</details>':'')+
       (!done&&!ended&&j.root&&j.stage!=='exporting'&&!j.contentPassed?button('change','调整整个项目的要求','note','link',j.root):'')+'</section>'+
       (ended?'':TeamGuide.result(j,fileState(j),busy))+daily.references(j)+
       '<section class="panel crew-evidence">'+checks(j)+manifest(j)+TeamGuide.answers(j)+TeamGuide.people(j)+

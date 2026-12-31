@@ -9,17 +9,33 @@ function refreshTitle(j){
   if(!j.plan?.title||!j.changes?.length)return;
   const list=require('../ui/preflight.js');
   const parts=require('./money-rules.cjs').entries(j).map(e=>e.text);
-  if(!list.travel(j.brief))return;
-  const old=list.facts([j.brief]).people;
-  const count=list.facts(parts).people;
-  if(!count||!old||old===count)return;
-  const title=j.plan.title.replace(/(?<![每各组间限第\d一二两三四五六七八九十])([单双一二两三四五六七八九十\d]{1,5})\s*(个?人)(?=(?:的|同|出|结伴|度假|旅行|旅游|自驾|自由|游|行|攻略|美食|拍照|摄影|城市|上海|北京|打卡|高铁|往返|亲子|周末|路线|团建|漫游|定制|计划|[一二三四五六七八九十\d]+[天日]|[·｜，、\s]|$))/gu,
+  const initial=list.facts([j.brief]);
+  const current=list.facts(parts);
+  const old=initial.people,count=current.people;
+  let title=j.plan.title;
+  if(!list.travel(j.brief)){
+    const event=j.criteria?.event;
+    if(event?.date)for(const date of event.previousDates||[])title=title.replaceAll(date,event.date);
+    if(event?.time)for(const time of event.previousTimes||[])title=title.replaceAll(time,event.time);
+  }else if(initial.days&&current.days&&current.days!==initial.days){
+    title=title.replace(/(?<![第每前后\d一二两三四五六七八九十])(\d+|[一二两三四五六七八九十]+)\s*(天|日游)(?:\s*(\d+|[一二两三四五六七八九十]+)\s*([晚夜]))?/gu,
+      (full,days,unit,nights,u)=>list.number(days)===initial.days?current.days+unit+
+        (nights&&current.nights!=null?current.nights+u:''):full);
+    const calendar=require('./trip-dates.cjs');
+    const first=calendar.windows([j.brief]).trip?.dates,last=calendar.windows(parts).trip?.dates;
+    if(first&&last){
+      const end=first.at(-1).date;
+      title=title.replaceAll(end,last.at(-1).date);
+      if(first[0].date!==end)title=title.replaceAll(first[0].date,last[0].date);
+    }
+  }
+  if(list.travel(j.brief)&&count&&old&&old!==count)title=title.replace(/(?<![每各组间限第\d一二两三四五六七八九十])([单双一二两三四五六七八九十\d]{1,5})\s*(个?人)(?=(?:的|同|出|结伴|度假|旅行|旅游|自驾|自由|游|行|攻略|美食|拍照|摄影|城市|上海|北京|打卡|高铁|往返|亲子|周末|路线|团建|漫游|定制|计划|[一二三四五六七八九十\d]+[天日]|[·｜，、\s]|$))/gu,
     (v,n,unit)=>{
       const before=n==='双'?2:n==='单'?1:list.number(n);
       if(before!==old)return v;
       return (/^\d+$/.test(n)||count>10?count:'零一二三四五六七八九十'[count])+unit;
     });
-  if(title!==j.plan.title)j.currentTitle=title;
+  if(title!==j.plan.title)j.currentTitle=title.slice(0,256);
 }
 
 function affected(units,slot) {
@@ -42,7 +58,7 @@ function changesFor(job,slot=0) {
 function currentPlan(job) {
   const plan=job.plan;
   if(!plan||!job.changes?.length)return plan;
-  return {...plan,goal:'依据最新要求和已通过的各项结果整合。按更新后的交付条件验收。',
+  return {...plan,title:job.currentTitle||plan.title,goal:'依据最新要求和已通过的各项结果整合。按更新后的交付条件验收。',
     units:plan.units.map((u,i)=>{
       const changes=changesFor(job,i+1);
       if(!changes.length)return u;

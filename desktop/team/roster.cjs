@@ -44,6 +44,7 @@ const remedies={
   'channel-limit':'授权轮次已用完，请重新连接并选择轮数。',
   'shift-offline':'聊天已离线或邀请过期，请用新聊天重新接班。',
   'codex-login':'上次未登录，请在 Codex 中使用 ChatGPT 账号登录。',
+  'codex-prepare':'上次建立连接失败，尚未发送任务。可以稍后重试。',
   'opencode-offline':'上次未连通，请先启动并连接 OpenCode。',
   'free-missing':'上次未找到指定免费模型，请稍后重试或改选工具。',
   'quota':'上次额度不足或服务限流，请核对账号额度后再试。'

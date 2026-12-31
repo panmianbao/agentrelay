@@ -128,7 +128,7 @@ function parameters(allocation){
   if(![flash,pro].includes(model)||!validTokens('dsh',allocation.maxTokens)||!efforts.dsh.includes(allocation.effort))throw Error('dsh-version');
   return {model,reasoningEffort:allocation.effort,maxTokens:allocation.maxTokens};
 }
-function rpc(child,{session,cwd,signal,prompt,opened,sent,check,allocation,receipt}){
+function rpc(child,{session,cwd,signal,prompt,opened,sent,beforeSend,check,allocation,receipt}){
   const limits=parameters(allocation);
   return new Promise((resolve,reject)=>{
     let settled=false,content,terminal,awaited=1,closing=false,usage;
@@ -193,6 +193,7 @@ function rpc(child,{session,cwd,signal,prompt,opened,sent,check,allocation,recei
           if(msg.result?.serverInfo?.name!=='deepseek-harness-sdk-runtime')return end('dsh-version');
           if(check)return shutdown();
           opened({session,model:limits.model===pro?'DeepSeek Harness · V4 Pro':'DeepSeek Harness · Flash'});
+          beforeSend?.();
           ask(2,'session/prompt',{sessionId:session,contentBlocks:[{type:'text',text:prompt}]});
           sent?.();
         }else if(awaited===2){
@@ -203,13 +204,13 @@ function rpc(child,{session,cwd,signal,prompt,opened,sent,check,allocation,recei
           if(!content?.trim())return end('dsh-empty');
           shutdown();
         }else if(awaited===4)end();
-      }catch(e){if(e.message==='budget'||e.message==='storage')end(e);else failed();}
+      }catch(e){if(e.unsent||e.message==='budget'||e.message==='storage')end(e);else failed();}
     });
     // Explicit per-session values override Harness's high reasoning default.
     ask(1,'initialize',{cwd,provider:account,...limits,approvalRequests:true});
   });
 }
-async function harnessTurn({folder,prompt,opened,sent,signal,check=false,role='worker',allocation,receipt},launch=spawn){
+async function harnessTurn({folder,prompt,opened,sent,beforeSend,signal,check=false,role='worker',allocation,receipt},launch=spawn){
   const limits=parameters(allocation);
   const {node,file}=await findHarness();
   signal.throwIfAborted();
@@ -236,7 +237,7 @@ async function harnessTurn({folder,prompt,opened,sent,signal,check=false,role='w
     child=launch(node,[file,'--profile','sdk-minimal','--patch',overlay],
       {env,cwd:base,windowsHide:true,stdio:['pipe','pipe','ignore']});
     exit=new Promise(done=>child.once('close',done));
-    const result=await rpc(child,{cwd:base,signal,opened,sent,prompt,check,allocation,receipt,session:'relay-'+randomUUID()});
+    const result=await rpc(child,{cwd:base,signal,opened,sent,beforeSend,prompt,check,allocation,receipt,session:'relay-'+randomUUID()});
     if(check){
       const value=await fs.readFile(join(base,'signed'),'utf8').catch(()=>'');
       if(value!=='yes')throw Error(value==='no'?'dsh-login':'dsh-version');

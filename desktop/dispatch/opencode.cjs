@@ -85,7 +85,7 @@ async function ensureBridge({home,bridge,executable,signal,allowLaunch}){
   throw Error('opencode-offline');
 }
 
-async function runOpenCode({runtime,home,task,call,opened,sent:markSent,signal,round,allowLaunch,executable,check=false,
+async function runOpenCode({runtime,home,task,call,opened,sent:markSent,beforeSend,signal,round,allowLaunch,executable,check=false,
   directions=instructions,prompt='',toolset=tools,role='worker',allocation,
   bridge=join(runtime.root,'desktop','dispatch','bridge.mjs'),prepare=ensureBridge}) {
   await fs.mkdir(home,{recursive:true,mode:0o700});
@@ -96,25 +96,34 @@ async function runOpenCode({runtime,home,task,call,opened,sent:markSent,signal,r
   const manual=allocation?.manualModel||allocation?.manualEffort||allocation?.manualLimit;
   if(manual&&(await read(join(home,'heartbeat.json')))?.tuning!==1)
     throw pause('请重新启动并连接 OpenCode 以启用新设置。没有改用旧模型。');
+  const fence=!check&&!!beforeSend&&(await read(join(home,'heartbeat.json')))?.dispatchGuard===1;
   const run=randomUUID(),dir=join(home,run);
   await fs.mkdir(dir,{mode:0o700});
   const connection=await serveTask(runtime.root,call,signal,toolset);
   const next=join(home,'next.json'),project=join(dir,'opencode.json');
-  let sent=false;
+  let sent=false,allowed=!fence;
   try{
     const model='opencode/'+selected;
     await write(project,{model,small_model:model,share:'disabled',snapshot:false,compaction:{auto:false},
       mcp:{agentrelay:{enabled:false},relayworker:connection.spec},
       permission:{'*':'deny','relayworker_*':'allow'}});
-    await write(join(dir,'job.json'),{run,task:task.id,round,check,role,tools:toolset.map(t=>t.name),until:Date.now()+205000,
+    await write(join(dir,'job.json'),{run,task:task.id,round,check,role,fence,tools:toolset.map(t=>t.name),until:Date.now()+205000,
       modelID:selected,maxOutputTokens:allocation?.maxTokens,exactLimit:!!allocation?.manualLimit,
       variant:allocation?.manualEffort?allocation.effort:undefined,
       prompt:'任务编号 '+task.id+'。下列工具的名字均以 relayworker_ 开头。\n'+directions+'\n'+prompt});
     signal.throwIfAborted();
+    beforeSend?.();
     await write(next,{run});
     const start=Date.now();
     for(;;){
       await delay(450,null,{signal});
+      if(!allowed&&(await read(join(dir,'ready.json')))?.run===run){
+        // The current bridge waits until session setup is complete. Older
+        // clients still receive the check immediately before publication.
+        beforeSend();
+        await write(join(dir,'proceed.json'),{run,until:Date.now()+1500});
+        allowed=true;
+      }
       if(!sent){
         const session=await read(join(dir,'opened.json'));
         if(session?.session){

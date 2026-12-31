@@ -54,6 +54,11 @@ async function run({job:j,request,guard,save,log,progress,invoke,budget=()=>{},s
   };
   if(questions.waiting(j,0))questions.checkpoint(j);
   j.criteria=contract(j);
+  if(j.changes?.length)require('./revisions.cjs').refreshTitle(j);
+  for(const scope of [j.criteria.itinerary,j.criteria.event]){
+    if(scope?.question)questions.ask(j,{text:scope.question,slot:0});
+  }
+  if(questions.waiting(j,0))questions.checkpoint(j);
   const replies=()=>supplements?supplements(j):j.replies.map(({text,answer,slot})=>({question:text,answer,slot}));
   const direct=j.mode==='direct';
   const protectShared=require('./shared-guard.cjs').protectShared(j);

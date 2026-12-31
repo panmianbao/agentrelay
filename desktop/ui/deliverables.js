@@ -10,7 +10,7 @@ const Deliverables=(()=>{
   const quantity=/(?:^|[^\d])([1-9]|1[0-2]|十一|十二|[一二两三四五六七八九十])\s*(?:[份张篇套]|个(?!人|孩子|房间|朋友|同事)|本(?!书店))/g;
   const input=/输入|上传|我有|用过|已发|收到|原文件|附件|提取|读入|读取|查看|参考|原有|原先的|以前的|之前的|现有|已有|分析|根据|基于|按照|导入|来自|所附|我(?:已|刚)?(?:发|提供[的了]|给你)|提供的|给出的|给你的|示例|例子|举例|例如|比如|模板中|总结|解读|比较|核对|检查|审阅|打开|解析|阅读|查阅|从(?![^，。；]{0,14}(?:出发|旅游|旅行|去往|到达|飞往|前往))|把|将|使用|兼容|讲解|介绍|研究|学习|教我|告诉我|解释|如何|怎么|支持/g;
   const instruction=/交付(?:文件|物)?|提供(?![的了])|随附|附上|附(?!件)|给我|给出|另附|另给|另交|再给|再交|额外给|最终交|最后交|只交|仅交|要有|另存(?:为)?|写(?:成|为)?|保存(?:为|到)?|修改为|改成|改为|替换为|换成|导出(?:为)?|生成|整理成|整理为|转(?:换)?[成为]|输出|提交|需要|制作|发我|打印|想要|我要|只要|只需|要一|做(?:成)?|文件名|必交(?:文件)?|指定文件|创建|命名(?:为)?|叫做|更名为/g;
-  const negative=/不必|不需要|不要求|不想要|不应|不用|无需|不要|请勿|切勿|避免|勿|不再|不单独|不另外|不另|不准|不许|(?<!分)别|不(?:生成|交付|输出|导出|提供|做|含|支持)|禁止|取消|去掉|忽略|排除|省去|无需再/g;
+  const negative=/不必|不需要|不要求|不想要|不应|不用|无需|不要|请勿|切勿|避免|勿|不再|不单独|不另外|不另|不准|不许|(?<!分)别|不(?:生成|交付|输出|导出|提供|做|含|支持)|禁止|取消|去掉|撤掉|删掉|移除|忽略|排除|省去|无需再/g;
   const positive=/^(?:请|我|你|再|也|另外|另外再|还有|同时|并且|并|另|单独|额外|另外再给我)?\s*(?:请|要|给|想要|交|来|生成|发|附|做|写|带上|制作|提供|需要|只需)/;
   const connected=/(?:以及|并且|另外|另附|并附|同时|和|与|及|或|加上|再(?:做|附|给|交|写)|[+＋、&])/;
   const sentence=/[，,。！!？?；;\n]/;
@@ -49,7 +49,7 @@ const Deliverables=(()=>{
       stem=stem.replace(/^(?:以及|还有|并附上|和|与|及|再加|加上)(?=.)/,'');
     // An imperative is a prefix, never part of the user's file name.
     for(let i=0;i<5;i++){
-      const rest=stem.replace(/^(?:请帮我|帮我|请分别|分别|请|再给|给出|给我|做成|只要|只交|不需要|不要求|不要|不必|不想要|不单独|勿|避免|还有|别|需要|想要|我要|我有|收到了|收到|已上传|写|做|要|不用|无需|根据|基于|参考|依照|按|读取|导入|上传|原始|提供的|附件|使用|分析|把|将|输入|输出|作为|新的|交付|一份名为|[一两二三四五六七八九十1-9][份张个])(?=.)/,'');
+      const rest=stem.replace(/^(?:请帮我|帮我|请分别|分别|请|再给|给出|给我|做成|只要|只交|不需要|不要求|不要|不必|不想要|取消|去掉|撤掉|删掉|移除|不单独|勿|避免|还有|别|需要|想要|我要|我有|收到了|收到|已上传|写|做|要|不用|无需|根据|基于|参考|依照|按|读取|导入|上传|原始|提供的|附件|使用|分析|把|将|输入|输出|作为|新的|交付|一份名为|[一两二三四五六七八九十1-9][份张个])(?=.)/,'');
       if(rest===stem)break;
       stem=rest;
     }
@@ -94,6 +94,12 @@ const Deliverables=(()=>{
     }
     return found.sort((a,b)=>a.start-b.start);
   }
+  // A postposed refusal describes the whole output only when the noun
+  // is complete. "PPT 第三页不要了" and "不要超过 5 页" are edits.
+  function withdrawn(after){
+    const s=after.replace(/[ \t」』》”"'\x60]/g,'');
+    return /^(?:的?(?:主持稿|主持词|演讲稿|发言稿|讲解稿|汇报稿?|演示文稿|演示稿|说明书|报告|攻略|经费表|预算表|表格|文件|文档|版本?|成品))?(?:的)?(?:这次|目前|暂时|这份|这个|我|现在|先|也|都|就|已经|可以|直接|暂且|请|这回|改成|改为){0,6}(?:不必|不需要|不用|无需|不要|不再需要|不再|不做|不想要|免了|取消|去掉|撤掉|删掉|省去|移除)(?:掉|再|另外|继续|单独|提供|生成|保留|交付?|输出|出|给我?|发我?|做|写|制作|提交|准备|下载|这份|了|啦|吧|即可|就行|就好){0,6}$/.test(s);
+  }
   function classify(t,before,after,inherited,known){
     const output=last(before,instruction),source=last(before,input),exclude=last(before,negative);
     const suffix=after.replace(/^[」』》”"'\x60\s]*/,'');
@@ -101,8 +107,10 @@ const Deliverables=(()=>{
     if(t.ext==='pptx'&&t.mode!=='suffix'&&/^(?:的)?(?:大纲|提纲|文字稿|讲稿|逐字稿|文案|脚本|制作教程|排版建议|设计建议)/.test(suffix))return 'skip';
     const neg=exclude&&(!output||exclude.index>=output.index||
       /^(?:再|还|也|额外|单独|专门|另外|继续|给我|帮我|去|另|新|为我|任何|生成|做|写|提供|输出|导出|交付|制作|附上|保存|发我|\s)*$/.test(before.slice(exclude.index+exclude[0].length,output.index)));
+    if(neg&&/^(?:里|中|内|里的|中的|内的|上的|中间的)|^(?:的)?(?:第?[一二三四五六七八九十\d]+[页列行段章张]|最后[一二两三四五六七八九十\d]*页|封面|封底|附录|副标题|标题|背景|目录|配色|动画|字体|插图|图片|图表|备注|图标|页脚|页眉|原来那一页)/.test(suffix))return 'skip';
     if(neg&&/^(?:文件|文档|表格)?(?:模板|教程|示例)/.test(suffix))return 'skip';
-    if(neg||/^(?:也)?(?:不必|不需要|不要求|不用|无需|不要|取消|去掉)(?:了|交付|提供|生成|做|另给|再做|重复(?:交|发|提交|提供|生成)|$)/.test(suffix))return 'exclude';
+    if(/(?:不要|别|不用|无需|不必)(?:再)?(?:取消|删除|删掉|删|撤掉|去掉|移除)\s*$/u.test(before))return 'output';
+    if(neg||withdrawn(suffix)||/^(?:也)?(?:不必|不需要|不要求|不用|无需|不要|取消|去掉)(?:了|重复(?:交|发|提交|提供|生成)|$)/.test(suffix))return 'exclude';
     // “制作一个介绍社团的网页” names the deliverable. “介绍如何制作网页”
     // requests an explanation. Do not let a noun undo an explicit request.
     const introType=t.ext==='html'||t.mode==='format'&&['docx','pptx','pdf'].includes(t.ext)&&
@@ -222,6 +230,10 @@ const Deliverables=(()=>{
       const refs=!last(current,instruction)&&/^[^。；:：]{0,65}?(?:都|均|全)(?:仅|只)?(?:作为|作|供|是)(?:原始)?(?:参考|输入|素材|来源)/.test(rest)&&
         !/(?:另|再给|请做|只交|但|交付|生成|至于|其中|原有|已有|已提供)/.test(rest.split(/(?:都|均|全)(?:仅|只)?(?:作为|作|供|是)/)[0]);
       t.role=how||refs?'input':classify(t,before,after,carry,known);
+      // “原本要 PPT，现在不要了”。Never carry a refusal across a
+      // sentence break or across a different explicitly named object.
+      if(!how&&!refs&&!after.trim()&&/^(?:，|,)\s*(?:但|不过|可是)?\s*(?:现在|这次|这回|目前|我|暂时)/.test(rest)&&
+         withdrawn(rest.split(/[,，]/)[1]||''))t.role='exclude';
       if(previous?.role==='skip'&&previous.mode==='plain'&&t.term==='文档'&&!sentence.test(gap)&&/的/.test(before))
         t.role=classify(t,text.slice(Math.max(0,t.start-120),t.start).split(sentence).at(-1),after,carry,known);
       if(previous?.term==='文档'&&t.mode==='plain'&&t.ext==='xlsx'&&/^(?:里|中|内)/.test(before)&&!/另外|单独|另附/.test(before))t.role='skip';
@@ -244,7 +256,7 @@ const Deliverables=(()=>{
       }
       if(t.role==='exclude'){
         if(t.name)dropNames.add(t.name);
-        if(follows&&previous.role==='output'&&/^[\s」』》”"'\x60]*(?:全|都|均)?(?:不需要|不用|不要|无需)/.test(after)){
+        if(follows&&previous.role==='output'&&/^[\s」』》”"'\x60]*(?:全|都|均)?(?:不需要|不用|不要|无需|取消|去掉|撤掉|删掉)/.test(after)){
           for(let k=entries.length-1;k>=0;k--){
             const prior=entries[k];drops.add(prior.kind||prior.ext);entries.pop();
             if(!prior.separate)break;
@@ -326,6 +338,6 @@ const Deliverables=(()=>{
     return {names,types:unique(types),counts};
   }
   function outputs(text,sources){return summarize(parse(text,sources).entries);}
-  return {parse,outputs,summarize,unsupported,textOnly,justOne};
+  return {parse,outputs,summarize,unsupported,textOnly,justOne,withdrawn};
 })();
 if(typeof module!=='undefined')module.exports=Deliverables;

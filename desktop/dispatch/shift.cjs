@@ -109,6 +109,14 @@ class Shift{
   }
   flush(){
     if(!this.waiter||this.waiter.destroyed||!this.pending||this.pending.sent)return;
+    const pending=this.pending;
+    try{pending.beforeSend?.();}
+    catch(error){
+      pending.signal.removeEventListener('abort',pending.stop);
+      this.pending=null;
+      pending.reject(error);
+      return;
+    }
     this.idle=0;this.pending.sent=true;this.calls++;
     this.pending.markSent?.();
     const {prompt,role,receipt}=this.pending;
@@ -119,7 +127,7 @@ class Shift{
     if((this.project&&project!==this.project)||(this.tasks.size&&(project||(!this.tasks.has(taskId)&&this.tasks.size>=3))))
       throw Error('shift-scope');
   }
-  send({prompt,role='worker',signal,opened,sent:markSent,project,task}){
+  send({prompt,role='worker',signal,opened,sent:markSent,beforeSend,project,task}){
     signal.throwIfAborted();
     if(!this.ready||this.pending)throw Error('shift-offline');
     this.allows(project,task.id);
@@ -127,7 +135,7 @@ class Shift{
     opened({session:this.id,model:(this.driver==='dsh'?'DeepSeek Harness':'千问办公')+' · 聊天接班'});
     return new Promise((resolve,reject)=>{
       const stop=()=>this.close();
-      this.pending={receipt:randomUUID(),prompt,role,resolve,reject,signal,stop,markSent};
+      this.pending={receipt:randomUUID(),prompt,role,resolve,reject,signal,stop,markSent,beforeSend};
       signal.addEventListener('abort',stop,{once:true});
       this.flush();
     });

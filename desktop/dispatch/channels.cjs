@@ -159,13 +159,18 @@ class Channels{
     signal.throwIfAborted();
     if(opts.fees?.capped&&(entry.shift||driver!=='dsh'||!opts.fees.reserve))
       throw Object.assign(Error('budget'),{pause:'此连接无法核算费用，已在发送前暂停。'});
+    opts.beforeSend?.();
     opts.fees?.reserve?.(prompt);
     signal.throwIfAborted();
     if(!entry.shift){entry.remaining--;this.notify();}
     const {role,opened,task,project}=opts;
     let raw;
-    try{raw=await entry.send({prompt,role,opened,signal,task,project,sent:opts.sent,allocation:opts.allocation,receipt:opts.fees?.receipt});}
+    try{raw=await entry.send({prompt,role,opened,signal,task,project,sent:opts.sent,beforeSend:opts.beforeSend,allocation:opts.allocation,receipt:opts.fees?.receipt});}
     catch(e){
+      if(e.unsent){
+        if(!entry.shift){entry.remaining++;this.notify();}
+        throw e;
+      }
       if(e.message==='budget'||e.message==='storage')throw e;
       if(entry.controller.signal.aborted)throw Error('channel-offline');
       if(!opts.signal.aborted&&['dsh-login','qwen-auth'].includes(e.message))this.disconnect(driver,e.message);

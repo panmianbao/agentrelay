@@ -212,7 +212,13 @@ function load(profile,dir){
           WHEN e.type GLOB 'task.*' THEN json_extract(e.payload,'$.id') END)=m.task_id
       WHERE m.project_id=? AND e.type IN ('task.rework','task.verified','task.delivered','memory.added') ORDER BY e.id`);
     const evidence=id=>changes.all(id).map(r=>({...r,payload:JSON.parse(r.payload)}));
-    return {jobs,prefs,save,problem,completed,evidence,privacy:require('./privacy.cjs').storage(db,versions,matching),supplements:supplementReader(db),workspace:identity.id,local:!!identity.output_local,
+    // Match Journal.revision() using the indexed, committed edits. Read
+    // synchronously at the point of dispatch, not when a client starts up.
+    const newest=db.prepare(`SELECT max(e.id) id FROM team_tasks m JOIN events e
+      ON json_extract(e.payload,'$.task_id')=m.task_id WHERE m.project_id=?
+      AND e.type='memory.added' AND json_extract(e.payload,'$.kind')='change'`);
+    const latestChange=id=>newest.get(id).id??0;
+    return {jobs,prefs,save,problem,completed,evidence,latestChange,privacy:require('./privacy.cjs').storage(db,versions,matching),supplements:supplementReader(db),workspace:identity.id,local:!!identity.output_local,
       close(){if(db.isOpen)db.close();},
       find(folder){return collect(db,candidates(folder));},
       recover(records){
@@ -241,7 +247,7 @@ function summary(j){
     unsent:j.unsent||[],root:j.root.id,review:j.root.review,passes:j.root.passes,question:j.question,questions:groups(j).map(q=>({...q,...require('./editions.cjs').scope(j,q)})),round:j.root.round,
     changes:j.changes||[],drafts:j.drafts?.length||0,reviewer:j.reviewer||j.leader,tools,
     substitutions:j.substitutions,requirements:j.requirements,criteria:j.criteria,checks:j.checks,saved:j.saved,contentPassed:j.root.phase==='verified',
-    canRecheck:!!(j.root.delivery&&j.product&&j.checks?.ok===false&&['failed','paused'].includes(j.stage)&&!j.question&&j.root.id&&(!j.checks.revision||j.checks.revision<11)),
+    canRecheck:!!(j.root.delivery&&j.product&&j.checks?.ok===false&&['failed','paused'].includes(j.stage)&&!j.question&&j.root.id&&(!j.checks.revision||j.checks.revision<12)),
     assignment:j.assignment,settingsOnly:!!j.settingsOnly,ignoredFiles:j.ignoredFiles,canCorrect:!!(j.product&&j.checks&&!j.checks.ok&&['failed','paused'].includes(j.stage)&&!j.question&&require('../ui/requests.js').correctionAllowed(j.changes)),
     feeConflict:require('./fees.cjs').feeConflict(j),duplicateRows:j.duplicateRows,limits:require('./money-rules.cjs').overview(j),
     audit:j.audit?.mode==='parts'?{total:j.audit.count,done:j.audit.done.map(({name,start,end,report})=>({name,start,end,report})),

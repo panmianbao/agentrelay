@@ -59,7 +59,7 @@ async function reasoning(driver,model,signal,a,fetcher){
   if(selected==='off')return false;
   return selected;
 }
-async function runLocal({driver,model,role,toolset=tools,directions=instructions,call,signal,opened,sent,fetcher=fetch,allocation}){
+async function runLocal({driver,model,role,toolset=tools,directions=instructions,call,signal,opened,sent,beforeSend,fetcher=fetch,allocation}){
   if(!Object.hasOwn(servers,driver)||!(await models(driver,fetcher)).includes(model)){
     if(allocation?.manualModel)throw pause('所选本地模型不可用，请重新加载它或在「AI 设置」中更换模型。');
     throw Error('local-unavailable');
@@ -91,6 +91,7 @@ async function runLocal({driver,model,role,toolset=tools,directions=instructions
   }
   opened({session:'local-'+randomUUID(),model});
   signal.throwIfAborted();
+  beforeSend?.();
   sent?.();
   let answer;
   try{

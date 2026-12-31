@@ -140,7 +140,7 @@ class Team extends EventEmitter{
     if(root.status!=='verified'||root.team?.id!==job.id||root.team.slot!==0||root.created_at!==job.root.created||
       root.result?.summary!==job.product.summary||ctx!==this.ctx)throw Error('请先核对项目总记录。');
     // Earlier verified projects retain their original criteria when saving a copy.
-    if(job.criteria && !checkProduct(job,job.product,{legacy:!job.checks?.revision||job.checks.revision<4,saved:job.checks?.revision<11}).ok)throw Error('内容已发生变化，请先核对项目记录。');
+    if(job.criteria && !checkProduct(job,job.product,{legacy:!job.checks?.revision||job.checks.revision<4,saved:job.checks?.revision<12}).ok)throw Error('内容已发生变化，请先核对项目记录。');
     const updated=job.updated;
     const check=()=>{if(this.ctx!==ctx||job.updated!==updated||ctx.jobs.get(job.id)!==job)throw Error(messages.changed);};
     await require('./office.cjs').prepare(job,check,()=>{},this.renderPdf);
@@ -404,6 +404,17 @@ class Team extends EventEmitter{
     job.turns.push(turn);
     let live=true;
     const valid=()=>{guard();if(!live||signal.aborted)throw Error('timeout');};
+    const basis=job.revision||0;
+    // This check must be synchronous. A process can spend seconds logging
+    // in after a role was prepared. Only a confirmed unsent turn is free.
+    const beforeSend=()=>{
+      valid();
+      if(!job.root.id||turn.sentAt)return;
+      let current;
+      try{current=run.ctx.latestChange(job.id);}
+      catch{throw Object.assign(Error('storage'),{unsent:true});}
+      if(current!==basis)throw Object.assign(Error('changed'),{unsent:true});
+    };
     const sent=()=>{
       if(!live||turn.end||turn.sentAt)return;
       turn.sentAt=now();
@@ -423,8 +434,9 @@ class Team extends EventEmitter{
       const fees=meter(job,turn,{mode,save,guard:valid});
       save();
       const suite=tools(valid);
+      beforeSend();
       await this.drivers[driver]({driver,stamp:run.stamps[driver],project:job.id,model:policy.model||job.models[driver],role,task:task||{id:'task-'+job.id.slice(5,13)},
-        signal,opened,sent,allowLaunch:!run.queued,round,home:p.home,runtime:p.runtime,folder:join(this.profile,'isolated'),
+        signal,opened,sent,beforeSend,allowLaunch:!run.queued,round,home:p.home,runtime:p.runtime,folder:join(this.profile,'isolated'),
         executable:driver==='opencode'?p.executable:undefined,effort:policy.effort,allocation:policy,fees,...suite});
       valid();
       const result=suite.result?.();
@@ -434,6 +446,14 @@ class Team extends EventEmitter{
     }catch(e){
       if(!turn.end){
         turn.state='failed';
+        if(e.unsent&&!turn.sentAt){
+          turn.localStop=true;
+          if(turn.fee?.used==null)delete turn.fee;
+          if(e.message==='changed'){
+            turn.state='interrupted';turn.superseded=true;
+            job.events.push({ts:now(),slot,text:'要求已经更新，已撤回未发送的旧请求，不计入已用轮次。'});
+          }
+        }
         if(Object.hasOwn(messages,e.message)||['model-choice','budget'].includes(e.message))turn.code=e.message;
         if(!turn.sentAt&&['model-choice','budget','local-length','local-unavailable','channel-limit','channel-offline','turn-size','codex-login','codex-missing',
           'opencode-missing','opencode-running','free-missing','dsh-login','dsh-version','shift-scope','shift-offline'].includes(e.message))

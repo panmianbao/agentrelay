@@ -63,6 +63,16 @@ async function handle(client,dir,job) {
   if(!s.data||s.data.title!==title||resolve(s.data.directory).toLowerCase()!==resolve(dir).toLowerCase())return end('opencode-turn');
   const path={id:s.data.id};
   if(!active(job,dir))return end('cancelled');
+  if(job.fence){
+    save(join(dir,'ready.json'),{run:job.run});
+    let permit;
+    while(active(job,dir)){
+      permit=read(join(dir,'proceed.json'));
+      if(permit?.run===job.run)break;
+      await wait(60);
+    }
+    if(!active(job,dir)||permit?.run!==job.run||!(permit.until>Date.now()))return end('cancelled');
+  }
   const result=client.session.prompt({query,path,body:{model,...(job.variant?{variant:job.variant}:{}),parts:[{type:'text',text:job.prompt}]}}).then(r=>({code:
     r.error||!r.data||r.data.info?.error?problem(r.error||r.data?.info?.error):'ok'})).catch(e=>({code:problem(e)}));
   save(join(dir,'opened.json'),{session:path.id,model:id,submitted:true});
@@ -81,7 +91,7 @@ function host(client,directory){
   async function tick(){
     try{
       if(!fs.existsSync(home))return;
-      save(join(home,'heartbeat.json'),{version:2,at:Date.now(),pid:process.pid,tuning:1});
+      save(join(home,'heartbeat.json'),{version:2,at:Date.now(),pid:process.pid,tuning:1,dispatchGuard:1});
       const lookup=read(join(home,'list-request.json'));
       if(lookup?.id!==queryId&&/^[a-f0-9-]{36}$/.test(lookup?.id)&&lookup.pid===process.pid&&lookup.until>Date.now()&&lookup.until<=Date.now()+15000){
         queryId=lookup.id;
