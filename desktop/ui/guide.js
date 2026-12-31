@@ -182,7 +182,7 @@ const TeamGuide=(()=>{
         return '<button class="team-home project-row" data-act="team-open" data-value="'+esc(j.id)+'">'+
           '<span class="project-symbol '+current+'">'+icon(['waiting','answer'].includes(current)?'alert':current==='done'?'done':'activity',21)+'</span>'+
           '<span><b>'+esc(j.title)+'</b><small>'+esc(info)+'</small></span>'+
-          '<span class="project-owner">'+badge(j)+'<small>'+esc(name(j.leader))+' · '+(j.mode==='direct'?'直接做':j.steps.length?n+'/'+j.steps.length+' 项通过':j.stage==='queued'?'排队中':'准备分工')+'</small></span>'+
+          '<span class="project-owner">'+badge(j)+'<small>'+esc(name(j.leader))+' · '+(j.mode==='direct'?'直接做':j.steps.length?'分工通过 '+n+'/'+j.steps.length:j.stage==='queued'?'排队中':'准备分工')+'</small></span>'+
           '<span class="project-action">'+action+icon('right',16)+'</span></button>';
       }).join(''):'<div class="project-empty">'+icon('branch',23)+'<span>'+
         (projects.length?'暂无“'+caption[current]+'”的项目。':'写下第一个需求后，进度和最终文件会出现在这里。')+'</span></div>')+'</section>';
@@ -239,7 +239,7 @@ const TeamGuide=(()=>{
     if(!label)return button('team-viewFile',file,'files','slim review-file',index);
     const state=check?.files?.find(r=>r.name===file)?.status;
     const warning=state&&state!=='intact';
-    const status=({intact:'已核对',missing:'文件缺失',changed:'已改过，请先比较',damaged:'损坏或无法读取',unsafe:'路径待检查'})[state]||'已保存';
+    const status=({intact:'与原稿一致',missing:'文件缺失',changed:'已改过，请先比较',damaged:'损坏或无法读取',unsafe:'路径待检查'})[state]||'已保存';
     return '<div class="office-handoff'+(warning?' warn':'')+'">'+
       button('team-viewFile',file,'files','slim review-file',index)+
       '<small>'+status+'</small>'+button('team-launchOffice','打开 '+label,'','slim',index,!!warning||busy)+'</div>';
@@ -258,11 +258,12 @@ const TeamGuide=(()=>{
       const text=b?.totalLine?[b.totalLine,b.warning,(b.cells?.length?'修改 '+b.cells.slice(0,3).join('、')+'，合计 '+b.totalCell:'')].filter(Boolean).join('　'):
         b?.why||'手改内容未重新验收，请与原稿对照。';
       return '<div class="todo-change">'+link('team-viewChanged','对照 '+f.name,subset(f))+'<span>'+esc(text)+'</span>'+
-        (related.length?'<div><small>需同步核对验收原稿　</small>'+related.map(d=>{
+        (related.length?'<div><small>需同步核对验收原稿　以下是可能相关的位置，其他文件未自动修改。</small><br>'+related.map(d=>{
           const ix=subset(d);if(ix<0)return '';
           const spot=d.lines?.length?' 第 '+d.lines.join('、')+' 行':'';
-          return d.pages?.length?d.pages.map((page,k)=>link('team-viewSource',(k?'':d.name+' ')+'第 '+page+' 页',ix+':'+page)).join(' '):link('team-viewFile',d.name+spot,ix);
-        }).join('　')+'</div>':'')+'</div>';
+          const links=d.pages?.length?d.pages.map((page,k)=>link('team-viewSource',(k?'':d.name+' ')+'第 '+page+' 页',ix+':'+page)).join(' '):link('team-viewFile',d.name+spot,ix);
+          return links+(d.more?'（仅列部分位置，请检查全文）':'');
+        }).join('<br>')+'</div>':'')+'</div>';
     }).join('');
     return '<div class="result-todo'+(other.length||changed.length?' warn':'')+'"><b>已交付 '+names.length+' 份 · '+esc(unconfirmed)+'</b>'+
       '<small>'+esc(reviewed(j))+'</small>'+

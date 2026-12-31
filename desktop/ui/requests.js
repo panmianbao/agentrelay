@@ -221,7 +221,7 @@ const DeliveryIntent=(()=>{
     const parsed=parser.parse(text,inputs);
     const next=parser.summarize(parsed.entries);
     const changed=next.types.length||next.names.length||parsed.entries.some(t=>t.kind);
-    const onlyText=/(?:只要|只交|只保留|只需|仅需|仅要)(?:给我|一段)?(?:正文|文字)(?:即可|就好|就行|了)?(?:[。！!，,；;\n]|$)/.test(text);
+    const onlyText=parser.textOnly(text)||/(?:只要|只交|只保留|只需|仅需|仅要)(?:给我|一段)?(?:正文|文字)(?:即可|就好|就行|了)?(?:[。！!，,；;\n]|$)/.test(text);
     const target=/(文档|预算表|表格|Word|Excel|PDF|CSV|PPTX?|PowerPoint|幻灯片|演示文稿|演示稿)\s*(?:文件|格式)?\s*(?:都|请)?(?:改为|改成|替换为|换成)/i.exec(text);
     const replace=onlyText||!!(changed&&!target&&/(?:^|[\n。！!，,；;])\s*(?:请|现在|最后|最终|交付物|文件|格式|文件名|交付要求|需求|全部|都|统一|直接|请把交付物)*(?:改为|改成|替换为|换成|只交|只要|改交|只需|仅需|指定文件|改名|更名)/.test(text));
     const {drops,dropNames}=parsed;
@@ -265,6 +265,18 @@ const DeliveryIntent=(()=>{
     const count=['xlsx','csv','tsv','json'].reduce((n,k)=>n+(auto.types.includes(k)?(auto.counts[k]||1):0),0);
     return count>1&&/预算|经费|报价|费用|支出|成本/.test(text)&&!/(?:名单|报名|花名册|人员表|座位|分组表)/.test(text);
   }
-  return {office,substitutions,outputs,items,revise,list,adjusted,inferred,pageTarget,choices,toggle,quickFormats,selected,additions,rounds,roundWarning,spending,feeGuard,overlaps,groupKey,moneyModes,askBudget};
+  // Apply user edits in order. Permission to browse for source material
+  // does not waive the offline requirement for the delivered webpage.
+  function webRules(request){
+    let offline=false,single=false;
+    for(const part of request.normalize('NFKC').replace(/[ \t]/g,'').split(/[,。;!?\n]/)){
+      if(/(?:取消|不用|无需|不再|不必|不需要|不要求|不要)(?:再)?(?:保留|支持|强制|必须|能|限制为)?(?:离线|断网可用|断网运行)|改为联网运行/.test(part))offline=false;
+      else if(/离线|(?:无需|不必|不用|不依赖)联网|(?:断网|没有网络|没网|不联网|无网络|无网)(?:时|后|状态下)?(?:也|都|仍然|仍)?(?:能|可|要|照样|一样|正常|直接)|单文件网页/.test(part))offline=true;
+      if(/(?:不要|不用|无需|取消|不必|不是|不要求|不需要).{0,6}单文件|改为多文件|改成多文件/.test(part))single=false;
+      else if(parser.justOne.test(part)||/(?:HTML|网页|游戏|\.html).{0,9}单文件|单文件.{0,20}(?:HTML|网页|游戏|\.html)|(?:只交|只给|只要)(?:一|1)(?:个|份).{0,32}\.html|(?:全部|所有东西|所有内容|脚本和样式).{0,10}(?:放在|放进|内嵌在|写在|写进|合并到)[一1]个(?:HTML)?文件/i.test(part))single=true;
+    }
+    return {offline,single};
+  }
+  return {office,substitutions,outputs,items,revise,list,adjusted,inferred,pageTarget,choices,toggle,quickFormats,selected,additions,rounds,roundWarning,spending,feeGuard,overlaps,groupKey,moneyModes,askBudget,webRules};
 })();
 if(typeof module!=='undefined')module.exports=DeliveryIntent;

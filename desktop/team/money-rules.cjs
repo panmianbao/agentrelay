@@ -83,12 +83,16 @@ function entries(j){
   }
   return out;
 }
-function rules(job){
+// Only carry a subject across a directly adjacent money adjustment.
+// "住宿上限 500 元再加 100" belongs to accommodation, not to the team.
+const adjustment=/^(?:元|块钱?|圆)?(?:现(?:在)?|后(?:来)?|已|又|再|直接|然后|并|最终|最后|现已)*(?:(?:增(?:加)?|加|追加|提高|提升|上调|下调|调低|调高|降(?:低)?|减(?:少)?|削减|调整?|改|修改|变更|更正|替换|涨|跌)(?:到|至|为|成)|(?:追加|增加|增补|新增|再加|再增|多加|加上|补充|提高|调高|上调|加|降低|减少|减去|削减|下调|调低|扣除|减)(?:了|约|共|额外|:|=)*)$/;
+function rules(job,{historical=false}={}){
   const parts={},soft={},unresolved={},records=[];
   // Replay only the immutable user inputs. No previous calculated balance is fed back.
   const personal=new Set();
   for(const {text,source} of entries(job)){
     const clauses=normal(String(text||'').replace(/((?:[一二三四五六七八九十两\d]+个?人|全家|全队|全程|大家)\s*(?:总共|共计|合计|一共|总计))(?=\s*\d+(?:\.\d+)?(?:万|千)?元)/g,'$1总预算').replace(/[\r\n]+/g,'。')).split(/[，,；;。！？!?\n]/);
+    let anchor;
     for(let n=0;n<clauses.length;n++){
       const clause=clauses[n];let last=0;
       for(const match of clause.matchAll(patterns)){
@@ -99,19 +103,31 @@ function rules(job){
            /^\d{4}$/.test(raw)&&/^[-/.]\d{1,2}[-/.]\d{1,2}/.test(right)){
           last=end;continue;
         }
-        if(!/^\d/.test(raw)&&!/^(?:元|块|以内|以下|左右|封顶|$)/.test(right))continue;
-        const scope=left.split(/(?:其中|另外|另有|并且)/).at(-1),suffix=right.match(/^(?:元|块)?(?:以内|之内|以下|封顶|左右|上下|为上限)?/)?.[0]||'';
-        const qualified=scope+raw+suffix;
+        if(!/^\d/.test(raw)&&!/^(?:元|块|以内|以下|左右|封顶|$)/.test(right)&&
+          (historical||!adjustment.test(right.split(patterns,1)[0])))continue;
+        const linked=!historical&&anchor&&adjustment.test(left)&&(
+          n===anchor.n&&last===anchor.end||
+          n===anchor.n+1&&!last&&/^(?:元|块)?$/.test(clauses[anchor.n].slice(anchor.end)));
+        const prior=linked?anchor:null;
         last=end;
+        // An adjacent correction to a service fee, payment or unit price
+        // cannot refer back to an earlier project-wide hard limit.
+        if(!historical)anchor={n,end,excluded:true};
+        if(prior?.excluded)continue;
+        const scope=prior?labelFor(prior.name)+left.replace(/^(?:元|块钱?|圆)/,''):left.split(/(?:其中|另外|另有|并且)/).at(-1);
+        const suffix=right.match(/^(?:元|块)?(?:以内|之内|以下|封顶|左右|上下|为上限)?/)?.[0]||'';
+        const qualified=scope+raw+suffix;
         if(/已付|实付|已缴|已支付|已花|已支出|已用|待付|尚欠|未付|剩余|余额|已开销|计划开销|计划支出|计划花费|预计开销|预计支出|实际花费|实际支出/.test(scope)&&!/(?:全队|整体|总预算|预算上限)/.test(scope))continue;
+        if(!historical&&/(?:房价|每间|每晚|每房|每床|单价|票价|每张|每件|每瓶|每公里)/.test(scope)&&
+            !/(?:总预算|预算总额|总费用|总额|总经费)/.test(scope))continue;
         if(model.test(scope)||/(?:能否|能不能|是否(?:可以|允许))/.test(scope))continue;
-        const name=subject(scope),cat=name!=='总额';
+        const name=prior?.name||subject(scope),cat=name!=='总额';
         const prev=parts[name]||soft[name],unresolvedBefore=unresolved[name];
-        const explicit=replaceAmount.test(scope);
+        const explicit=replaceAmount.test(scope)||!historical&&(!!prior||cost.test(scope))&&/(?:调整到|(?:涨|跌)(?:到|至))$/.test(scope);
         const action=scope.replace(/(?:美元|港币|欧元|美金|日元|英镑|USD|JPY|EUR|GBP|HKD|[$€£])$/i,'');
         const verb=explicit?null:deltaRe.exec(action)?.[1];
         const standalone=!!verb&&(!/^[+−-]$/.test(verb)||pos===scope.length&&!!prev)&&/^(?:请|再|另外|额外|还|要|继续|帮我|把|再帮我|现在|共|多)*(?:追加|增加|增补|新增|再加|再增|多加|加上|提高|调高|上调|加|降低|减少|减去|削减|下调|调低|扣除|减|[+−-])(?:了|约|共|:|=)*$/.test(action);
-        if((verb||explicit)&&uncertainAction.test(scope))continue;
+        if((verb||explicit)&&(uncertainAction.test(scope)||prior?.uncertain))continue;
         if(/^(?:元|块)?(?:的)?(?:预算表格|预算表|个字|款式|份文件)/.test(right))continue;
         const replace=explicit&&!/约|尝试/.test(scope);
         const bare=(standalone||explicit&&/^(?:请|再|直接)?(?:改为|改到|改成|调整为|调整到|改至|增加到|增至|减少到|减至)$/.test(scope))&&
@@ -146,6 +162,7 @@ function rules(job){
           }
         }else if(prev&&replace&&value!==null)row.previous=prev.value;
         records.push(row);
+        anchor={n,end,name,uncertain:uncertainAction.test(scope)};
         if(row.reason||row.value===null){
           if(row.reason||hard||!cat)unresolved[name]=row;
         }else if(hard){

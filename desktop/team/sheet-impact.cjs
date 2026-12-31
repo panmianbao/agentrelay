@@ -41,33 +41,61 @@ function formulas(before,after){
 }
 const decimal=n=>String(n/100);
 const csv=grid=>grid.map(row=>row.map(v=>/[",\n\r]/.test(v)?'"'+v.replaceAll('"','""')+'"':v).join(',')).join('\n');
-function locations(job,old,rows){
+function locations(job,old,rows,limit,reserve){
+  const {daily,hotel}=require('./trip-costs.cjs');
   const targets=new Set([old,...rows.map(r=>r.was)]);
-  // Match CNY amounts with context, not unrelated participant or time counts.
+  const changed=rows.filter(r=>r.item);
+  const room=changed.some(r=>hotel.test(r.item));
+  const names=new Set(changed.map(r=>r.item));
+  const units=new Set(changed.map(r=>r.unit));
+  const moneyRules=require('./money-rules.cjs');
+  const {people}=require('../ui/preflight.js').facts(moneyRules.entries(job).map(e=>e.text));
+  const balance=Number.isSafeInteger(limit)?Math.abs(limit-old):null;
+  const averages=people>0?new Set([1,10,100].map(q=>Math.round(old/(q*people))*q)):new Set();
+  const planned=Number.isSafeInteger(reserve)?old-reserve:null;
+  const matches=value=>{
+    const line=String(value).normalize('NFKC').replace(/\*\*|__/g,'');
+    const parts=daily(line)?.parts;
+    const changedPart=parts?.find(p=>names.has(p.name)||room&&hotel.test(p.name));
+    if(changedPart)return Math.max(0,line.indexOf(changedPart.name));
+    const label=room&&/房价|房费|住宿|酒店|间夜|每间|每晚/.test(line)||
+      changed.some(r=>line.includes(r.item));
+    for(const m of line.matchAll(/(?:¥\s*)?[+-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d\d?)?\s*元?/g)){
+      const amount=fen(m[0]);
+      if(amount===null)continue;
+      const before=line.slice(Math.max(0,m.index-20),m.index);
+      const expressed=/[¥元]/.test(m[0]);
+      const standalone=line.trim()===m[0].trim()||/^\s*\|/.test(line);
+      if(targets.has(amount)&&(expressed||standalone||/(?:金额|总计|合计|预算|总费用)\s*[:=]?\s*$/.test(before))||
+         label&&units.has(amount)&&(expressed||standalone)||
+         averages.has(amount)&&/(?:人均|每人|均摊)[^，,。;；|]{0,10}$/.test(before)||
+         balance===Math.abs(amount)&&/(?:余额|结余|剩余|还剩|余款|超支|超预算|超出预算|缺口|预算余)[^，,。;；|]{0,8}$/.test(before)||
+         planned===amount&&/计划(?:开销|支出|花费)[^，,。;；|]{0,10}$/.test(before))return m.index;
+    }
+    return -1;
+  };
   return job.product.files.filter(x=>/\.(docx|pptx|pdf|md|txt)$/i.test(x.name)).map(f=>{
-    const hits=[];
-    let pages=[];
+    const hits=[],pages=[];
+    let more=false;
     if(/\.pptx$/i.test(f.name)){
       try{
-        pages=require('./powerpoint.cjs').layout(f.text).flatMap((p,i)=>{
-          const cells=[p.title,...p.blocks.flatMap(b=>b.type==='table'?b.rows.flat():[b.value])];
-          const found=cells.some(value=>[...String(value).normalize('NFKC').matchAll(/(?:¥\s*)?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d\d?)?\s*元?/g)]
-            .some(m=>targets.has(fen(m[0]))&&(/[¥元]/.test(m[0])||String(value).trim()===m[0].trim()||/金额|合计|预算/.test(value))));
-          return found?[i+1]:[];
-        }).slice(0,6);
+        for(const [i,p] of require('./powerpoint.cjs').layout(f.text).entries()){
+          const cells=[p.title,...p.blocks.flatMap(b=>b.type==='table'?b.rows.map(r=>'|'+r.join('|')+'|'):
+            [b.label?b.label+'：'+b.value:b.value])];
+          if(!cells.some(value=>matches(value)>=0))continue;
+          if(pages.length===16){more=true;break;}
+          pages.push(i+1);
+        }
       }catch{/* Older layouts may have no exact page reference. */}
     }
     for(const [i,line] of f.text.split(/\r?\n/).entries()){
-      const normal=line.normalize('NFKC');
-      for(const m of normal.matchAll(/(?:¥\s*)?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d\d?)?\s*元?/g)){
-        if(!targets.has(fen(m[0]))||!(/[¥元]/.test(m[0])||/金额|总计|合计|预算|总费用/.test(normal)))continue;
-        const start=Math.max(0,m.index-28);
-        hits.push({line:i+1,text:(start?'…':'')+line.slice(start,m.index+42).trim()+(line.length>m.index+42?'…':'')});
-        break;
-      }
-      if(hits.length===4)break;
+      const at=matches(line);
+      if(at<0)continue;
+      if(hits.length===16){more=true;break;}
+      const start=Math.max(0,at-28);
+      hits.push({line:i+1,text:(start?'…':'')+line.slice(start,at+42).trim()+(line.length>at+42?'…':'')});
     }
-    return {name:f.name,hits,...(pages.length?{pages}:{})};
+    return {name:f.name,hits,...(pages.length?{pages}:{}),...(more?{more}:{})};
   });
 }
 function analyze(job,file,other,report,hasChanges){
@@ -84,6 +112,8 @@ function analyze(job,file,other,report,hasChanges){
     other.sourceRows.some((v,i)=>v!==i+1)||other.fields.some((v,i)=>v!==i)||headers.some((h,i)=>h!==values[0][i]))
     return manual('表头或行列位置已变，无法确认每项对应关系。');
   const changes=[],output=[headers];
+  const itemColumn=headers.findIndex(h=>/^(?:项目|类别|费用项目|科目|名称|开支|费用项|支出项目)$/.test(h.trim()));
+  const reserve=rows.filter(r=>/^(?:预备金|备用金|应急金|机动金)$/.test(r[itemColumn]?.trim()));
   let total=0;
   for(const [i,original] of rows.entries()){
     const row=values[i+1],next=[...original];
@@ -98,7 +128,7 @@ function analyze(job,file,other,report,hasChanges){
     if(Number(original[q])!==Number(row[q])||fen(original[u])!==fen(row[u])){
       const cell=column(a)+(i+2),cached=fen(row[a]);
       const edited=[...(Number(original[q])!==Number(row[q])?[column(q)+(i+2)]:[]),...(fen(original[u])!==fen(row[u])?[column(u)+(i+2)]:[])];
-      changes.push({cell,edited,was,now,delta:now-was,cached,
+      changes.push({cell,edited,was,now,delta:now-was,cached,item:original[itemColumn]?.trim(),unit:fen(original[u]),
         line:cell+'　'+row[q]+' × '+row[u]+' 元，行金额 '+money(was)+' → '+money(now)+'（'+signed(now-was)+'）'+(cached!==now?'，文件显示值还没同步':'')});
     }else if(fen(row[a])!==now&&row[a]!=='（公式未计算）'){
       return manual('还有其他行金额与数量、单价不一致，请手动核对。');
@@ -106,10 +136,12 @@ function analyze(job,file,other,report,hasChanges){
     output.push(next);
   }
   if(!changes.length)return manual('没有明确的数量或单价变化，未另算总额。');
-  const cap=require('./money-rules.cjs').rules(job).total,delta=total-sum;
+  const rules=require('./money-rules.cjs').rules(job),delta=total-sum;
+  const cap=rules.unknown.some(r=>r.name==='总额')?null:rules.total;
   const many=job.product.files.filter(x=>/\.(xlsx|csv|tsv|json)$/i.test(x.name)).length>1;
   const warning=many?'仅复算这一张表。请自行核对其他表与项目总额。':cap&&total>cap.value?'超过'+(cap.hard?'上限':'目标')+' '+money(total-cap.value)+'，请核对。':'';
-  const text=csv(output),result={sum,total,delta,warning,documents:locations(job,sum,changes),
+  const documents=locations(job,sum,changes,many?undefined:cap?.value,reserve.length===1?fen(reserve[0][a]):null);
+  const text=csv(output),result={sum,total,delta,warning,documents,
     totalLine:'本表合计 '+money(sum)+' → '+money(total)+'（'+signed(delta)+'）'+(fen(values[t+1][a])!==total?'，文件显示值还没同步':''),
     cells:changes.slice(0,16).map(c=>c.edited.join('、')+' → '+c.cell),totalCell:column(a)+(t+2),
     lines:changes.slice(0,16).map(c=>c.line),count:changes.length};

@@ -49,10 +49,11 @@ function fileReader({pick,modal,epoch,save,refreshFiles,showingBudget}){
       (impact.totalLine?'<p><strong>'+esc(impact.totalLine)+'</strong></p>'+impact.lines.map(s=>'<p>'+esc(s)+'</p>').join('')+
         (impact.count>impact.lines.length?'<p>仅列前 '+impact.lines.length+' 行，合计已计入全部明细。</p>':''):'')+
       (impact.warning?'<p class="caution">'+esc(impact.warning)+'</p>':'')+
-      (impact.documents.length?'<p>请对照以下验收原稿检查金额、单价和人均费用。手改的文件请另行核对。</p>':'')+
+      (impact.documents.length?'<p>以下是验收原稿中可能相关的位置。请核对单价、每天的小计、人均和余额，手改的文件请另行核对。其他文件未自动修改。</p>':'')+
       impact.documents.map(doc=>'<div class="impact-excerpt"><strong>'+esc(doc.name)+'</strong>'+
         (doc.pages?.length?'<p>验收原稿第 '+esc(doc.pages.join('、'))+' 页</p>':'')+
-        (doc.hits.length?doc.hits.map(x=>'<p>原稿第 '+x.line+' 行　'+esc(x.text)+'</p>').join(''):'<p>没有可靠定位到旧金额。请检查摘要、分项和合计。</p>')+'</div>').join('')+
+        (doc.hits.length?doc.hits.map(x=>'<p>原稿第 '+x.line+' 行　'+esc(x.text)+'</p>').join(''):'<p>没有可靠定位到旧金额。请检查摘要、分项和合计。</p>')+
+        (doc.more?'<p>每份原稿最多列 16 行和 16 页，请同时检查剩余内容。</p>':'')+'</div>').join('')+
       (impact.digest?'<p><strong>新表使用系统原稿样式。</strong>只带入你改过的数量、单价，不保留手改的字体、颜色、列宽或批注。备注里写的数字不会自动更新，请核对。原文件和手改稿都保留，不改文稿，不调用 AI。</p>'+
         '<div id="calc-action" data-digest="'+esc(impact.digest)+'">'+button('team-viewCalc','另存复算草稿','archive','slim')+'</div>':'')+
       '<small>如需 AI 重写文稿，可另建一版。开始前请核对接收人、轮数和费用上限。</small></section>';

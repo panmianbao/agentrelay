@@ -99,7 +99,7 @@ function verify(job,files,tables,finance,check,note){
       else check('各份住宿晚数一致',false,'住宿晚数互相矛盾，'+all.map(a=>a.name+' 写了 '+a.n+' 晚').join('，')+'。请核对入住、退房和概览');
     }
     verifyFigures([...records.keys()],request,finance,expected,
-      books.length>1||!!mode&&mode!=='joint'||rules.unknown.some(v=>v.name==='总额'),check,note);
+      books.length>1||!!mode&&mode!=='joint'||rules.unknown.some(v=>v.name==='总额'),check,note,one?books[0]:null);
   }
   const compare=(found,f)=>{
     for(const [key,label,unit] of [['people','全队人数','人'],['days','全程天数','天'],['nights','住宿晚数','晚'],['budgets','全队总预算','元']]){

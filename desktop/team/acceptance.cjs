@@ -57,9 +57,9 @@ function natural(text,inputs){
   for(const match of text.matchAll(/(?:验收数字|核对数字|核对算式)\s*[:：]\s*([^，。；;\n]{1,160})/g))
     numbers.push(rule(match[1]));
   // File names (including “交付文件”) are parsed once for preview and checking.
-  return {names:unique(names),types:unique(types),counts:more.counts,columns:columns?split(columns[1]):[],numbers,
-    offline:/(?:离线|(?:无需|不必|不用|不依赖)联网|(?:断网|没有网络|没网|不联网|无网络|无网)(?:时|后|状态下)?(?:也|都|仍然|仍)?(?:能|可|要|照样|一样|正常|直接)|单文件网页)/.test(text)};
+  return {names:unique(names),types:unique(types),counts:more.counts,columns:columns?split(columns[1]):[],numbers};
 }
+const userRequest=job=>require('./money-rules.cjs').entries(job).map(x=>x.text).join('\n').normalize('NFKC').replace(/[ \t]/g,'');
 function seats(text){
   const chars=text.normalize('NFKC');
   const match=[...chars.matchAll(/(?:改为|改成|调整为|更正为|最终(?:共|按|需要)?|(?:总座数|总席数|总(?:座位|席位)数?|座位总数|席位总数)(?:应为|为|是|共计)?|共需|合计|总共|共计|准备)\s*[:：]?\s*(\d{1,6})\s*(?:个)?(?:席位|座位|席)/g)].at(-1);
@@ -102,7 +102,8 @@ function contract(job,{allowUnsupported=false}={}){
   for(const change of job.changes||[])update(change);
   if(conflicts.length)throw Object.assign(Error('format'),{pause:'更改要求中包含暂不支持的 '+unique(conflicts.map(c=>c.label)).join('、')+'。请明确改用 .docx、.xlsx 或 .pptx 等支持的格式。'});
   const extra=require('./file-rules.cjs').contract(job,explicit,names,types,columns);
-  return {names,types,...extra,...(Object.keys(counts).length?{counts}:{}),columns,numbers:[...indexed.values()],offline:auto.offline,...(unsupported.length?{unsupported}:{})};
+  const {offline}=DeliveryIntent.webRules(userRequest(job));
+  return {names,types,...extra,...(Object.keys(counts).length?{counts}:{}),columns,numbers:[...indexed.values()],offline,...(unsupported.length?{unsupported}:{})};
 }
 
 const {table}=require('./table.cjs');
@@ -147,9 +148,8 @@ function checkProduct(job,product=job.product,{legacy=false,saved=false}={}){
     const label=formats[type]||type.toUpperCase()+' 文件';
     check(label+(n>1?' × '+n:''),found>=n,n>1?'需要 '+n+' 份'+label+'，只收到 '+found+' 份':'缺少'+label+'（.'+type+'）');
   }
-  const request=legacy||saved?'':require('./money-rules.cjs').entries(job).map(x=>x.text).join('\n').normalize('NFKC').replace(/[ \t]/g,'');
-  const single=/(?:HTML|网页|游戏|\.html).{0,9}单文件|单文件.{0,20}(?:HTML|网页|游戏|\.html)|(?:只交|只给|只要)(?:一|1)(?:个|份).{0,32}\.html/i.test(request)&&
-    !/(?:不要|不用|无需|取消|不必|不是|不要求).{0,6}单文件|改为多文件/.test(request)&&(spec.types.includes('html')||spec.names.some(n=>/\.html$/i.test(n)));
+  const request=legacy||saved?'':userRequest(job);
+  const single=DeliveryIntent.webRules(request).single&&(spec.types.includes('html')||spec.names.some(n=>/\.html$/i.test(n)));
   if(single)check('HTML 单文件交付',files.filter(f=>/\.html?$/i.test(f.name)).length===1&&!files.some(f=>/\.(?:css|[mc]?js)$/i.test(f.name)&&!spec.names.includes(f.name)),
     '需要单个 HTML 文件，脚本和样式请写入同一文件，不能另附依赖');
   const pageTarget=DeliveryIntent.pageTarget(request);
@@ -169,7 +169,7 @@ function checkProduct(job,product=job.product,{legacy=false,saved=false}={}){
       body=visible(text);
       check(name+' 的页面正文',body.length>0||/<(?:canvas|svg|img|video)\b/i.test(text),name+' 缺少可见正文或完整 body');
       if(single)check(name+' 资源内嵌',
-        !/<(?:script|img|iframe|link|video|audio|source|embed|object)\b[^>]*\b(?:src|href|srcset|poster|data)\s*=\s*["']?\s*(?!["'\s]|data:|blob:|#)[^"'\s>]+|(?:url\s*\(|@import\s+|fetch\s*\()\s*["'](?!data:|blob:|#)[^"'\s)]+/i.test(text),
+        !/<(?:script|img|iframe|link|video|audio|source|embed|object)\b[^>]*\b(?:src|href|srcset|poster|data)\s*=\s*["']?\s*(?!["'\s]|data:|blob:|#)[^"'\s>]+|\burl\s*\(\s*(?!["'\s)]|data:|blob:|#)[^"'\s)]+|(?:url\s*\(|@import\s+|fetch\s*\()\s*["'](?!data:|blob:|#)[^"'\s)]+/i.test(text),
         name+' 含外部资源或依赖同目录文件，单文件无法独立使用，请把脚本、样式和素材嵌入 HTML');
       if(spec.offline)check(name+' 未引用网上资源',
         !/<(?:script|img|iframe|link|video|audio|source|embed|object)\b[^>]*\b(?:src|href|srcset|poster|data)\s*=\s*["']?\s*(?:https?:)?\/\/|(?:url\s*\(|@import\s+|fetch\s*\()\s*["']?\s*(?:https?:)?\/\//i.test(text),
@@ -204,7 +204,7 @@ function checkProduct(job,product=job.product,{legacy=false,saved=false}={}){
   columnsFor(spec.columns,legacy?{}:spec.columnScope);
   for(const rule of sets)columnsFor(rule.columns,rule);
   if(!legacy)require('./same-copy.cjs').verifyCopies(job,files,check,msg=>notes.push(msg));
-  const finance=legacy?null:audit(job,tables,sources,product,check,msg=>{if(!notes.includes(msg))notes.push(msg);});
+  const finance=legacy?null:audit(job,tables,sources,product,check,msg=>{if(!notes.includes(msg))notes.push(msg);},{historical:saved});
   if(!legacy&&!saved)require('./delivery-check.cjs').verify(job,sources,tables,finance,check,msg=>notes.push(msg));
   for(const n of [...spec.numbers,...sets.flatMap(s=>s.numbers.map(n=>({...n,file:s.name})))]){
     const hits=[];
@@ -246,7 +246,7 @@ function checkProduct(job,product=job.product,{legacy=false,saved=false}={}){
     check(title,present&&!bad,bad?bad.name+' 写了 '+bad.v+'，应为 '+title:'请在交付文件中明确写出 '+title);
   }
   const errors=items.filter(x=>!x.ok).map(x=>x.detail);
-  return {revision:8,...(finance?{finance}:{}),notes,items:items.map(x=>x.ok?{label:x.label,ok:true}:x),errors,ok:!errors.length,
+  return {revision:9,...(finance?{finance}:{}),notes,items:items.map(x=>x.ok?{label:x.label,ok:true}:x),errors,ok:!errors.length,
     files:files.map(({name,sha256,text})=>({name,sha256,characters:text.length}))};
 }
 module.exports={contract,checkProduct,table,equation,explicit};

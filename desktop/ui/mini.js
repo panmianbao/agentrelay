@@ -26,7 +26,7 @@
       (empty?label:'隐私模式已开启')+'</b><p>'+(stage==='offline'?'打开看板检查本机服务。':empty?'新工作开始后，可以在这里查看进度。':'已隐藏工作内容。只有你点开详情时，才会显示项目和问题。')+'</p></section>':
       '<section class="focus"><h2>'+escape(f.title)+'</h2>'+
       '<div class="assign">'+f.work.map(x=>'<p>'+escape(x)+'</p>').join('')+'</div>'+
-      (f.total?'<div class="step"><progress max="'+Number(f.total)+'" value="'+Number(f.approved)+'"></progress> '+Number(f.approved)+' / '+Number(f.total)+' 项通过</div>':'')+
+      (f.total?'<div class="step"><progress max="'+Number(f.total)+'" value="'+Number(f.approved)+'"></progress> 分工通过 '+Number(f.approved)+' / '+Number(f.total)+'</div>':'')+
       '<div class="message" tabindex="0">'+escape(f.message)+'</div></section>';
     host.innerHTML='<article class="card '+tone+'"><header><img width="22" height="22" src="../assets/icon.png" alt=""><b>AgentRelay</b>'+
       action('privacy',privacy?'显示详情':'隐藏详情','shield','privacy')+

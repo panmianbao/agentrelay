@@ -106,9 +106,9 @@ function printedTotals(source){
   }
   return totals;
 }
-function audit(job,tables,sources,product,check,note){
+function audit(job,tables,sources,product,check,note,{historical=false}={}){
   const request=money.entries(job).map(x=>x.text).join('\n');
-  const limits=money.rules(job),target=limits.total;
+  const limits=money.rules(job,{historical}),target=limits.total;
   for(const r of limits.unknown)check('核对'+r.name+'上限',false,r.source+'的“'+r.phrase+'”未能识别。请用明确的人民币数字补充'+r.name+'，例如总预算不超过 10000 元。');
   const docs=[...sources.filter(f=>['md','txt','html','pdf','docx','pptx'].includes(f.ext)),{name:'成果摘要',body:product.summary},{name:'交付正文',body:product.document}];
   require('./people.cjs').audit(request,tables,docs,check,note);
@@ -220,12 +220,17 @@ function audit(job,tables,sources,product,check,note){
     const observations=[];
     for(const doc of docs){
       const line=new RegExp('(?:^|[\\n。;，,])\\s*(?:[-•–]\\s*)?(?:全队|全程)?'+pattern+'\\s*(?:[=:]|为|共计|共|合计)?\\s*('+currency+'?\\s*'+amount+'\\s*万?\\s*元)(?![/每])','ig');
-      for(const hit of plain(doc.body).matchAll(line)){
+      const body=plain(doc.body);
+      // A section label such as “经费速览：计划开销…” is not part of
+      // the figure; avoid assigning arbitrary subheadings to the whole trip.
+      const factsBody=historical?body:body.replace(/(?:经费|费用|预算|开销|花费)(?:概览|速览|概况|汇总|总览|说明|摘要)\s*:\s*/g,'\n');
+      for(const hit of factsBody.matchAll(line)){
         const value=fen(hit[1]);if(value!==null)observations.push({name:doc.name,value});
       }
     }
     for(const s of embedded)if(s[key]!=null)observations.push({name:s.name,value:s[key]});
-    const value=sheet?.[key]??observations[0]?.value;
+    const planned=!historical&&key==='planned'&&sheet?.reserve!=null&&observations.length?total-sheet.reserve:null;
+    const value=sheet?.[key]??planned??observations[0]?.value;
     if(value==null)continue;
     const bad=observations.find(x=>x.value!==value);
     if(bad)check('各处'+title+'一致',false,bad.name+' 的'+title+' '+fmt(bad.value)+' 与 '+fmt(value)+' 不符');

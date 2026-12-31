@@ -860,7 +860,8 @@ function createTeamBoard({modal,current,events,visible,sync,toast,problem,curren
       '暂时不用操作，需要补充时会停下';
     const kept=done?(j.result.files.length+' 份文件'+(j.mode==='direct'?'，本机已检查':'，已完成复核')):
       j.contentPassed?'内容已通过验收':planning?j.steps.length+' 项分工，已保存在本机':
-      j.steps.length?verified+' / '+j.steps.length+' 项通过，已有记录保留':j.product||j.checks?'已有原稿，未覆盖磁盘文件':'需求已保留';
+      j.steps.length?'分工通过 '+verified+' / '+j.steps.length+(j.checks?.ok===false?'，最终交付还需修正':'，已有记录保留'):
+      j.product||j.checks?'已有原稿，未覆盖磁盘文件':'需求已保留';
     const row=(key,value)=>'<div><dt>'+key+'</dt><dd>'+esc(value)+'</dd></div>';
     return '<dl class="where-now">'+row('现在',state)+row('下一步',next)+row('已有结果',kept+(names.length?' · 已参与 '+names.join('、'):''))+'</dl>'+
       (done?'<div class="goto-delivery">'+button('team-delivery','查看成果和文件','files','primary slim',j.id)+'</div>':'');

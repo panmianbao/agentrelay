@@ -194,7 +194,7 @@ function changeSummary(team,job,status){
       if(!result)continue;
       const {totalLine,warning,why,cells,totalCell}=result;
       f.budget={totalLine,warning,why,cells,totalCell,documents:(result.documents||[]).map(d=>({
-        name:d.name,pages:d.pages,lines:d.hits.map(h=>h.line)
+        name:d.name,pages:d.pages,lines:d.hits.map(h=>h.line),...(d.more?{more:true}:{})
       }))};
     }catch{/* Keep the authoritative file state even when a comparison fails. */}
   }
