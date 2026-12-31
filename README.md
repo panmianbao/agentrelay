@@ -2,11 +2,13 @@
 
 **在一台电脑上，让不同的 AI 工具交接任务。** 通过本地 MCP 接入千问办公、Codex、OpenCode 和 DeepSeek Harness，用 Windows 桌面应用或网页看板查看分工、跟踪文件冲突、回放交付与验收过程。
 
-**Windows x64 · v1.6.0**　[下载与校验值](https://github.com/panmianbao/agentrelay/releases/tag/v1.6.0) · [本版说明](docs/release-1.6.0.md) · [桌面版指南](docs/desktop.md) · [参赛时的源码](https://github.com/panmianbao/agentrelay/tree/05292025cf924bd518cef4a8ae3e16d6e24240e4)
+**Windows x64 · v1.6.1**　[下载与校验值](https://github.com/panmianbao/agentrelay/releases/tag/v1.6.1) · [本版说明](docs/release-1.6.1.md) · [桌面版指南](docs/desktop.md) · [参赛时的源码](https://github.com/panmianbao/agentrelay/tree/05292025cf924bd518cef4a8ae3e16d6e24240e4)
 
-安装后打开 **AgentRelay → 首页 → 免费体验**。免安装版请先完整解压，再运行文件夹里的 `AgentRelay.exe`。两种版本都自带运行环境，内置演示无需 AI 账号。真实协作使用各客户端自己的账号和权限。安装包未签名，请核对校验值。
+安装后打开 **AgentRelay → 首页 → 免登录体验一次**。免安装版请先完整解压，再运行文件夹里的 `AgentRelay.exe`。两种版本都自带运行环境，内置演示无需 AI 账号。真实协作使用各客户端自己的账号和权限。安装包未签名，请核对校验值。
 
-**v1.6.0 支持可编辑的 PPT。** 旅行攻略可以一次交付 Word、PPT 和 Excel。先补充人数、天数和预算，或明确只做估算。完成后可以逐份预览并用办公软件打开。[查看版本说明](docs/release-1.6.0.md)
+**v1.6.1 在开始前列出成品。** 勾选需要的格式，确认文件份数、复核方式和用量提示。旅行中途加人后可以核对日期、人均和余额，改过预算表还能定位到对应单元格和演示页。[查看新版操作说明](docs/release-1.6.1.md)
+
+**v1.6.0 支持可编辑的 PPT。** 旅行攻略可以一次交付 Word、PPT 和 Excel。先补充人数、天数和预算，或明确只做估算。完成后可以逐份预览并用办公软件打开。[试用说明](docs/release-1.6.0.md)
 
 **v1.5.3 按清单收齐成品。** “文档和可改价的预算表”会列出 Word 和 Excel。先看份数、文件名和参考资料，少交一份会指出缺项。支持手动调整，也会保留旧项目验收时的要求。[交付清单示例](docs/release-1.5.3.md)
 
@@ -91,7 +93,7 @@ npm run demo
 
 若要保留记录并自己操作网页看板，再按下文分终端运行。文件占用只提醒，工具仍能改动文件。服务限本机使用，切勿转发到公网。
 
-**版本对照**　本文命令和测试数对应解压后的 v1.6.0 公开源码。早期参赛网页的 9 项测试对应 [0529202](https://github.com/panmianbao/agentrelay/tree/05292025cf924bd518cef4a8ae3e16d6e24240e4)。GitHub 默认分支和历史下载页有各自的版本，复测前可在源码根目录运行 `node -p "require('./package.json').version"`。
+**版本对照**　本文命令和测试数对应解压后的 v1.6.1 公开源码。早期参赛网页的 9 项测试对应 [0529202](https://github.com/panmianbao/agentrelay/tree/05292025cf924bd518cef4a8ae3e16d6e24240e4)。GitHub 默认分支和历史下载页有各自的版本，复测前可在源码根目录运行 `node -p "require('./package.json').version"`。
 
 ### 环境要求
 
@@ -105,7 +107,7 @@ npm run demo
 ### 第 1 步：安装（约 1 分钟）
 
 ```bash
-# 请先进入解压后的 v1.6.0 源码根目录
+# 请先进入解压后的 v1.6.1 源码根目录
 node --version
 npm ci --ignore-scripts --no-audit --no-fund
 ```
@@ -121,10 +123,10 @@ npm test
 # 桌面测试还需安装这个目录的运行依赖，仍在根目录运行
 npm ci --prefix desktop --omit=dev --ignore-scripts --no-audit --no-fund
 node --test --test-concurrency=1 "test/*.test.cjs"
-# 桌面端应有 254 项通过
+# 桌面端应有 269 项通过
 ```
 
-为降低内存占用，这里逐个运行全部 16 个桌面测试文件。内存充足时，也可以用 `npm run test:desktop` 并行跑同一批测试。如果看到 `heap out of memory` 或 `VirtualAlloc failed`，请用上面的顺序命令完整复测，核对通过数和跳过数。
+为降低内存占用，这里逐个运行全部 17 个桌面测试文件。内存充足时，也可以用 `npm run test:desktop` 并行跑同一批测试。如果看到 `heap out of memory` 或 `VirtualAlloc failed`，请用上面的顺序命令完整复测，核对通过数和跳过数。
 
 只复现命令行演示时可以跳过桌面测试。这个精简安装不含 Electron 开发工具，若要打开开发窗口或打包，请按[桌面版指南](docs/desktop.md#从源码开发与构建)完整安装。
 
@@ -135,7 +137,7 @@ node --test --test-concurrency=1 "test/*.test.cjs"
 ```powershell
 $env:RELAY_PORT = "18790"
 $env:RELAY_URL = "http://127.0.0.1:$env:RELAY_PORT"
-$env:RELAY_DATA_DIR = Join-Path $env:TEMP "AgentRelay-demo-160"
+$env:RELAY_DATA_DIR = Join-Path $env:TEMP "AgentRelay-demo-161"
 $env:RELAY_TOKEN = $null
 ```
 
