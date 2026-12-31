@@ -1,6 +1,6 @@
 # AgentRelay Windows 桌面版
 
-[下载 v1.6.3 的 Windows 程序](https://github.com/panmianbao/agentrelay/releases/tag/v1.6.3) · [命令行复现](../README.md#10-分钟极速复现指南) · [参赛提交时的版本](https://github.com/panmianbao/agentrelay/tree/05292025cf924bd518cef4a8ae3e16d6e24240e4)
+[下载 v1.6.4 的 Windows 程序](https://github.com/panmianbao/agentrelay/releases/tag/v1.6.4) · [命令行复现](../README.md#10-分钟极速复现指南) · [参赛提交时的版本](https://github.com/panmianbao/agentrelay/tree/05292025cf924bd518cef4a8ae3e16d6e24240e4)
 
 ## 只提一个需求
 
@@ -26,17 +26,17 @@
 
 ## 第一次打开
 
-请在 Windows x64 上选择一种方式。下列文件对应 [v1.6.3](release-1.6.3.md)。左下角可查看当前版本。
+请在 Windows x64 上选择一种方式。下列文件对应 [v1.6.4](release-1.6.4.md)。左下角可查看当前版本。
 
 | 文件 | 如何启动 |
 | --- | --- |
-| `AgentRelay-Setup-1.6.3-x64.exe` | 双击安装到当前用户。通过桌面或开始菜单的 AgentRelay 快捷方式打开。 |
-| `AgentRelay-1.6.3-win-x64.zip` | 解压到一个固定的本地文件夹，双击其中的 `AgentRelay.exe`。请保留同目录的 DLL、资源和子文件夹。 |
+| `AgentRelay-Setup-1.6.4-x64.exe` | 双击安装到当前用户。通过桌面或开始菜单的 AgentRelay 快捷方式打开。 |
+| `AgentRelay-1.6.4-win-x64.zip` | 解压到一个固定的本地文件夹，双击其中的 `AgentRelay.exe`。请保留同目录的 DLL、资源和子文件夹。 |
 
 两个包都自带运行环境。本版未使用代码签名证书。请在文件所在目录运行下方 PowerShell 命令，将对应文件的哈希与同一版本的 `SHA256SUMS.txt` 逐字核对。若不一致，请勿运行。公开版本以 Releases 为准。
 
 ```powershell
-Get-FileHash -Algorithm SHA256 -Path .\AgentRelay*1.6.3*x64.*
+Get-FileHash -Algorithm SHA256 -Path .\AgentRelay*1.6.4*x64.*
 ```
 
 首次启动时左下角显示本机服务状态。默认地址为 `127.0.0.1:8790`。桌面版自行启动 Hub，无需再运行命令行脚本。右上角「网页看板」可以在默认浏览器中打开同一工作区。
@@ -75,7 +75,9 @@ Get-FileHash -Algorithm SHA256 -Path .\AgentRelay*1.6.3*x64.*
 
 ## 模板和办公文件
 
-要一次交付 Word、PPT 和 Excel，可以在需求框下直接勾选三种格式，也可以写“攻略用 Word，汇报用 PPT，经费用 Excel”。核对各自份数，再看开始按钮附近的复核说明。点「一起补充」填写已知的旅行条件，或决定先按估算处理。写明「请先确认人数」后，须填好人数再开始。若预算包含几笔上限，核对全队与各分项是否分开显示。点文件名查看内容，点旁边的打开按钮在办公软件中编辑。[查看操作步骤](release-1.6.3.md)
+点「调整交付项」可直接修改每种格式的份数。暂停后若是清单有误，点「识别有误 · 本机重检」。先用原稿核对，直接做通过后保存，多人协作仍等待你确认后复核。手动指定的文件名和必备条件不变。
+
+要一次交付 Word、PPT 和 Excel，可以在需求框下直接勾选三种格式，也可以写“攻略用 Word，汇报用 PPT，经费用 Excel”。核对各自份数，再看开始按钮附近的复核说明。点「一起补充」填写已知的旅行条件，或决定先按估算处理。写明「请先确认人数」后，须填好人数再开始。若预算包含几笔上限，核对全队与各分项是否分开显示。点文件名查看内容，点旁边的打开按钮在办公软件中编辑。[查看操作步骤](release-1.6.4.md)
 
 从首页「任务模板」选择活动方案、名单核算或会议纪要，填写这一次的内容。可以选用 Excel 工作表的一部分，核对范围与接收人。点项目中的文件名，可以预览、对照上一版，或查看你后来改过的内容。[查看操作步骤和使用限制](release-1.5.0.md)。
 
