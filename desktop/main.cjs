@@ -287,6 +287,12 @@ function setupIPC() {
         throw Error('项目有变化，请重新选择。');
       return team.saveAs(id,checkDir(result.filePaths[0]));
     }
+    if(action==='openOffice'){
+      if(archiving||closing||busy)throw Error('请等当前操作完成。');
+      const file=require('./team/preview.cjs').officePath(team,fields);
+      if(await shell.openPath(file))throw Error('无法打开文件。请检查 WPS 或 Office 是否可用，也可以打开成果文件夹。');
+      return true;
+    }
     if(action==='browseFolder'){
       const ctx=team.require(),job=ctx.jobs.get(fields?.id);
       if(!job||job.updated!==fields.updated)throw Error('请重新选择已保存的项目。');

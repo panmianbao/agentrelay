@@ -2,11 +2,11 @@
 // One parser for the preflight list and the local checker. This is deliberately
 // limited to the user's words and display names. No provider calls or file I/O.
 const Deliverables=(()=>{
-  const formats={word:'docx',docx:'docx',excel:'xlsx',xlsx:'xlsx',pdf:'pdf',
+  const formats={ppt:'pptx',pptx:'pptx',powerpoint:'pptx',演示文稿:'pptx',幻灯片:'pptx',演示稿:'pptx',word:'docx',docx:'docx',excel:'xlsx',xlsx:'xlsx',pdf:'pdf',
     markdown:'md',html:'html',json:'json',csv:'csv',tsv:'tsv',网页:'html'};
-  const unsupported={ppt:'ppt',pptx:'ppt',pptm:'ppt',powerpoint:'ppt',doc:'word',docm:'word',xls:'excel',xlsm:'excel'};
+  const unsupported={ppt:'legacySlides',pptm:'legacySlides',doc:'word',docm:'word',xls:'excel',xlsm:'excel'};
   const suffix=/\.(doc[xm]?|xls[xm]?|ppt[xm]?|pdf|md|txt|tsv|csv|json|html|css|js|cjs|mjs|jsx|ts|tsx|py|java|go|rs|sql|xml|vue|yaml|yml|toml|c|cpp|h|cs)(?![a-z0-9_])/ig;
-  const terms=/(?<![a-z0-9_.])(?:word|excel|docx|xlsx|pptx?|powerpoint|pdf|html|json|csv|tsv|markdown)\b|文档|(?:预算(?:费用)?|费用|开支|报价|成本|报销|价格|支出|经费|收支|支出费用)(?:明细|清单|汇总)?表(?:格)?|明细表(?:格)?|行程表|工作簿|电子表格|表格|网页/ig;
+  const terms=/(?<![a-z0-9_.])(?:word|excel|docx|xlsx|pptx?|powerpoint|pdf|html|json|csv|tsv|markdown)\b|演示文稿|幻灯片|演示稿|文档|(?:预算(?:费用)?|费用|开支|报价|成本|报销|价格|支出|经费|收支|支出费用)(?:明细|清单|汇总)?表(?:格)?|明细表(?:格)?|行程表|工作簿|电子表格|表格|网页/ig;
   const quantity=/(?:^|[^\d])([1-9]|1[0-2]|十一|十二|[一二两三四五六七八九十])\s*(?:[份张篇套]|个(?!人|孩子|房间|朋友|同事)|本(?!书店))/g;
   const input=/输入|上传|我有|用过|已发|收到|原文件|附件|提取|读入|读取|查看|参考|原有|现有|已有|分析|根据|基于|按照|导入|来自|所附|我(?:已|刚)?(?:发|提供[的了]|给你)|提供的|给出的|给你的|示例|例子|举例|例如|比如|模板中|总结|解读|比较|核对|检查|审阅|打开|解析|阅读|查阅|从(?![^，。；]{0,14}(?:出发|旅游|旅行|去往|到达|飞往|前往))|把|将|使用|兼容|讲解|介绍|研究|学习|教我|告诉我|解释|如何|怎么|支持/g;
   const instruction=/交付(?:文件|物)?|提供(?![的了])|随附|附上|附(?!件)|给我|给出|另附|另存(?:为)?|写(?:成|为)?|保存(?:为|到)?|修改为|改成|改为|替换为|换成|导出(?:为)?|生成|整理成|整理为|转(?:换)?[成为]|输出|提交|需要|制作|发我|打印|想要|我要|只要|只需|要一|做(?:成)?|文件名|必交(?:文件)?|指定文件|创建|命名(?:为)?|叫做|更名为/g;
@@ -70,7 +70,7 @@ const Deliverables=(()=>{
     for(const m of masked.join('').matchAll(terms)){
       const term=m[0].toLowerCase(),type=formats[term];
       const ext=type||({文档:'docx',网页:'html'})[term]||'xlsx';
-      found.push({start:m.index,end:m.index+m[0].length,at:m.index,ext,kind:unsupported[term],term,
+      found.push({start:m.index,end:m.index+m[0].length,at:m.index,ext,kind:type?undefined:unsupported[term],term,
         mode:term==='文档'||term==='网页'||!type&&!unsupported[term]?'plain':'format'});
     }
     return found.sort((a,b)=>a.start-b.start);
@@ -78,6 +78,8 @@ const Deliverables=(()=>{
   function classify(t,before,after,inherited,known){
     const output=last(before,instruction),source=last(before,input),exclude=last(before,negative);
     const suffix=after.replace(/^[」』》”"'\x60\s]*/,'');
+    // A script, a design suggestion or text outline does not ask for a .pptx.
+    if(t.ext==='pptx'&&t.mode!=='suffix'&&/^(?:的)?(?:大纲|提纲|文字稿|讲稿|逐字稿|文案|脚本|制作教程|排版建议|设计建议)/.test(suffix))return 'skip';
     const neg=exclude&&(!output||exclude.index>=output.index||
       /^(?:再|还|也|额外|单独|专门|另外|继续|给我|帮我|去|另|新|为我|任何|生成|做|写|提供|输出|导出|交付|制作|附上|保存|发我|\s)*$/.test(before.slice(exclude.index+exclude[0].length,output.index)));
     if(neg&&/^(?:文件|文档|表格)?(?:模板|教程|示例)/.test(suffix))return 'skip';
@@ -95,7 +97,7 @@ const Deliverables=(()=>{
     if(t.mode==='format'){
       if(t.ext==='html'&&/网页(?:设计|文案|方案|说明)/.test(after))return 'skip';
       return force||inherited==='output'||!before.trim()||!suffix||
-        /(?:份|个|张|和|与|要|需|加上|附带|兼容|打开的|能读的|生成的|可编辑的|[+＋、])\s*$/.test(before)||
+        /(?:份|个|张|和|与|要|需|加上|附带|兼容|打开的|能读的|生成的|可编辑的|(?:文件|成品|交付物)(?:分别)?(?:是|为|包括)|[+＋、])\s*$/.test(before)||
         /^(?:方案|文件|文档|报告|表格|预算|版本|版|演示|格式|清单|幻灯片|手册|课件|通知|稿|简报|计划书|明细|表|结果|做|生成)/.test(suffix)?'output':'skip';
     }
     if(/^(?:的?(?:格式|说明|内容|模板中|提取|操作|示例|教程|排版建议|设计建议|文案|方案|参考|怎么|如何)|放在|列在|写在|嵌入)/.test(suffix))return 'skip';
@@ -120,7 +122,7 @@ const Deliverables=(()=>{
       const gap=text.slice(Math.max(previous?.end||0,t.start-140),t.start);
       const before=gap.split(sentence).at(-1);
       const after=text.slice(t.end,t.end+75).split(sentence)[0];
-      const follows=previous&&(!sentence.test(gap)&&connected.test(gap)||
+      const follows=previous&&(!sentence.test(gap)&&(connected.test(gap)||/^\s*[/／]\s*$/.test(gap))||
         ['input','exclude'].includes(previous.role)&&/^[\s,，」』》”"'\x60“「《]+$/.test(gap)&&!last(before,quantity));
       const separator=/[，,。！!？?；;\n、+＋&]/.test(gap)||follows;
       const carry=follows?previous.role:undefined;
@@ -130,10 +132,16 @@ const Deliverables=(()=>{
         t.role=classify(t,text.slice(Math.max(0,t.start-120),t.start).split(sentence).at(-1),after,carry,known);
       if(previous?.term==='文档'&&t.mode==='plain'&&t.ext==='xlsx'&&/^(?:里|中|内)/.test(before)&&!/另外|单独|另附/.test(before))t.role='skip';
       t.count=t.name?1:units(before);
+      // A page count does not require separate presentations.
+      if(t.ext==='pptx'&&t.mode!=='suffix'&&/[一二两三四五六七八九十百\d]\s*[张页]\s*(?:的)?$/.test(before)){
+        t.count=1;
+        if(entries.some(item=>item.ext==='pptx'&&!item.kind)&&t.role==='output'&&!/另做|另交|再做/.test(before))continue;
+      }
       // A second description of the same object ("Word 文档", "PDF 文档",
       // "CSV 预算表") must not ask for another file or change its format.
       const adjacent=previous&&!separator&&!/(?:再做|另做|另附|另给|单独|另外|再给|另存|生成|导出|交付|转换?成|整理成|转为|写成|输出)/.test(gap);
       if(t.count===1&&t.name&&previous?.mode==='plain'&&adjacent&&previous.ext===t.ext)t.count=previous.count;
+      if(adjacent&&previous.ext==='pptx'&&t.ext==='pptx'&&previous.role==='output'&&t.role==='output'&&!t.name&&!last(before,quantity)&&!/(?:另|再|还有|分别)/.test(gap))continue;
       if(adjacent&&t.mode==='plain'&&previous.mode!=='plain'&&t.role!=='exclude'){
         t.role=previous.role==='output'?'alias':previous.role;
         if(t.role==='alias')continue;
@@ -155,6 +163,9 @@ const Deliverables=(()=>{
         }
       }
       if(t.role==='output'){
+        if(t.ext==='pptx'&&!t.name&&!t.kind&&entries.some(e=>e.ext==='pptx'&&!e.kind)&&
+          !last(before,quantity)&&!/(?:再做|增加|添加|另(?:一|给|附|做|交)|还有|追加)/.test(before)&&
+          /^(?:中|里|内容|每页|包含|应|须|需|要|请|用|展示|采用|分为|包括|放|控制)/.test(after.trim()))continue;
         const key=t.kind||t.ext;
         drops.delete(key);
         if(t.name)dropNames.delete(t.name);
@@ -167,7 +178,7 @@ const Deliverables=(()=>{
           (same||alias.ext==='docx'&&['pdf','md'].includes(t.ext)||alias.ext==='xlsx'&&['csv','tsv'].includes(t.ext))){
           entries.pop();t.count=Math.max(t.count,alias.count);
         }
-        t.separate=!!(follows||/另[给做交附外]|再(?:给|做|写|附)|还有|[、+＋]/.test(gap)||last(before,quantity)&&separator);
+        t.separate=!!(follows||/另[给做交附外]|再(?:给|做|写|附)|还有|[、+＋]/.test(before)||last(before,quantity)&&separator);
         entries.push(t);
       }
       previous=t;
@@ -189,7 +200,7 @@ const Deliverables=(()=>{
         if(names.includes(t.name))continue;
         names.push(t.name);
         named.set(type,(named.get(type)||0)+1);
-        if(!['docx','xlsx','pdf'].includes(type))continue;
+        if(!['docx','xlsx','pptx','pdf'].includes(type))continue;
       }
       types.push(type);
       const n=sizes.get(type)||0;

@@ -44,7 +44,7 @@ const csv=grid=>grid.map(row=>row.map(v=>/[",\n\r]/.test(v)?'"'+v.replaceAll('"'
 function locations(job,old,rows){
   const targets=new Set([old,...rows.map(r=>r.was)]);
   // Match CNY amounts with context, not unrelated participant or time counts.
-  return job.product.files.filter(x=>/\.(docx|pdf|md|txt)$/i.test(x.name)).map(f=>{
+  return job.product.files.filter(x=>/\.(docx|pptx|pdf|md|txt)$/i.test(x.name)).map(f=>{
     const hits=[];
     for(const [i,line] of f.text.split(/\r?\n/).entries()){
       const normal=line.normalize('NFKC');
@@ -61,7 +61,7 @@ function locations(job,old,rows){
 }
 function analyze(job,file,other,report,hasChanges){
   if(!hasChanges&&!report.count)return;
-  const manual=why=>({why,documents:job.product.files.filter(f=>/\.(docx|pdf|txt|md)$/i.test(f.name)).map(({name})=>({name,hits:[]}))});
+  const manual=why=>({why,documents:job.product.files.filter(f=>/\.(docx|pptx|pdf|txt|md)$/i.test(f.name)).map(({name})=>({name,hits:[]}))});
   if(other.multiple||other.errors||report.partial||report.count)
     return manual('工作表、公式或可见范围有变化，请手动检查各行金额、总计和配套文稿。');
   const [headers,...rows]=table(file.text,',');

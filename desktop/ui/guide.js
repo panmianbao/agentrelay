@@ -201,17 +201,29 @@ const TeamGuide=(()=>{
       (t.models.length?'<small>工具报告的模型　'+esc(t.models.join('、'))+'</small>':'')+'</div>').join('')+
       '<small>按工具去重统计。同一个工具可以兼任多个角色，多个工具也可能使用同一模型。</small></details>';
   }
+  function handoff(j,check,busy,index){
+    const file=j.result.files[index];
+    const type=file.split('.').at(-1).toLowerCase();
+    const label=({docx:'Word',xlsx:'Excel',pptx:'PPT'})[type];
+    if(!label)return button('team-viewFile',file,'files','slim review-file',index);
+    const state=check?.files?.find(r=>r.name===file)?.status;
+    const warning=state&&state!=='intact';
+    const status=({intact:'已核对',missing:'文件缺失',changed:'已改过，请先比较',damaged:'损坏或无法读取',unsafe:'路径待检查'})[state]||'已保存';
+    return '<div class="office-handoff'+(warning?' warn':'')+'">'+
+      button('team-viewFile',file,'files','slim review-file',index)+
+      '<small>'+status+'</small>'+button('team-launchOffice','打开 '+label,'','slim',index,!!warning||busy)+'</div>';
+  }
   function result(j,check,busy){
     const done=j.stage==='done';
     if(!done&&!j.contentPassed)return '';
-    const states={intact:'与验收版一致',missing:'已移动或缺失',changed:'内容有变化',unsafe:'路径异常或无法读取'};
+    const states={intact:'与验收版一致',missing:'已移动或缺失',damaged:'文件损坏或无法读取，请另存原稿',changed:'内容有变化',unsafe:'路径异常或无法读取'};
     const ok=check?.ok;
     return '<section class="panel team-result"><div class="between"><h2>'+icon(done?'done':'archive',20)+
       (done?' 最终成果':' 内容已通过，文件待保存')+'</h2><div class="buttons">'+
       (done?button('team-copy','复制正文','copy','slim',j.id)+button('team-folder','打开成果文件夹','files','primary slim',j.id):
         button('team-saveAs','选一个位置保存','files','primary',j.id,busy))+'</div></div>'+
       (done?'<p class="team-pre">'+esc(j.result.summary)+'</p><div class="crew-files">'+
-        j.result.files.map((f,i)=>button('team-viewFile',f,'files','slim review-file',i)).join('')+'</div>':
+        j.result.files.map((f,i)=>handoff(j,check,busy,i)).join('')+'</div>':
         '<p>已验收的内容保存在项目里。换一个可写的文件夹即可恢复，无需重新委托 AI。</p>')+
       '<div class="file-location">'+(j.location?'<p><b>'+(done?'保存位置':'上次尝试的位置')+'</b>　'+esc(j.location)+'</p>':'')+
       '<div class="buttons">'+button('team-checkFiles','检查文件是否改动','shield','link',j.id,busy)+
@@ -220,7 +232,7 @@ const TeamGuide=(()=>{
       (check?'<div class="checked-files'+(ok?'':' warn')+'" role="status"><b>'+
         (ok?'所有文件都与验收版一致。':'发现文件变化。点文件名可查看验收原稿和本机修改，另存不会覆盖原文件。')+'</b>'+
         (check.at?'<small>上次检查 '+esc(time(check.at,'long'))+'</small>':'')+check.files.map(f=>'<p>'+esc(f.name)+'　'+esc(states[f.status]||'请重新核对')+'</p>').join('')+'</div>':
-      '<small>点文件名预览或比较。改过 Excel 可查看公式变化和相关文稿。另存验收原稿会保留手改版，以上操作不调用 AI。</small>')+'</div>'+
+      '<small>点文件名预览或比较。打开办公文件前会核对本机副本，改过的文件可在文件夹里自行打开。另存原稿会保留手改版。</small>')+'</div>'+
       (done?'<details class="crew-extra" data-open="report"><summary>查看正文和最后检查的结果</summary><p class="team-pre">'+esc(j.result.document)+'</p>'+
         '<b>核对依据</b><p>'+esc(j.review?.report||j.result.verification)+'</p></details>':'')+'</section>';
   }

@@ -5,7 +5,7 @@ const {identity,shortTitle}=require('./workspace.cjs');
 function overview(j){
   const roles=[...new Set(j.turns.filter(t=>t.sentAt||t.state==='completed'||t.state==='running').map(t=>t.driver))];
   return {...identity(j),compact:true,id:j.id,archived:!!j.archived,mode:j.mode||'team',leader:j.leader,stage:j.stage,
-    created:j.created,queuedAt:j.queuedAt,updated:j.updated,title:j.plan?.title||shortTitle(j.brief),message:j.message?.slice(0,180),
+    created:j.created,queuedAt:j.queuedAt,updated:j.updated,title:j.currentTitle||j.plan?.title||shortTitle(j.brief),message:j.message?.slice(0,180),
     question:j.question?{text:'等待补充'}:undefined,steps:j.steps.map(s=>({phase:s.phase})),
     tools:roles.map(driver=>({driver})),result:j.stage==='done'?{summary:j.product.summary.slice(0,160)}:undefined};
 }

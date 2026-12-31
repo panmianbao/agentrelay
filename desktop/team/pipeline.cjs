@@ -57,7 +57,12 @@ async function run({job:j,request,guard,save,log,progress,invoke,budget=()=>{},s
   const replies=()=>supplements?supplements(j):j.replies.map(({text,answer,slot})=>({question:text,answer,slot}));
   const direct=j.mode==='direct';
   const protectShared=require('./shared-guard.cjs').protectShared(j);
-  const base=(slot=0)=>({...adjusted(slot),...(direct?{mode:'direct'}:{}),requirement:require('./carry.cjs').request(j),supplements:replies(),criteria:j.criteria,
+  function assumptions(){
+    const input=require('./money-rules.cjs').entries(j).map(e=>e.text).join('\n');
+    const plan=require('../ui/preflight.js').inspect(input,j.criteria,j.ignoredFiles);
+    return plan.trip&&plan.assumptions.length?{workingAssumptions:'以下是开始前提示的暂用条件。优先采用用户后续明确给出的信息。仅在对应条件缺失时采用，并在成品标明估算范围。'+plan.assumptions.join('。')}:{};
+  }
+  const base=(slot=0)=>({...assumptions(),...adjusted(slot),...(direct?{mode:'direct'}:{}),requirement:require('./carry.cjs').request(j),supplements:replies(),criteria:j.criteria,
     changes:changesFor(j,slot).map(({id,slot,author,text,affects})=>({id,slot,author,text,affects}))});
   const decisions=async(role,data,step,slot=0)=>{
     const round=role==='plan'?1:step.round||1;

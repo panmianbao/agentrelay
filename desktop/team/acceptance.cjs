@@ -46,7 +46,7 @@ function explicit(fields={}){
     throw Error('最多核对 12 个文件、40 列和 12 个不同的数字。');
   return {names,columns,numbers};
 }
-const formats={xlsx:'Excel 表格',docx:'Word 文档',pdf:'PDF 文件',html:'网页',csv:'CSV 表格',tsv:'TSV 表格',json:'JSON 文件',md:'Markdown 文档'};
+const formats={pptx:'可编辑 PowerPoint 演示文稿',xlsx:'Excel 表格',docx:'Word 文档',pdf:'PDF 文件',html:'网页',csv:'CSV 表格',tsv:'TSV 表格',json:'JSON 文件',md:'Markdown 文档'};
 function natural(text,inputs){
   const names=[],types=[];
   const more=DeliveryIntent.outputs(text,inputs);
@@ -72,7 +72,7 @@ function contract(job,{allowUnsupported=false}={}){
   const inputs=(job.sources||[]).map(f=>f.name);
   const wanted=DeliveryIntent.office(job.brief,typeof job.requirements?.names==='string'?job.requirements.names:'',inputs);
   const unsupported=wanted.choices.map(c=>c.label);
-  if(unsupported.length&&!allowUnsupported)throw Error('当前不能直接生成 '+unsupported.join('、')+' 文件。可改用可打印网页或 CSV 表格，请先确认交付格式。');
+  if(unsupported.length&&!allowUnsupported)throw Error('当前不能直接生成 '+unsupported.join('、')+' 文件。可改用 '+unique(wanted.choices.map(c=>c.desc)).join('、')+'，请先确认交付格式。');
   const explicitRules=explicit(unsupported.length?{...job.requirements,names:''}:job.requirements);
   const auto=natural(job.brief,inputs);
   let names=explicitRules.names.length?explicitRules.names:auto.names;
@@ -99,7 +99,7 @@ function contract(job,{allowUnsupported=false}={}){
   // carried terms and before any later, explicitly recorded user changes.
   if(job.ignoredFiles?.length)({names,types,counts}=DeliveryIntent.adjusted({names,types,counts},job.ignoredFiles));
   for(const change of job.changes||[])update(change);
-  if(conflicts.length)throw Object.assign(Error('format'),{pause:'更改要求中包含暂不支持的 '+unique(conflicts.map(c=>c.label)).join('、')+'。请改用可打印网页或 CSV 表格。'});
+  if(conflicts.length)throw Object.assign(Error('format'),{pause:'更改要求中包含暂不支持的 '+unique(conflicts.map(c=>c.label)).join('、')+'。请明确改用 .docx、.xlsx 或 .pptx 等支持的格式。'});
   const extra=require('./file-rules.cjs').contract(job,explicit,names,types,columns);
   return {names,types,...extra,...(Object.keys(counts).length?{counts}:{}),columns,numbers:[...indexed.values()],offline:auto.offline,...(unsupported.length?{unsupported}:{})};
 }
@@ -149,6 +149,10 @@ function checkProduct(job,product=job.product,{legacy=false,saved=false}={}){
   for(const {name,text} of files){
     const ext=name.split('.').at(-1).toLowerCase();
     let body=text;
+    if(ext==='pptx'){
+      const pages=require('./powerpoint.cjs').layout(text);
+      check(name+' 的可编辑逐页内容（'+pages.length+' 页）',pages.length>=2,name+' 缺少演示文稿正文');
+    }
     if(ext==='html'){
       body=visible(text);
       check(name+' 的页面正文',body.length>0||/<(?:canvas|svg|img|video)\b/i.test(text),name+' 缺少可见正文或完整 body');
@@ -170,7 +174,7 @@ function checkProduct(job,product=job.product,{legacy=false,saved=false}={}){
       const headers=rows.length?Object.keys(rows[0]||{}).filter(k=>rows.every(r=>r&&Object.hasOwn(r,k))):[];
       tables.push({name,headers,rows:rows.map(r=>headers.map(k=>String(r[k])))});
     }
-    if(['txt','md','csv','tsv','json','html','xlsx','docx','pdf'].includes(ext))sources.push({name,body,ext});
+    if(['txt','md','csv','tsv','json','html','xlsx','docx','pptx','pdf'].includes(ext))sources.push({name,body,ext});
   }
   const sets=legacy?[]:spec.fileRules||[];
   function columnsFor(columns,scope={}){
@@ -186,6 +190,7 @@ function checkProduct(job,product=job.product,{legacy=false,saved=false}={}){
   for(const rule of sets)columnsFor(rule.columns,rule);
   if(!legacy)require('./same-copy.cjs').verifyCopies(job,files,check,msg=>notes.push(msg));
   const finance=legacy?null:audit(job,tables,sources,product,check,msg=>{if(!notes.includes(msg))notes.push(msg);});
+  if(!legacy&&!saved)require('./delivery-check.cjs').verify(job,sources,tables,finance,check,msg=>notes.push(msg));
   for(const n of [...spec.numbers,...sets.flatMap(s=>s.numbers.map(n=>({...n,file:s.name})))]){
     const hits=[];
     for(const f of sources){
@@ -226,7 +231,7 @@ function checkProduct(job,product=job.product,{legacy=false,saved=false}={}){
     check(title,present&&!bad,bad?bad.name+' 写了 '+bad.v+'，应为 '+title:'请在交付文件中明确写出 '+title);
   }
   const errors=items.filter(x=>!x.ok).map(x=>x.detail);
-  return {revision:6,...(finance?{finance}:{}),notes,items:items.map(x=>x.ok?{label:x.label,ok:true}:x),errors,ok:!errors.length,
+  return {revision:7,...(finance?{finance}:{}),notes,items:items.map(x=>x.ok?{label:x.label,ok:true}:x),errors,ok:!errors.length,
     files:files.map(({name,sha256,text})=>({name,sha256,characters:text.length}))};
 }
 module.exports={contract,checkProduct,table,equation,explicit};

@@ -1,5 +1,41 @@
 'use strict';
 const {archive,scan,bad,column}=require('./ooxml.cjs');
+const {createHash}=require('node:crypto');
+const {amountFormula}=require('./workbook.cjs');
+const signature=(kind,group,range,expression)=>createHash('sha256').update(JSON.stringify([kind,group,range,expression])).digest('hex');
+
+// WPS and Excel can save identical row formulas as one shared master plus
+// empty followers. Recognize only our exact, relative quantity × price rule.
+// A missing cell, duplicate master, different column or unexpected expression
+// leaves the entire group unnormalized. Never evaluate a workbook expression.
+function recordGroup(groups,cell,letter,row){
+  const id=cell.group;
+  if(!/^(?:0|[1-9]\d{0,9})$/.test(id))return;
+  if(groups.has(id)){
+    const group=groups.get(id);
+    if(!group||letter!==group.letter||row!==group.seen+1||row>group.end||cell.expression||cell.range)
+      groups.set(id,null);
+    else group.seen=row;
+    return;
+  }
+  groups.set(id,null);
+  const range=/^([A-Z]{1,3})([1-9]\d{0,4}):\1([1-9]\d{0,4})$/.exec(cell.range);
+  if(!range||letter!==range[1]||row!==Number(range[2])||row<2||Number(range[3])<=row)return;
+  const args=/^IF\(COUNT\(([A-Z]{1,3})\d+,([A-Z]{1,3})\d+\)/.exec(cell.expression);
+  if(!args||new Set([letter,args[1],args[2]]).size!==3||
+    cell.expression!==amountFormula(args[1]+row,args[2]+row))return;
+  groups.set(id,{letter,start:row,seen:row,end:Number(range[3]),qty:args[1],unit:args[2]});
+}
+function normalizeGroups(groups,signatures){
+  for(const group of groups.values()){
+    if(!group||group.seen!==group.end)continue;
+    for(let i=group.start;i<=group.end;i++){
+      const sig=signatures.get(group.letter+i);
+      sig.hash=signature('normal','','',amountFormula(group.qty+i,group.unit+i));
+      sig.range='';
+    }
+  }
+}
 const hidden=v=>v!=null&&!/^(?:0|false|off)$/i.test(v);
 const error=t=>{throw Error(t);};
 function workbook(bytes){
@@ -39,7 +75,7 @@ function workbook(bytes){
 function readSheet(xml,shared,view){
   const hiddenCols=new Set(),rows=[],sourceRows=[],used=new Set();
   let row,cell,rowId=0,col=-1,skip=false,hiddenRows=0,formulas=0,cells=0,expanded=0,dates=false;
-  const masks=[],signatures=new Map();
+  const masks=[],signatures=new Map(),groups=new Map();
   let incomplete=false,errors=false;
   scan(xml,{
     open(n,a,stack){
@@ -86,7 +122,8 @@ function readSheet(xml,shared,view){
       if(n==='c'&&cell){
         if(view&&cell.formula){
           if(!cell.expression.trim()&&!['shared','dataTable'].includes(cell.kind))incomplete=true;
-          const hash=require('node:crypto').createHash('sha256').update(JSON.stringify([cell.kind,cell.group,cell.range,cell.expression])).digest('hex');
+          const hash=signature(cell.kind,cell.group,cell.range,cell.expression);
+          if(cell.kind==='shared')recordGroup(groups,cell,column(col),rowId);
           // Never expose or evaluate formulas, hyperlinks or external references.
           // Display only an A1 range from a simple SUM, never arbitrary formula text.
           const simple=/\bSUM\(\s*(\$?[A-Z]{1,3}\$?\d{1,7}:\$?[A-Z]{1,3}\$?\d{1,7})\s*\)/i.exec(cell.expression);
@@ -125,6 +162,7 @@ function readSheet(xml,shared,view){
   if(hiddenRows||hiddenCols.size)warnings.push('已排除隐藏行和隐藏列。');
   if(formulas)warnings.push(view?'公式显示文件中保存的结果，未重新计算，可能已过期。':'公式和错误值不能发送。请取消对应行列，或复制并粘贴为数值后再导入。');
   if(dates&&!view)warnings.push('数字使用单元格原值。日期、带前导零的编号请先改为文本，再核对预览。');
+  if(view&&!incomplete&&!errors&&!hiddenRows&&!hiddenCols.size)normalizeGroups(groups,signatures);
   if(view)return {values,sourceRows,fields,warnings,signatures,incomplete:incomplete||!!hiddenRows||!!hiddenCols.size,errors};
   const columns=values.shift().map(x=>x.trim()),mask=masks.shift();
   if(!values.length||columns.some((x,i)=>!x||x.length>128||mask[i])||new Set(columns).size!==columns.length)

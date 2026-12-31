@@ -55,7 +55,11 @@ function prepareProject(ctx,fields,options,draftOnly=false){
     throw Error('完整协作至少需要 7 轮。请提高上限、改为直接做，或明确选择只做计划。');
   const conflict=require('./fees.cjs').feeConflict(job);
   if(conflict&&!draftOnly)throw Error(conflict.message);
-  if(!draftOnly)require('./money-rules.cjs').verifyLimits(job,{preflight:true});
+  if(!draftOnly){
+    require('./money-rules.cjs').verifyLimits(job,{preflight:true});
+    const q=require('../ui/preflight.js').inspect(require('./carry.cjs').request(job),job.criteria,job.ignoredFiles).questions;
+    if(q.length)throw Error('请先补充'+q.map(x=>x.label).join('、')+'，或明确写“只做估算”。本次尚未发送。');
+  }
   return job;
 }
 

@@ -3,14 +3,16 @@ const {createHash,randomUUID}=require('node:crypto');
 const {page,documentFile,readDocument}=require('./manuscript.cjs');
 const {spreadsheet}=require('./workbook.cjs');
 const {workbook}=require('./sheets.cjs');
+const deck=require('./powerpoint.cjs');
 const digest=value=>createHash('sha256').update(value).digest('hex');
-const native=name=>/\.(?:pdf|docx|xlsx)$/i.test(name);
+const native=name=>/\.(?:pdf|docx|pptx|xlsx)$/i.test(name);
 const print=name=>/\.pdf$/i.test(name);
 function validateSource(name,text){
   if(!native(name))return;
   if(/[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]|[\ud800-\udfff]/u.test(text)||
     /^(?:data:|%PDF-|PK\x03|UEsDB|JVBERi0|<\?xml|<!DOCTYPE|<html\b)/i.test(text.trim()))
     throw Error('请提供普通正文或表格数据，应用会生成办公文件。请勿传入二进制、网页或 Base64。');
+  if(/\.pptx$/i.test(name))deck.layout(text);
 }
 // No OS window, untrusted HTML, navigation, preload script or persistent profile.
 async function printPage(file){
@@ -79,6 +81,7 @@ function validatePrints(job){
 }
 function bytesFor(job,f){
   if(print(f.name))return cachedPdf(job,f);
+  if(/\.pptx$/i.test(f.name))return deck.presentation(f.text);
   if(/\.xlsx$/i.test(f.name))return spreadsheet(f.name,f.text);
   if(/\.docx$/i.test(f.name))return documentFile(f.name,f.text);
   return Buffer.from(f.text);
@@ -101,6 +104,8 @@ async function prepare(job,guard,save,render=printPage){
       bytes=bytesFor(job,f);
       if(/\.docx$/i.test(f.name)){
         if(!readDocument(bytes).trim())throw Error('office');
+      }else if(/\.pptx$/i.test(f.name)){
+        try{deck.verify(bytes,f.text);}catch{throw Object.assign(Error('office'),{pause:f.name+' 的页面或文字未通过读回检查，请重新生成可编辑 PPT。'});}
       }else if(!workbook(bytes).select(0,true).values[1])throw Error('office');
     }
     proof.push({name:f.name,source:f.sha256,sha256:digest(bytes),bytes:bytes.length});
@@ -114,7 +119,10 @@ async function prepare(job,guard,save,render=printPage){
 }
 function instructions(view){
   const rules=view?.criteria;
-  if(!rules||![...(rules.types||[]),...(rules.names||[])].some(n=>/(?:^|\.)(?:xlsx|docx|pdf)$/i.test(n)))return '';
-  return '本机排版规则：每个文件使用用户指定的真实扩展名。docx 与 pdf 的 text 提供完整 Markdown，以 # 标题开头，分节用 ##，可用表格。相同 PDF 在写完对应 Word 后另交 pdf，text 只写“@同稿 方案.docx”（替换为对应文件名）。xlsx 的 text 必须是完整逗号分隔的 CSV 数据，第一行直接写唯一列名，禁止代码围栏、公式、二进制和 Base64。预算表逐项填数，最后一行写合计，不列小计。数量和单价都用数字，金额按每行相乘四舍五入到分。应用在核对后生成原生文件、计算公式和打印稿。复核时按这些规则检查原文和数据。';
+  if(!rules||![...(rules.types||[]),...(rules.names||[])].some(n=>/(?:^|\.)(?:xlsx|docx|pptx|pdf)$/i.test(n)))return '';
+  const slides=[...(rules.types||[]),...(rules.names||[])].some(n=>/(?:^|\.)(?:pptx)$/i.test(n));
+  const detail=slides?'\nPPT 交 .pptx，text 必须是完整逐页内容。第一行“# 封面标题”，可另起一行写简短副标题。每一页用“## 页标题”另起一行，随后 2 到 5 行可直接展示的短正文，或 2 至 5 列 Markdown 表格（含竖线、分隔行和数据行）。可用“上午｜安排内容”做小标题。每页须有内容，不交提纲、网页、图片、代码块或二进制。标题宜在 20 字内，长表自动翻页。应用本机生成可编辑文字和表格。'
+    +'有预算明细时，PPT 也要列项目、金额（元）、合计的原生表格，各项与同一份明细逐一对应。旅行攻略按需列概览、逐日安排、费用和待核实事项。用户明确不需要的内容优先省略。全部文件只采用最新人数、天数、总预算及费用合计，不要混入旧数。如果需求明确这些数字，请在每份旅行成品写明“全队 N 人，N 天 N 晚，总预算 N 元”，另列费用合计。预算表可在备注列注明全队条件。':'';
+  return '本机排版规则：每个文件使用用户指定的真实扩展名。docx 与 pdf 的 text 提供完整 Markdown，以 # 标题开头，分节用 ##，可用表格。相同 PDF 在写完对应 Word 后另交 pdf，text 只写“@同稿 方案.docx”（替换为对应文件名）。xlsx 的 text 必须是完整逗号分隔的 CSV 数据，第一行直接写唯一列名，禁止代码围栏、公式、二进制和 Base64。预算表逐项填数，最后一行写合计，不列小计。数量和单价都用数字，金额按每行相乘四舍五入到分。应用在核对后生成原生文件、计算公式和打印稿。复核时按这些规则检查原文和数据。'+detail;
 }
 module.exports={instructions,native,print,printPage,prepare,validatePrints,validateSource,bytesFor};

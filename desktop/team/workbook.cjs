@@ -43,6 +43,7 @@ function planGrid(data,check=(_,ok,reason)=>{if(!ok)throw Error(reason);},{skipS
   check(name+' 的数量、单价与金额',!mismatches.length,name+' 第 '+mismatches.slice(0,6).join('、')+' 行请用数字填写数量及单价，并核对数量乘单价与金额（保留两位小数）。');
   return info;
 }
+const amountFormula=(q,p)=>'IF(COUNT('+q+','+p+')=2,ROUND('+q+'*'+p+',2),"缺数量或单价")';
 function formatTable(data){
   const {headers,rows}=data,info=planGrid(data);
   const {quantity,unit,amount,total}=info;
@@ -61,7 +62,7 @@ function formatTable(data){
         formula='IF(COUNT('+refs+')=ROWS('+refs+'),ROUND(SUM('+refs+'),2),"请检查明细")';
       }else if(!footer&&quantity>=0&&unit>=0){
         const q=column(quantity)+n,p=column(unit)+n;
-        formula='IF(COUNT('+q+','+p+')=2,ROUND('+q+'*'+p+',2),"缺数量或单价")';
+        formula=amountFormula(q,p);
       }
     }
     return {value,formula,style:money?(footer?6:formula?4:3):2};
@@ -108,4 +109,4 @@ function spreadsheet(name,text){
     'xl/worksheets/sheet1.xml':sheet,'xl/styles.xml':styles
   });
 }
-module.exports={planGrid,formatTable,spreadsheet,extended};
+module.exports={amountFormula,planGrid,formatTable,spreadsheet,extended};

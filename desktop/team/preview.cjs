@@ -34,8 +34,33 @@ function diskBytes(team,job,file){
 const plain=value=>value.replace(/\r\n?/g,'\n').trim();
 const impact=require('./sheet-impact.cjs');
 const sheets=new WeakMap();
+function officePath(team,fields){
+  const ctx=team.require(),j=ctx.jobs.get(fields?.id);
+  if(!j||j.stage!=='done'||j.updated!==fields.updated||!Number.isInteger(fields.index))fail();
+  const file=validateFiles(j.product.files)[fields.index];
+  if(!file||!/\.(?:pptx|docx|xlsx)$/i.test(file.name))fail();
+  // Always regenerate from the checked, inert source and compare the bytes.
+  // Never trust a path from the renderer, a stored checksum or an edited file.
+  const folder=safeFolder(team,j);
+  const expected=require('./office.cjs').bytesFor(j,file);
+  const bytes=diskBytes(team,j,file);
+  if(!expected.equals(bytes))throw Error('这份文件有变化。请先比较修改内容，或另存已经验收的原稿。');
+  return path.join(folder,...file.name.split('/'));
+}
+function slides(file,bytes){
+  const {name}=file,deck=require('./powerpoint.cjs');
+  if(bytes){
+    const pages=deck.readSlides(bytes);
+    return {name,text:pages.map(p=>p.paragraphs.join('\n')).join('\n\n'),warnings:['只比较演示文稿中的文字和表格。样式、图片、备注及动画需在办公软件中核对。'],
+      slides:pages.map((p,i)=>({title:p.paragraphs[0]||'第 '+(i+1)+' 页',blocks:p.paragraphs.slice(1).map(value=>({type:'text',value}))}))};
+  }
+  return {name,text:plain(file.text),warnings:['按页预览验收文字与表格。实际字体和版面请在 WPS 演示或 PowerPoint 中查看。'],
+    slides:deck.layout(file.text).map(p=>({cover:p.cover,title:p.title+(p.continuation>1?'（续）':''),blocks:p.blocks.map(b=>
+      b.type==='table'?{type:'table',rows:b.rows}:{type:'text',value:b.value,label:b.label})}))};
+}
 function content(file,bytes){
   const {name}=file,ext=path.extname(name).toLowerCase();
+  if(ext==='.pptx')return slides(file,bytes);
   let text=file.text,warnings=[],rows,blocks,positions,sheet;
   if(bytes){
     if(ext==='.pdf')return {name,warnings:['外部改过的 PDF 仅比较文件校验值和大小，请在可信的阅读器中查看排版。'],binary:true,
@@ -72,7 +97,7 @@ function compare(job,file,other,mode){
   if(other.binary)return {before:file.sha256,after:other.sha256};
   let base=content(file);
   if(mode==='disk'&&/\.docx$/i.test(file.name))base={text:plain(readDocument(require('./office.cjs').bytesFor(job,file)))};
-  if(mode==='disk'&&/\.xlsx$/i.test(file.name))base=content(file,require('./office.cjs').bytesFor(job,file));
+  if(mode==='disk'&&/\.(?:xlsx|pptx)$/i.test(file.name))base=content(file,require('./office.cjs').bytesFor(job,file));
   const tabular=!!base.rows&&!!other.rows;
   const asLines=x=>x.rows?x.rows.map(r=>r.join('\t')):x.text.split('\n');
   const before=tabular?base.rows:asLines(base),after=tabular?other.rows:asLines(other);
@@ -162,4 +187,4 @@ function saveCalculation(team,fields,parent){
   if(fresh.state!=='changed'||!fresh.diff?.impact?.source)fail();
   return impact.save(fresh.name,fresh.diff.impact,fields.digest,parent);
 }
-module.exports={safeFolder,inspect,content,saveCalculation};
+module.exports={safeFolder,officePath,inspect,content,saveCalculation};

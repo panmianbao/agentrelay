@@ -4,7 +4,8 @@
 const DeliveryIntent=(()=>{
   const categories={
     word:['Word','可打印网页','html','文档'],excel:['Excel','CSV 表格','csv','表格'],
-    pdf:['PDF','可打印网页','html','打印稿'],ppt:['PPT','可打印网页','html','演示稿']
+    pdf:['PDF','可打印网页','html','打印稿'],ppt:['PPT','可打印网页','html','演示稿'],
+    legacySlides:['旧版或含宏的 PPT','PowerPoint 演示文稿','pptx','演示稿']
   };
   const parser=typeof module!=='undefined'?require('./deliverables.js'):Deliverables;
   const list=s=>s.split(/[\n，,、；;]+/).map(x=>x.trim()).filter(Boolean);
@@ -110,7 +111,7 @@ const DeliveryIntent=(()=>{
     }
     // Explicit fields contain literal names. Never treat their stems as prose.
     const parsed=parser.parse(brief,sources);
-    const converted=required.length?required.map(name=>name.replace(/\.(docm?|xlsm?|ppt[xm]?)$/i,(end,ext)=>{
+    const converted=required.length?required.map(name=>name.replace(/\.(docm?|xlsm?|pptm?)$/i,(end,ext)=>{
       const key=parser.unsupported[ext.toLowerCase()];
       manual.add(key);return '.'+note(key,'',1);
     })):parser.summarize(parsed.entries).names;
@@ -138,10 +139,10 @@ const DeliveryIntent=(()=>{
   // Store only the original file types and the selected alternatives. Deleted
   // draft text and attachment paths must not be kept or sent to providers.
   function substitutions(keys=[]){
-    if(!Array.isArray(keys)||keys.length>3||keys.some(key=>!['word','excel','ppt'].includes(key)))throw Error('请重新确认替代格式。');
+    if(!Array.isArray(keys)||keys.length>4||keys.some(key=>!['word','excel','ppt','legacySlides'].includes(key)))throw Error('请重新确认替代格式。');
     return unique(keys).map(key=>{
       const [,desc,suffix]=categories[key];
-      const original={word:'旧版 Word（.doc 或 .docm）',excel:'旧版 Excel（.xls 或 .xlsm）',ppt:'可编辑演示文稿（PPT/PPTX）'}[key];
+      const original={word:'旧版 Word（.doc 或 .docm）',excel:'旧版 Excel（.xls 或 .xlsm）',ppt:'可编辑演示文稿（PPT/PPTX）',legacySlides:'旧版或含宏的 PPT（.ppt 或 .pptm）'}[key];
       return {key,original,desc,suffix,text:'原要求为'+original+'，已选择改用'+desc+'（.'+suffix+'），不生成原格式。'};
     });
   }
@@ -160,7 +161,7 @@ const DeliveryIntent=(()=>{
     }
     return {names,types,counts};
   }
-  const formats={docx:'Word 文档',xlsx:'Excel 表格',pdf:'PDF 文件',html:'网页',md:'Markdown 文档',csv:'CSV 表格',tsv:'TSV 表格',json:'JSON 文件'};
+  const formats={pptx:'可编辑 PowerPoint 演示文稿',docx:'Word 文档',xlsx:'Excel 表格',pdf:'PDF 文件',html:'网页',md:'Markdown 文档',csv:'CSV 表格',tsv:'TSV 表格',json:'JSON 文件'};
   function outstanding(auto,names){
     return auto.types.flatMap(t=>{
       const n=(auto.counts?.[t]||1)-countNames(names,t);
@@ -184,10 +185,10 @@ const DeliveryIntent=(()=>{
     const next=parser.summarize(parsed.entries);
     const changed=next.types.length||next.names.length||parsed.entries.some(t=>t.kind);
     const onlyText=/(?:只要|只交|只保留|只需|仅需|仅要)(?:给我|一段)?(?:正文|文字)(?:即可|就好|就行|了)?(?:[。！!，,；;\n]|$)/.test(text);
-    const target=/(文档|预算表|表格|Word|Excel|PDF|CSV|PPTX?)\s*(?:文件|格式)?\s*(?:都|请)?(?:改为|改成|替换为|换成)/i.exec(text);
+    const target=/(文档|预算表|表格|Word|Excel|PDF|CSV|PPTX?|PowerPoint|幻灯片|演示文稿|演示稿)\s*(?:文件|格式)?\s*(?:都|请)?(?:改为|改成|替换为|换成)/i.exec(text);
     const replace=onlyText||!!(changed&&!target&&/(?:^|[\n。！!，,；;])\s*(?:请|现在|最后|最终|交付物|文件|格式|文件名|交付要求|需求|全部|都|统一|直接|请把交付物)*(?:改为|改成|替换为|换成|只交|只要|改交|只需|仅需|指定文件|改名|更名)/.test(text));
     const {drops,dropNames}=parsed;
-    if(changed&&target)drops.add(({文档:'docx',word:'docx',表格:'xlsx',预算表:'xlsx',excel:'xlsx',pdf:'pdf',csv:'csv',ppt:'ppt',pptx:'ppt'})[target[1].toLowerCase()]);
+    if(changed&&target)drops.add(({文档:'docx',word:'docx',表格:'xlsx',预算表:'xlsx',excel:'xlsx',pdf:'pdf',csv:'csv',ppt:'pptx',pptx:'pptx',powerpoint:'pptx',演示文稿:'pptx',幻灯片:'pptx',演示稿:'pptx'})[target[1].toLowerCase()]);
     if(replace)return {...next,replace,drops};
     const names=current.names.filter(n=>!dropNames.has(n)&&!drops.has(n.split('.').at(-1).toLowerCase()));
     const kept={names,types:[],counts:{}};

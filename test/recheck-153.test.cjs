@@ -74,14 +74,17 @@ test('拒绝表格、只要正文或在正文排表时不会硬要一个工作�
 });
 test('替代格式先征得同意，输入原稿、明确排除项和文件名不会被误换',()=>{
   const brief='参考原稿.pptx，做一份旅行攻略文档和一份PPT。';
-  const alt=intent.office(brief);
-  assert.deepEqual(alt.choices.map(x=>x.key),['ppt']);
+  assert.deepEqual(contract({brief}).types,['docx','pptx']);
+  assert.deepEqual(intent.office(brief).choices,[]);
+  const oldRequest='参考原稿.pptx，做一份旅行攻略文档和课件.ppt。';
+  const alt=intent.office(oldRequest);
+  assert.deepEqual(alt.choices.map(x=>x.key),['legacySlides']);
   assert.match(alt.nextBrief,/原稿\.pptx/);
-  assert.throws(()=>contract({brief}),/PPT/);
+  assert.throws(()=>contract({brief:oldRequest}),/PPT/);
   const rules=contract({brief:alt.nextBrief,requirements:{names:alt.nextNames}});
-  assert.ok(rules.types.includes('docx'));assert.deepEqual(rules.names,['演示稿.html']);
+  assert.ok(rules.types.includes('docx'));assert.deepEqual(rules.names,['课件.pptx']);
   assert.equal(intent.office('生成一份文档，不要表格和 PPT').choices.length,0);
-  assert.equal(intent.office('交付“和平与发展.pptx”和“预算.xls”').nextNames,'和平与发展.html，预算.csv');
+  assert.equal(intent.office('交付“和平与发展.pptx”和“预算.xls”').nextNames,'和平与发展.pptx，预算.csv');
 });
 test('自然语言的份数按交付物分组，格式别名不重复计算',()=>{
   const two='交付两份旅行攻略文档和一张可改价的预算表。';
@@ -96,7 +99,8 @@ test('直接做、协作和草稿以同一清单验收，少交一份或交错�
   const ctx={jobs:new Map(),materials:{choose(_ctx,_fields,j){j.sources=[];}}};
   const prefs={leader:'codex',reviewer:'codex',members:['codex']};
   for(const mode of ['direct','team'])for(const draft of [false,true]){
-    const j=prepareProject(ctx,{brief,mode},prefs,draft);
+    if(!draft)assert.throws(()=>prepareProject(ctx,{brief,mode},prefs),/先补充/);
+    const j=prepareProject(ctx,{brief:draft?brief:brief+'只做估算。',mode},prefs,draft);
     assert.deepEqual(j.criteria.types,['docx','xlsx']);
     const only=checkProduct(j,makeFiles({'攻略.docx':word,'预算.csv':sheet}));
     assert.equal(only.ok,false);assert.match(only.errors.join(' '),/Excel/);

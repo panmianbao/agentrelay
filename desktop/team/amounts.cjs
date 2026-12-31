@@ -110,7 +110,7 @@ function audit(job,tables,sources,product,check,note){
   const request=money.entries(job).map(x=>x.text).join('\n');
   const limits=money.rules(job),target=limits.total;
   for(const r of limits.unknown)check('核对'+r.name+'上限',false,r.source+'的“'+r.phrase+'”未能识别。请用明确的人民币数字补充'+r.name+'，例如总预算不超过 10000 元。');
-  const docs=[...sources.filter(f=>['md','txt','html','pdf','docx'].includes(f.ext)),{name:'成果摘要',body:product.summary},{name:'交付正文',body:product.document}];
+  const docs=[...sources.filter(f=>['md','txt','html','pdf','docx','pptx'].includes(f.ext)),{name:'成果摘要',body:product.summary},{name:'交付正文',body:product.document}];
   require('./people.cjs').audit(request,tables,docs,check,note);
   // A Word/Markdown table is evidence about the same delivery. Recompute it
   // separately; never add it to a workbook containing the same expenses.

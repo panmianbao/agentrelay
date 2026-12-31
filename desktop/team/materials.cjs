@@ -248,7 +248,7 @@ class Materials{
       return this.stage(pull(f,args.first,args.last,args.columns));
     }
     if(action==='pins'){
-      return [...ctx.jobs.values()].flatMap(x=>(x.pins||[]).map(p=>({...p,project:x.id,title:x.plan?.title||x.brief.slice(0,48)})))
+      return [...ctx.jobs.values()].flatMap(x=>(x.pins||[]).map(p=>({...p,project:x.id,title:x.currentTitle||x.plan?.title||x.brief.slice(0,48)})))
         .sort((a,b)=>b.updated.localeCompare(a.updated));
     }
     if(!j)fail('原项目已变化。');
@@ -292,7 +292,7 @@ class Materials{
     const pin=j.pins?.find(p=>p.id===args.pin);
     if(!pin)fail('约定已撤回，请重新选择。');
     if(action==='choosePin')return this.stage({name:'项目约定',origin:{project:j.id,pin:pin.id},kind:'pin',
-      text:pin.text,hash:digest(pin.text),range:(j.plan?.title||j.brief).slice(0,56),updated:pin.updated});
+      text:pin.text,hash:digest(pin.text),range:(j.currentTitle||j.plan?.title||j.brief).slice(0,56),updated:pin.updated});
     if(action==='unpin'){
       for(const [key,p] of this.parts)if(p.origin?.project===j.id&&p.origin.pin===pin.id)this.parts.delete(key);
       for(const job of ctx.jobs.values()){

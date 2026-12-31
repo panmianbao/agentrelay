@@ -4,13 +4,13 @@ const path=require('node:path');
 const {randomUUID,createHash}=require('node:crypto');
 const {Script}=require('node:vm');
 const office=require('./office.cjs');
-const allowed=/\.(?:docx|xlsx|pdf|md|txt|csv|tsv|json|html|css|js|cjs|mjs|jsx|ts|tsx|py|java|go|rs|sql|xml|vue|yaml|yml|toml|c|cpp|h|cs)$/i;
+const allowed=/\.(?:docx|xlsx|pptx|pdf|md|txt|csv|tsv|json|html|css|js|cjs|mjs|jsx|ts|tsx|py|java|go|rs|sql|xml|vue|yaml|yml|toml|c|cpp|h|cs)$/i;
 const hash=s=>createHash('sha256').update(s).digest('hex');
 function fail(text){throw Error(text);}
 function nameOf(value){
   if(typeof value!=='string')fail('文件名无效。');
   const name=value.normalize('NFC');
-  if(/\.(?:docm?|xlsm?|ppt[xm]?)$/i.test(name))fail('旧版 Office、含宏文件和 PPT 无法直接交付。可改用 .docx、.xlsx 或 .pdf，请先确认。');
+  if(/\.(?:docm?|xlsm?|pptm?)$/i.test(name))fail('旧版 Office 和含宏文件无法直接交付。可改用 .docx、.xlsx、.pptx 或 .pdf，请先确认。');
   const parts=name.split('/');
   if(!allowed.test(name)||name.length>112||parts.length>5||parts.some(p=>
     !p||p.length>70||p.startsWith('.')||p.trim()!==p||p.endsWith('.')||
@@ -63,7 +63,7 @@ function checkFolder(folder){
 }
 function outputName(job){
   if(!/^team-[0-9a-f]{32}$/.test(job.id))fail('项目编号无效。');
-  const prefix=String(job.plan.title).replace(/[^a-zA-Z0-9_\-\u3400-\u9fff]/gu,'').slice(0,24)||'作品';
+  const prefix=String(job.currentTitle||job.plan.title).replace(/[^a-zA-Z0-9_\-\u3400-\u9fff]/gu,'').slice(0,24)||'作品';
   if(job.copyId&&!/^[a-f0-9]{12}$/.test(job.copyId))fail('成果版本无效。');
   return prefix+'-'+job.id.slice(5,15)+(job.copyId?'-副本-'+job.copyId:'');
 }
@@ -96,7 +96,14 @@ function inspectExport(out,job){
       if(!stat.isFile()||stat.isSymbolicLink()||!fs.realpathSync(target).startsWith(base))return 'unsafe';
       const stamp=job.officeFiles?.find(p=>p.name===f.name&&p.source===f.sha256);
       const expected=stamp||(office.native(f.name)?fileInfo(job,f):{bytes:Buffer.byteLength(f.text),sha256:f.sha256});
-      if(stat.size!==expected.bytes||hash(fs.readFileSync(target))!==expected.sha256)return 'changed';
+      const stored=stat.size===expected.bytes?fs.readFileSync(target):null;
+      if(!stored||hash(stored)!==expected.sha256){
+        if(/\.pptx$/i.test(f.name)&&stat.size<=8*1024*1024&&stat.nlink===1){
+          try{require('./powerpoint.cjs').readSlides(stored||fs.readFileSync(target));}
+          catch{return 'damaged';}
+        }
+        return 'changed';
+      }
       return 'intact';
     }catch(e){return problem(e);}
   }

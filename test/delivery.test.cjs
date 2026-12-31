@@ -80,7 +80,7 @@ test('ambiguous tables and nested totals are flagged without treating subtotals 
   }
 });
 test('unsupported formats require explicit consent and cannot fall through to a single default document',()=>{
-  for(const [brief,label] of [['保存为旧稿.doc','Word'],['给我名单.xls','Excel'],['制作课件.PPTX','PPT'],['写一份PowerPoint','PPT']]){
+  for(const [brief,label] of [['保存为旧稿.doc','Word'],['给我名单.xls','Excel'],['制作课件.PPT','旧版或含宏的 PPT'],['交付演示.pptm','旧版或含宏的 PPT']]){
     assert.throws(()=>contract({brief}),new RegExp(label));
     assert.deepEqual(contract({brief},{allowUnsupported:true}).unsupported,[label]);
   }

@@ -50,7 +50,7 @@ function search(jobs,{query,deep=false}){
   const found=[];
   for(const j of jobs.values()){
     const hits=[],p=j.stage==='done'?j.product:undefined;
-    if(has(j.plan?.title||shortTitle(j.brief)))hits.push('标题');
+    if(has(j.currentTitle||j.plan?.title||shortTitle(j.brief)))hits.push('标题');
     if(p?.files.some(f=>has(f.name)))hits.push('文件名');
     if(j.pins?.some(pin=>has(pin.text)))hits.push('已确认约定');
     if(has(p?.summary))hits.push('结果摘要');

@@ -63,3 +63,27 @@ dialog:has(.recipes) .cap,dialog:has(.recipes) .bottom{z-index:1}
 .result-alert p{margin:6px 0;font-size:14px;line-height:1.5;max-height:7em;overflow:auto}
 .result-alert small{display:block;margin-top:7px;color:#705022}
 .delivery-checks:focus{outline:2px solid #1e8077;outline-offset:4px}
+
+/* Keep the estimate and the file actions adjacent to their own request. */
+.brief-check {display:flex;align-items:center;justify-content:space-between;gap:8px 18px;flex-wrap:wrap;border-top:1px solid var(--line);margin-top:6px;padding-top:6px}
+.brief-check.need {color:#77420c;font-weight:600}
+.brief-check span {flex:1 1 250px;overflow-wrap:anywhere}
+.brief-check button {flex:none}
+.brief-terms {margin-top:6px;line-height:1.65;color:var(--soft);font-weight:400;font-size:13px;overflow-wrap:anywhere}
+.fill-brief {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,202px),1fr));gap:14px 18px;margin:18px 0}
+.fill-brief label {display:grid;grid-template-columns:minmax(0,1fr);gap:5px;font-weight:600;font-size:14px}
+.fill-brief input {width:100%;min-width:0}
+.fill-brief small,.working-files small {font-weight:400;color:var(--soft);font-size:13px}
+dialog:has(.fill-brief) .bottom {flex-wrap:wrap;gap:8px}
+.working-files {display:grid;gap:4px;margin:0 0 14px;padding:11px 14px;background:var(--wash);border-radius:9px;line-height:1.6;overflow-wrap:anywhere}
+.working-files b {color:var(--hover)}
+.working-files strong,.office-handoff.warn small {color:#924d0c}
+.office-handoff {display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;flex:1 1 100%;min-width:0;border-bottom:1px solid var(--line);padding:0 0 8px}
+.office-handoff button.review-file {margin-right:auto;overflow-wrap:anywhere;word-break:break-all}
+.office-handoff small {color:var(--soft);font-size:13px;overflow-wrap:anywhere}
+.slide-reader {margin-top:10px;min-height:230px;padding:24px clamp(15px,4vw,44px);border-radius:8px;background:#fafbf8;color:#19393e;border:1px solid var(--line);overflow-wrap:anywhere}
+.slide-reader.cover {background:#123a40;color:white;display:flex;justify-content:center;flex-direction:column}
+.slide-reader.cover p {color:#abf1da}
+.slide-reader h3 {font-size:23px;line-height:1.4;color:inherit;margin-bottom:18px}
+.slide-reader p {font-size:16px;line-height:1.68;color:inherit;margin:11px 0}
+.slide-reader b {color:var(--accent)}

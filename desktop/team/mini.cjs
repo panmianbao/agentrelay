@@ -71,7 +71,7 @@ function status(jobs,privacy,ready=true){
   const base={ready,privacy,counts,stage:ready&&pick?state(pick):ready?'idle':'offline'};
   if(!ready||!pick||privacy)return base;
   const j=pick,stage=state(j),isProject=!!j.stage;
-  const title=safe(isProject?j.plan?.title||j.brief:provider(j.driver)+' 接收的任务');
+  const title=safe(isProject?j.currentTitle||j.plan?.title||j.brief:provider(j.driver)+' 接收的任务');
   const work=(j.steps||[]).flatMap((s,i)=>['running','reviewing'].includes(s.phase)?
     [provider(s.phase==='reviewing'?j.leader:s.owner)+' · '+(s.phase==='reviewing'?'检查':'')+safe(j.plan?.units?.[i]?.title)]:[]);
   if(!work.length)work.push(provider(stage==='final'?j.reviewer||j.leader:j.leader||j.driver)+' · '+

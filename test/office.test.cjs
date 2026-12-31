@@ -119,7 +119,8 @@ test('same-body PDF references require the Word source. PDF corruption and activ
 });
 test('office requests remain native; older formats still get a preflight alternative, mismatched totals fail acceptance',()=>{
   assert.equal(requests.office('请生成 Word、Excel 和 PDF','').choices.length,0);
-  assert.ok(requests.office('请做一个 PPT','报告.pptx').choices.length);
+  assert.equal(requests.office('请做一个 PPT','报告.pptx').choices.length,0);
+  assert.ok(requests.office('请做一个 PPT','报告.pptm').choices.length);
   const files=[],requirements={names:'活动方案.docx，活动预算.xlsx，活动方案.pdf',columns:'项目，数量，单价（元），金额（元）'};
   const job={brief:'规划活动，经费不超过 6000 元。',requirements};
   assert.equal(contract(job).names.length,3);

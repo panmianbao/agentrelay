@@ -2,6 +2,26 @@
 const {isDeepStrictEqual:same}=require('node:util');
 const questions=require('./questions.cjs');
 
+// Keep the original plan and Hub task titles immutable. Only a newly
+// accepted change may update the label used on the board and for new files.
+function refreshTitle(j){
+  delete j.currentTitle;
+  if(!j.plan?.title||!j.changes?.length)return;
+  const list=require('../ui/preflight.js');
+  const parts=require('./money-rules.cjs').entries(j).map(e=>e.text);
+  if(!list.travel(j.brief))return;
+  const old=list.facts([j.brief]).people;
+  const count=list.facts(parts).people;
+  if(!count||!old||old===count)return;
+  const title=j.plan.title.replace(/(?<![每各组间限第\d一二两三四五六七八九十])([单双一二两三四五六七八九十\d]{1,5})\s*(个?人)(?=(?:的|同|出|结伴|度假|旅行|旅游|自驾|自由|游|行|攻略|[一二三四五六七八九十\d]+[天日]|[·｜，、\s]|$))/gu,
+    (v,n,unit)=>{
+      const before=n==='双'?2:n==='单'?1:list.number(n);
+      if(before!==old)return v;
+      return (/^\d+$/.test(n)||count>10?count:'零一二三四五六七八九十'[count])+unit;
+    });
+  if(title!==j.plan.title)j.currentTitle=title;
+}
+
 function affected(units,slot) {
   const selected=new Set();
   // Dependencies can only refer backwards, so one pass includes all successors.
@@ -60,6 +80,7 @@ async function sync({job:j,request,log,guard}) {
   if(j.product)(j.drafts??=[]).push({before:changes,product:j.product,review:j.root.review});
   j.changes=[...previous,...updates];
   j.revision=changes;
+  refreshTitle(j);
   questions.revise(j,slots);
   for(const {slot,step} of replacements)j.steps[slot-1]=step;
   for(const key of ['product','audit','checks','saved','shorten','reuseDelivery'])delete j[key];
@@ -71,4 +92,4 @@ async function sync({job:j,request,log,guard}) {
   log([...new Set(updates.map(x=>x.author))].join('、')+' 更新了要求。'+j.message);
   return true;
 }
-module.exports={affected,changesFor,currentPlan,sync};
+module.exports={affected,changesFor,currentPlan,refreshTitle,sync};

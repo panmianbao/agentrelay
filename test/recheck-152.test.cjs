@@ -110,8 +110,10 @@ test('嵌套小计与多币种不可重复计入或放行',()=>{
   }
 });
 test('同一需求的文档和替代格式各自保留，不能默默丢失 Word 或把 HTML 标成原格式',()=>{
-  const brief='要求给我一份文档和PPT。',out=intent.office(brief);
-  assert.deepEqual(out.choices.map(x=>x.key),['ppt']);assert.ok(intent.outputs(out.nextBrief).types.includes('docx'));
+  // v1.5.2 already recorded this conversion. Don't relabel it when reopening in 1.6.
+  const out={nextBrief:'要求给我一份文档和可打印网页。',nextNames:'演示稿.html'};
+  assert.deepEqual(intent.outputs('要求给我一份文档和PPT。').types,['docx','pptx']);
+  assert.ok(intent.outputs(out.nextBrief).types.includes('docx'));
   const j=prepareProject(mock,{brief:out.nextBrief,requirements:{names:out.nextNames},substitutions:['ppt']},prefs);
   assert.deepEqual(j.substitutions,['ppt']);assert.ok(j.criteria.types.includes('docx'));
   assert.equal(audit(j,{'演示稿.html':'<html><body>测试</body></html>'}).ok,false);

@@ -3,7 +3,7 @@
 // No active content, file URLs, paths supplied by the model or live embeds.
 function fileReader({pick,modal,epoch,save,refreshFiles}){
   let ticket=0;
-  const states={intact:'本机文件与验收原稿一致',changed:'本机文件有修改，原稿已保留',missing:'文件已移动或缺失。仍可另存原稿',unsafe:'无法核实本机路径，仅显示已保存原稿'};
+  const states={intact:'本机文件与验收原稿一致',changed:'本机文件有修改，原稿已保留',damaged:'文件已损坏或无法读取。可以另存验收原稿',missing:'文件已移动或缺失。仍可另存原稿',unsafe:'无法核实本机路径，仅显示已保存原稿'};
   const pager=(page,pages)=>pages<2?'':'<div class="buttons file-nav">'+button('team-viewPage','上一页','','slim',page-1,page===0)+
     '<span>第 '+(page+1)+' / '+pages+' 页</span>'+button('team-viewPage','下一页','','slim',page+1,page+1>=pages)+'</div>';
   function grid(rows,page=0,positions){
@@ -16,6 +16,12 @@ function fileReader({pick,modal,epoch,save,refreshFiles}){
       (count>size?pager(page,Math.ceil(count/size)):'');
   }
   function view(data,page=0){
+    if(data.slides){
+      const at=Math.max(0,Math.min(page||0,data.slides.length-1)),slide=data.slides[at];
+      return pager(at,data.slides.length)+'<article class="slide-reader'+(slide.cover?' cover':'')+'">'+
+        '<h3>'+esc(slide.title)+'</h3>'+slide.blocks.map(b=>b.type==='table'?grid(b.rows):
+          '<p>'+(b.label?'<b>'+esc(b.label)+'</b>　':'')+esc(b.value)+'</p>').join('')+'</article>';
+    }
     if(data.rows)return grid(data.rows,page,data.positions);
     if(data.binary)return '<p>本机打印稿大小 '+Math.ceil(data.size/1024)+' KB</p>';
     if(!data.blocks)return '<pre class="file-raw" tabindex="0">'+esc(data.text)+'</pre>';
@@ -45,7 +51,7 @@ function fileReader({pick,modal,epoch,save,refreshFiles}){
       (impact.documents.length?'<p>请对照以下验收原稿检查金额、单价和人均费用。手改的文件请另行核对。</p>':'')+
       impact.documents.map(doc=>'<div class="impact-excerpt"><strong>'+esc(doc.name)+'</strong>'+
         (doc.hits.length?doc.hits.map(x=>'<p>原稿第 '+x.line+' 行　'+esc(x.text)+'</p>').join(''):'<p>没有可靠定位到旧金额。请检查摘要、分项和合计。</p>')+'</div>').join('')+
-      (impact.digest?'<p><strong>新表使用系统原稿样式。</strong>只带入你改过的数量、单价，不保留手改的字体、颜色、列宽或批注。原文件和手改稿都保留，不改文稿，不调用 AI。</p>'+
+      (impact.digest?'<p><strong>新表使用系统原稿样式。</strong>只带入你改过的数量、单价，不保留手改的字体、颜色、列宽或批注。备注里写的数字不会自动更新，请核对。原文件和手改稿都保留，不改文稿，不调用 AI。</p>'+
         '<div id="calc-action" data-digest="'+esc(impact.digest)+'">'+button('team-viewCalc','另存复算草稿','archive','slim')+'</div>':'')+
       '<small>如需 AI 重写文稿，可另建一版。开始前请核对接收人、轮数和费用上限。</small></section>';
   }
