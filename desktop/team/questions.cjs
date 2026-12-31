@@ -42,6 +42,8 @@ function answers(j,fields){
     const q=list.find(x=>x.id===id);
     if(!q)throw Error('问题已经更新，请核对后再补充。');
     if(typeof answer!=='string'||answer.length>2000||answer.includes('\0'))throw Error('每个问题请补充不超过 2000 个字。');
+    if(q.text.startsWith('请确认这笔限额。')&&answer.trim()&&/^[\s\d.,元块¥￥]+$/.test(answer))
+      throw Error('这里需要确认金额对应的范围。请写“仅此项”“全队总预算”，或写明项目和金额。');
     if(answer.trim())resolved.set(key(q.text),answer.trim());
   }
   if(list.length&&!resolved.size)throw Error('请至少补充一个问题的答案。');

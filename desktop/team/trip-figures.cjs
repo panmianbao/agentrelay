@@ -18,7 +18,17 @@ function verifyFigures(files,request,finance,scope,alternatives,check,note,grid)
   const all=[request,...files.map(f=>f.body)].map(compact);
   const contains=all.some(t=>/人均|每人|还剩|结余|余额|剩余|预算余|超支|超出预算|超预算|缺口|尚余|余款|不足/.test(t));
   const notice=new Set(),notify=s=>{if(!notice.has(s)){note(s);notice.add(s);}};
-  if(alternatives||all.some(t=>varied.test(t))){
+  // A request to label contingency costs does not create a second quote.
+  // Keep the warning for priced, unclear or multiple alternatives.
+  let wording=all[0];
+  if(!alternatives&&grid&&/备选方案/.test(wording)){
+    const options=all.slice(1).flatMap(t=>t.match(/备选[^\n。;|]*/g)||[]);
+    if(options.some(v=>/^备选\(免费\)/.test(v))&&options.every(v=>
+      /^备选(?:\(免费\)|不增加门票费)/.test(v)&&!/(?:\d+(?:\.\d+)?元|另计|另付|加价|报价|自费|方案[AB甲乙一二]|备选.*备选)/i.test(v))){
+      wording=wording.replace(/备选方案(?:要|请|需|应)?(?:分清|标明|注明|说明|写明|标注)是否(?:计价|收费|另计|计费)(?=[,。;！!？?\n]|$)/g,'');
+    }
+  }
+  if(alternatives||varied.test(wording)||all.slice(1).some(t=>varied.test(t))){
     if(contains)notify('待核对人均与余额。涉及不同报价、币种或分摊方式，请先确认采用哪份合计、哪些人分摊、是否含预备金。');
     return;
   }

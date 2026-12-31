@@ -9,7 +9,7 @@ const Deliverables=(()=>{
   const terms=/(?<![a-z0-9_.])(?:word|excel|docx|xlsx|pptx?|powerpoint|pdf|html|json|csv|tsv|markdown)\b|演示文稿|幻灯片|演示稿|文档|(?:预算(?:费用)?|费用|开支|报价|成本|报销|价格|支出|经费|收支|支出费用)(?:明细|清单|汇总)?表(?:格)?|明细表(?:格)?|行程表|工作簿|电子表格|表格|(?<=调价格的|改价格的|调价的|改价的)表|网页/ig;
   const quantity=/(?:^|[^\d])([1-9]|1[0-2]|十一|十二|[一二两三四五六七八九十])\s*(?:[份张篇套]|个(?!人|孩子|房间|朋友|同事)|本(?!书店))/g;
   const input=/输入|上传|我有|用过|已发|收到|原文件|附件|提取|读入|读取|查看|参考|原有|原先的|以前的|之前的|现有|已有|分析|根据|基于|按照|导入|来自|所附|我(?:已|刚)?(?:发|提供[的了]|给你)|提供的|给出的|给你的|示例|例子|举例|例如|比如|模板中|总结|解读|比较|核对|检查|审阅|打开|解析|阅读|查阅|从(?![^，。；]{0,14}(?:出发|旅游|旅行|去往|到达|飞往|前往))|把|将|使用|兼容|讲解|介绍|研究|学习|教我|告诉我|解释|如何|怎么|支持/g;
-  const instruction=/交付(?:文件|物)?|提供(?![的了])|随附|附上|附(?!件)|给我|给出|另附|另给|另交|再给|再交|额外给|最终交|最后交|要有|另存(?:为)?|写(?:成|为)?|保存(?:为|到)?|修改为|改成|改为|替换为|换成|导出(?:为)?|生成|整理成|整理为|转(?:换)?[成为]|输出|提交|需要|制作|发我|打印|想要|我要|只要|只需|要一|做(?:成)?|文件名|必交(?:文件)?|指定文件|创建|命名(?:为)?|叫做|更名为/g;
+  const instruction=/交付(?:文件|物)?|提供(?![的了])|随附|附上|附(?!件)|给我|给出|另附|另给|另交|再给|再交|额外给|最终交|最后交|只交|仅交|要有|另存(?:为)?|写(?:成|为)?|保存(?:为|到)?|修改为|改成|改为|替换为|换成|导出(?:为)?|生成|整理成|整理为|转(?:换)?[成为]|输出|提交|需要|制作|发我|打印|想要|我要|只要|只需|要一|做(?:成)?|文件名|必交(?:文件)?|指定文件|创建|命名(?:为)?|叫做|更名为/g;
   const negative=/不必|不需要|不要求|不想要|不应|不用|无需|不要|请勿|切勿|避免|勿|不再|不单独|不另外|不另|不准|不许|(?<!分)别|不(?:生成|交付|输出|导出|提供|做|含|支持)|禁止|取消|去掉|忽略|排除|省去|无需再/g;
   const positive=/^(?:请|我|你|再|也|另外|另外再|还有|同时|并且|并|另|单独|额外|另外再给我)?\s*(?:请|要|给|想要|交|来|生成|发|附|做|写|带上|制作|提供|需要|只需)/;
   const connected=/(?:以及|并且|另外|另附|并附|同时|和|与|及|或|加上|再(?:做|附|给|交|写)|[+＋、&])/;
@@ -39,7 +39,7 @@ const Deliverables=(()=>{
     let stem=/[\p{L}\p{M}0-9_./-]+$/u.exec(left)?.[0]||'';
     if(!stem)return left.length;
     const offset=left.length-stem.length;
-    const marker=last(stem,/(?:文件名(?:为|叫|是)?|命名为|名为|叫做|另存为|保存为|导出为|输出为|整理成|整理为|更名为|改名为|转(?:换)?[成为]|写成|写为|改为|改成|交付(?:文件)?|输出|生成|给我|制作|提交|创建|导出|提供[了的]?|另附|附上|查看|上传[了的]?|我发的|收到的?|读取|来自|参考|根据)(?=.)/g);
+    const marker=last(stem,/(?:文件名(?:称)?(?:分别|依次)?(?:为|叫|是|包括)?|(?:分别|依次)?命名为|名为|叫做|另存为|保存为|导出为|输出为|整理成|整理为|更名为|改名为|转(?:换)?[成为]|写成|写为|改为|改成|交付(?:文件)?|输出|生成|给我|制作|提交|创建|导出|提供[了的]?|另附|附上|查看|上传[了的]?|我发的|收到的?|读取|来自|参考|根据)(?=.)/g);
     if(marker)stem=stem.slice(marker.index+marker[0].length);
     const split=last(stem,/(?:文档|表格?|网页|文件|清单|攻略|明细|Word|Excel|PDF|PPTX?|CSV|JSON|HTML)(?:以及|和|与|及|另加|并附)(?=.)|(?:以及|和|与|及)(?=[一两二三四五六七八九十1-9][份张个])/gi);
     if(split)stem=stem.slice(split.index+split[0].length);
@@ -83,6 +83,15 @@ const Deliverables=(()=>{
       found.push({start:m.index,end:m.index+m[0].length,at:m.index,ext,kind:type?undefined:unsupported[term],term,
         mode:term==='文档'||term==='网页'||!type&&!unsupported[term]?'plain':'format'});
     }
+    // “写一份策划书和一个幻灯片” explicitly counts two outputs.
+    // A request for a plan alone, a reference or a named format stays unchanged.
+    for(const m of masked.join('').matchAll(/策划书(?=\s*(?:和|及|与|另加|以及|、)\s*(?:一|1)(?:个|份|套)\s*(?:可编辑的?|配套的?)?\s*(?:PPTX?\b|PowerPoint\b|幻灯片|演示文稿))/ig)){
+      const phrase=text.slice(0,m.index).split(sentence).at(-1);
+      if(!/(?:写|撰写|制作|做|交付|提供|生成|提交|给我|准备)\s*[一1]份[\p{Script=Han}]{0,14}$/u.test(phrase)||
+         /参考|根据|按照|不要|不用|如何|怎么|只需|仅需|正文|文字|Word|PDF|Markdown|文档|PPT|大纲|格式/i.test(phrase)||
+         /(?:只要|只交|仅需|只需|仅交|不需要|不要|不用|无需).{0,10}(?:正文|文字|Word|文档)|策划书.{0,6}(?:用|为|给|转|存|要|导出|格式).{0,6}(?:Word|PDF|Markdown|文本|PPT)/i.test(text))continue;
+      found.push({start:m.index,end:m.index+m[0].length,at:m.index,ext:'docx',term:m[0],mode:'plain'});
+    }
     return found.sort((a,b)=>a.start-b.start);
   }
   function classify(t,before,after,inherited,known){
@@ -94,7 +103,14 @@ const Deliverables=(()=>{
       /^(?:再|还|也|额外|单独|专门|另外|继续|给我|帮我|去|另|新|为我|任何|生成|做|写|提供|输出|导出|交付|制作|附上|保存|发我|\s)*$/.test(before.slice(exclude.index+exclude[0].length,output.index)));
     if(neg&&/^(?:文件|文档|表格)?(?:模板|教程|示例)/.test(suffix))return 'skip';
     if(neg||/^(?:也)?(?:不必|不需要|不要求|不用|无需|不要|取消|去掉)(?:了|交付|提供|生成|做|另给|再做|重复(?:交|发|提交|提供|生成)|$)/.test(suffix))return 'exclude';
-    const force=output&&(!source||output.index>=source.index);
+    // “制作一个介绍社团的网页” names the deliverable. “介绍如何制作网页”
+    // requests an explanation. Do not let a noun undo an explicit request.
+    const intro=t.ext==='html'&&!known&&source?.[0]==='介绍'&&
+      (output&&source.index>output.index||last(before.slice(0,source.index),quantity)&&!last(before.slice(0,source.index),input))&&
+      /^(?:[\p{L}\d]{0,20}的|页|用的)?\s*$/u.test(before.slice(source.index+2))&&
+      !/(?:怎么|如何|怎样|教学|教程|教我|请讲解|示例|例如|讲讲|解释一下|只写|文案|不交付)/.test(before)&&
+      !/^(?:的?\s*(?:设计|制作|文案|说明|教程|方案|内容|脚本|排版|操作|方法|步骤|用法|Word|PPT|PDF|文档|演示稿|幻灯片)|介绍)/i.test(suffix);
+    const force=intro||output&&(!source||output.index>=source.index);
     // In “一份预算表（Excel）仅供参考” the qualifier belongs to
     // both tokens. Do not emit the first noun as an extra spreadsheet.
     if(!force&&/^(?:[（(]\s*(?:word|docx|pptx?|powerpoint|excel|xlsx|pdf)\s*(?:文档|表格|格式|文件|版)?\s*)?(?:[)）]\s*)?(?:作为|用作|当作|仅供|仅作|只作|只作为|仅作为|只供)(?:原始)?(?:参考|输入|来源|素材|模板)/i.test(suffix))return 'input';
@@ -110,6 +126,7 @@ const Deliverables=(()=>{
     if(t.mode==='format'&&!known&&(!source||force||/使用$/.test(before.trim())&&!last(before.trim().slice(0,-2),input))&&
        ((assigned||bracketed)&&!/^(?:的)?(?:内容|数据|原稿|作为参考|作参考|参考|模板中|还是|吗|么|行吗|可以吗)/.test(suffix)||
         t.ext==='html'&&/^(?:格式)?(?:的)?(?:单文件|单页|一个文件)(?:版|形式|交付|提交|给我|输出|就行|即可|$)/.test(suffix)))return 'output';
+    if(intro)return 'output';
     if((source&&!force)||(!force&&known))return 'input';
     if(/(?:如何|怎么|教我|讲解|介绍|研究|学习|示例|比如|例如|告诉我|解释)[^，。；]{0,42}$/.test(before)&&!/(?:再|另外|之后|然后|并)给我/.test(before))return 'input';
     // A named assignment at the end of a clause is independent.
@@ -134,11 +151,16 @@ const Deliverables=(()=>{
     if(/^(?:的?(?:格式|说明|内容|模板中|提取|操作|示例|教程|排版建议|设计建议|文案|方案|参考|怎么|如何)|放在|列在|写在|嵌入)/.test(suffix))return 'skip';
     if(/(?:在|加入|包含|插入|写入|显示|列入|附在|放入|放在|嵌入|内含|含有|附有|含|文中|里面|正文里?|文内|回复里|下方|里面用|用|以|通过|直接用)\s*(?:一张|一份|一个|简单的?|如下|下面的?)?\s*$/.test(before)&&
       !/单独|另外|另附|另给/.test(before))return 'skip';
-    if(t.ext==='html')return /(?:离线|单页|单文件|可打印|静态)(?:的)?$/.test(before)||force||inherited==='output'?'output':'skip';
+    if(t.ext==='html')return /(?:离线|单页|单文件|可打印|静态|(?:另(?:外)?[一1]|第[二2])(?:个|份|张)\s*)(?:的)?$/.test(before)||force||inherited==='output'?'output':'skip';
     if(t.ext==='docx'){
       if(/纯文本|文本$|markdown\s*$|pdf\s*$/i.test(before))return 'skip';
       return force||inherited==='output'||last(before,quantity)||!before.trim()||/^(?:和|与|及|$)/.test(suffix)&&positive.test(before)?'output':'skip';
     }
+    // Directions for a row or cell in a document are not new workbooks.
+    // Explicit requests such as “另做两份预算表，…” still count.
+    if(t.ext==='xlsx'&&t.mode==='plain'&&
+      /^(?:的|中|里|内)?(?:末行|最后一行|合计行|总计行|表尾|末尾|首行|表头|备注(?:列|栏)?|第.{1,4}[行列]|单元格)/.test(suffix)&&
+      !force&&!/(?:另附|独立|生成|单独|制作|提供|交付)/.test(before))return 'skip';
     const editable=/(?:可|能|方便|支持|可以|允许|便于|随时|自行|手动).{0,9}(?:改价|改(?:单)?价|调价|编辑|修改|调整|改动|更改|填写|改金额)|自动(?:算|计算|合计)|带公式|可调整/.test(before+suffix.slice(0,12));
     const standalone=/(?:单独|另做|另给|另交|另附|另外|独立|电子|新建|导出|下载|保存|交付)/.test(before);
     if(/^(?:在正文|放到|直接写|直接列|展示|显示|形式|呈现|列出|列明|表示|就放|放进|即可在)/.test(suffix))return 'skip';
@@ -236,9 +258,14 @@ const Deliverables=(()=>{
           const between=text.slice(prior.end,t.start);
           const again=/(?:再|另|额外|追加|增加|补|多)(?:一|给|写|做|交|附|出|加|生成|要|提供|制作|留|来)|还有|第二份|不同版本/.test(before);
           const distinct=last(before,quantity)&&!/(?:各|每)\s*[一1]份/.test(before);
-          const describesOne=t.ext==='html'&&(justOne.test(before+'HTML')||
+          // An instruction about the file format may follow gameplay or layout
+          // details. Only a bare format restatement can share an earlier page.
+          const samePage=!prior.name&&prior.ext==='html'&&t.mode==='format'&&prior.term==='网页'&&
+            /^(?:请|需要|最终|最后|交付时|格式|请最终|请最后|分别|都|最终请)?\s*(?:给我|给|提交|交付|输出|提供|保存为|做成|生成|返回|用|发我|交|要)?\s*(?:[一1]\s*[个份张])?\s*(?:单文件|可离线(?:运行|打开)?的?)?\s*$/i.test(before)&&
+            /^(?:\s*(?:文件|格式|单文件|网页|版))?\s*(?:即可|就行|就好|给我|交付|下载|能打开|的文件)?\s*$/i.test(after);
+          const describesOne=t.ext==='html'&&(samePage||justOne.test(before+'HTML')||
             prior.term==='网页'&&/(?:最后|最终|格式为|保存成|打包成|也就是|即|也称|输出为|保存为)(?:给我|交付|生成|给|输出)?(?:[一1][份个])?\s*$/.test(before.trim()));
-          if(!again&&(describesOne||
+          if(!again&&!/^(?:另外|另|再|单独|额外)/.test(before.trim())&&(describesOne||
               !distinct&&(sentence.test(between)||entries.at(-1)!==prior&&/^(?:\s|和|、|及|与|[+＋]|以及)*$/.test(before))))t.separate=false;
         }
         entries.push(t);

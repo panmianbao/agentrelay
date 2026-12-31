@@ -134,7 +134,11 @@ function paragraph(type,value,hasTable){
   const strong=type==='h3';
   const v=value.replace(/^–\s+/,'');
   const label=!strong&&/^([^｜|：:]{1,9})\s*[｜|：:]\s*(.{2,})$/u.exec(v);
-  const paired=label&&!/^\d+$/.test(label[1])&&units(label[1])<=6.8;
+  // A colon inside a time, ratio or URL belongs to the text. An earlier
+  // real heading (“集合：下午约15:00”) may still be styled independently.
+  const colon=label&&/[:：]/.test(v[label[1].length]);
+  const literal=colon&&(/[0-9０-９]\s*$/.test(label[1])&&/^[0-9０-９]/.test(label[2])||/^\/\//.test(label[2]));
+  const paired=label&&!literal&&!/^\d+$/.test(label[1])&&units(label[1])<=6.8;
   const font=strong?21:hasTable?17.5:20;
   const copy=paired?label[2]:v;
   const lines=lineCount(copy,span-(paired?162:0),font);

@@ -191,6 +191,10 @@ function checkProduct(job,product=job.product,{legacy=false,saved=false}={}){
     }
     if(['txt','md','csv','tsv','json','html','xlsx','docx','pptx','pdf'].includes(ext))sources.push({name,body,ext});
   }
+  if(!legacy&&!saved){
+    const content=require('./content-check.cjs');
+    for(const source of sources)content.inspect(source,request,check,msg=>notes.push(msg));
+  }
   const sets=legacy?[]:spec.fileRules||[];
   function columnsFor(columns,scope={}){
     if(!columns.length)return;
@@ -204,7 +208,7 @@ function checkProduct(job,product=job.product,{legacy=false,saved=false}={}){
   columnsFor(spec.columns,legacy?{}:spec.columnScope);
   for(const rule of sets)columnsFor(rule.columns,rule);
   if(!legacy)require('./same-copy.cjs').verifyCopies(job,files,check,msg=>notes.push(msg));
-  const finance=legacy?null:audit(job,tables,sources,product,check,msg=>{if(!notes.includes(msg))notes.push(msg);},{historical:saved});
+  const finance=legacy?null:audit(job,tables,sources,product,check,msg=>{if(!notes.includes(msg))notes.push(msg);},{historical:saved&&job.checks?.revision!==9,previous:saved});
   if(!legacy&&!saved)require('./delivery-check.cjs').verify(job,sources,tables,finance,check,msg=>notes.push(msg));
   for(const n of [...spec.numbers,...sets.flatMap(s=>s.numbers.map(n=>({...n,file:s.name})))]){
     const hits=[];
@@ -246,7 +250,7 @@ function checkProduct(job,product=job.product,{legacy=false,saved=false}={}){
     check(title,present&&!bad,bad?bad.name+' 写了 '+bad.v+'，应为 '+title:'请在交付文件中明确写出 '+title);
   }
   const errors=items.filter(x=>!x.ok).map(x=>x.detail);
-  return {revision:9,...(finance?{finance}:{}),notes,items:items.map(x=>x.ok?{label:x.label,ok:true}:x),errors,ok:!errors.length,
+  return {revision:10,...(finance?{finance}:{}),notes,items:items.map(x=>x.ok?{label:x.label,ok:true}:x),errors,ok:!errors.length,
     files:files.map(({name,sha256,text})=>({name,sha256,characters:text.length}))};
 }
 module.exports={contract,checkProduct,table,equation,explicit};

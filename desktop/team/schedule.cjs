@@ -58,6 +58,7 @@ function prepareProject(ctx,fields,options,draftOnly=false){
   if(!draftOnly){
     require('./money-rules.cjs').verifyLimits(job,{preflight:true});
     const q=require('../ui/preflight.js').inspect(require('./carry.cjs').request(job),job.criteria,job.ignoredFiles).questions;
+    if(q.some(x=>x.required))throw Error('你要求先确认人数。请在需求里补充总人数，例如“全队 4 人”。本次尚未发送。');
     if(q.length)throw Error('请先补充'+q.map(x=>x.label).join('、')+'，或明确写“只做估算”。本次尚未发送。');
   }
   return job;

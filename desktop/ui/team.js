@@ -9,7 +9,7 @@ function createTeamBoard({modal,current,events,visible,sync,toast,problem,curren
     verified:'已通过',waiting:'等你补充',rework:'退回修改',paused:'已暂停'};
   const holds={fee:['需调整费用','gold'],rounds:['需调整轮数','gold'],connection:['需检查连接','gold'],
     action:['需要处理','red'],parked:['暂时搁置','gray'],answer:['等我回答','gold']};
-  const badge=j=>pill(...(j.usage?.editable?['待确认分工','blue']:j.checks?.ok===false&&['paused','failed'].includes(j.stage)?['需修正交付','gold']:holds[j.attention]||stages[j.stage]||['等候','gray']));
+  const badge=j=>pill(...(j.stage==='done'?['文件已保存','green']:j.usage?.editable?['待确认分工','blue']:j.checks?.ok===false&&['paused','failed'].includes(j.stage)?['需修正交付','gold']:holds[j.attention]||stages[j.stage]||['等候','gray']));
   const label=TeamGuide.name;
   const source=()=>current()||{projects:[]};
   const pick=()=>source().projects.find(j=>j.id===selected);
@@ -228,9 +228,9 @@ function createTeamBoard({modal,current,events,visible,sync,toast,problem,curren
   // Every warning applies to the current form only. Re-evaluate the remaining
   // checks on confirmation rather than reusing a stale request object.
   let pendingChoice;
-  function promptChoice(title,body,choices){
+  function promptChoice(title,body,choices,validate){
     const snapshot=JSON.stringify([epoch,brief,requirements,options,daily.state().data]);
-    pendingChoice={snapshot,choices};
+    pendingChoice={snapshot,choices,validate};
     modal(title,body,button('dismiss','返回修改')+choices.map(([text],i)=>
       button('team-decide',text,'',i===choices.length-1?'primary':'slim',i)).join(''));
   }
@@ -258,7 +258,10 @@ function createTeamBoard({modal,current,events,visible,sync,toast,problem,curren
   }
   function checklistNotice(plan){
     const {questions,assumptions,recommendation}=plan;
-    return (questions.length?'<div class="brief-check need"><span>还需补充　'+esc(questions.map(q=>q.label).join('、'))+'</span>'+
+    const known=plan.known;
+    const facts=[plan.route&&'往返路线　'+plan.route.from+' ↔ '+plan.route.to,known?.people&&known.people+' 人',known?.days&&known.days+' 天',known?.nights&&known.nights+' 晚'].filter(Boolean);
+    const route=facts.length?'<div class="brief-terms">已识别'+esc(facts.join(' · '))+'</div>':'';
+    return route+(questions.length?'<div class="brief-check need"><span>还需补充　'+esc(questions.map(q=>q.label).join('、'))+'</span>'+
         button('team-fillBrief','一起补充','note','slim')+'</div>':'')+
       (assumptions.length?'<div class="brief-terms">'+(questions.length?'若先估算':'暂用条件')+'　'+esc(assumptions.join('，'))+'</div>':'')+
       (recommendation?'<div class="brief-check"><span>想自己改价？可加一份自动合计的 Excel 预算表。</span>'+
@@ -287,13 +290,26 @@ function createTeamBoard({modal,current,events,visible,sync,toast,problem,curren
       if(!answers.length){$('team-brief').focus();return;}
       appendConditions(answers.map(a=>a.replace(/[。；]+$/,'')+'。').join(''));
     };
-    promptChoice('补充旅行信息',
-      '<p>只填确定的就好。内容会先写回需求，确认后才会发给 AI。</p><div class="fill-brief">'+
+    const validate=()=>{
+      for(const q of plan.questions.filter(x=>x.required)){
+        const field=$('fill-'+q.id);
+        const answer=ProjectChecklist.answer(q.id,field.value);
+        if(q.id==='people'&&!ProjectChecklist.facts([answer]).people){
+          field.setCustomValidity('你希望先确认人数。请填实际人数，如 4 人，再确认。');
+          field.oninput=()=>field.setCustomValidity('');
+          field.focus();field.reportValidity();return false;
+        }
+      }
+      return true;
+    };
+    const optional=plan.questions.some(q=>!q.required);
+    promptChoice(plan.trip?'补充旅行信息':'确认参与人数',
+      '<p>'+(plan.questions.some(q=>q.required)?'你要求先确认人数，请填写后再开始。':'只填确定的就好。')+'内容会先写回需求，确认后才会发给 AI。</p><div class="fill-brief">'+
       plan.questions.map(q=>'<label for="fill-'+q.id+'">'+esc(q.label)+
-        '<input maxlength="80" autocomplete="off" id="fill-'+q.id+'" placeholder="'+esc(q.example)+'">'+
-        '<small>留空估算时，'+esc(q.fallback)+'</small></label>').join('')+
-      '</div><p class="brief-terms">旅行预算只用于计算旅费，不会改动 AI 费用设置。</p>',
-      [['其余先按估算',()=>save(true)],['补充到需求',()=>save(false)]]);
+        '<input maxlength="80" autocomplete="off" id="fill-'+q.id+'" '+(q.required?'required aria-required="true" ':'')+'placeholder="'+esc(q.example)+'">'+
+        '<small>'+(q.required?'请填实际总人数，未确认不会发送':('留空估算时，'+esc(q.fallback)))+'</small></label>').join('')+
+      '</div>'+(plan.trip?'<p class="brief-terms">旅行预算只用于计算旅费，不会改动 AI 费用设置。</p>':''),
+      [...(optional?[['其余先按估算',()=>save(true)]]:[]),['补充到需求',()=>save(false)]],validate);
   }
   function workingList(j){
     if(!j.criteria||j.stage==='done'||j.stage==='ended')return '';
@@ -333,6 +349,25 @@ function createTeamBoard({modal,current,events,visible,sync,toast,problem,curren
     if(daily.recommend($('team-brief')))showOptions();
     previewRequest();
     focusQuick($('quick-'+type));
+  }
+  // Preview only the typed request on this computer, using the same
+  // calculation as delivery. A slow response must not replace newer input.
+  let amountTimer;
+  function previewLimits(box,text){
+    clearTimeout(amountTimer);
+    if(!/(?:预算|上限|经费|至多|限额|不超|[元块¥￥]|封顶|最多|追加|费用)/.test(text))return;
+    const target=document.createElement('div');
+    target.className='brief-terms';target.hidden=true;
+    box.append(target);
+    amountTimer=setTimeout(async()=>{
+      if(!target.isConnected)return;
+      try{
+        const limits=await window.relay.team('previewLimits',{brief:text});
+        if(!target.isConnected||!limits?.length)return;
+        target.textContent='本机识别的预算　'+limits.map(v=>v.text).join(' · ')+'。AI 使用费另计。';
+        target.hidden=false;box.hidden=false;
+      }catch{/* A disconnected preview never starts or approves a project. */}
+    },130);
   }
   function previewRequest(){
     const box=$('output-preview');if(!box)return;
@@ -379,6 +414,7 @@ function createTeamBoard({modal,current,events,visible,sync,toast,problem,curren
     box.hidden=!parts.length&&!inferred.length&&!sources.length&&!note;
     box.innerHTML=(sources.length?'<span>输入资料　'+esc(sources.join('、'))+'</span><br>':'')+esc(parts.join('　'))+
       (inferred.length?button('team-editFiles','调整交付项','settings','link'):'')+note;
+    previewLimits(box,text);
   }
   function editOutput(j){
     remember();
@@ -654,19 +690,19 @@ function createTeamBoard({modal,current,events,visible,sync,toast,problem,curren
   }
   function projectMoney(j){
     const limits=j.limits||[],values=j.checks?.finance;
-    const limit=limits.find(x=>x.name==='总额'),changes=limits.filter(r=>r.previous!=null||r.amount==null);
-    if(!values&&!limit&&!changes.length)return '';
+    const limit=limits.find(x=>x.name==='总额');
+    if(!values&&!limits.length)return '';
     const cash=n=>n==null?'未注明':(n/100).toLocaleString('zh-CN',{maximumFractionDigits:2})+' 元';
     const cell=(k,v)=>'<div><dt>'+k+'</dt><dd>'+esc(cash(v))+'</dd></div>';
     const delta=values?.limit!=null&&values.sum!=null?values.limit-values.sum:null;
-    const variation=delta==null||!j.checks?.ok||values.missing?.length?'':(delta===0?'正好达到'+(values.hard?'上限':'目标'):(delta<0?'高出':'低于')+(values.hard?'上限 ':'目标 ')+cash(Math.abs(delta)));
+    const variation=delta==null||j.checks?.revision<10&&values.limit!==limit?.amount||!j.checks?.ok||values.missing?.length?'':(delta===0?'正好达到'+(values.hard?'上限':'目标'):(delta<0?'高出':'低于')+(values.hard?'上限 ':'目标 ')+cash(Math.abs(delta)));
     const detail=values?
       (j.checks.ok?'':'有不一致，待更正。')+'依据 '+values.source+' 复算，AI 服务费另计。'+
         (values.reserve!=null?'预备金已计入合计。':'')+(values.paid!=null?'已付只作记录，不重复相加。':'未注明不等于 0 元。')+
         (values.missing?.length?' 还需核对 '+values.missing.join('、')+'。':''):
       (j.checks?.revision&&j.checks.revision<5?'历史项目仅展示当前规则对原始要求的解读，文件保持原验收记录。':'这是项目预算，AI 服务费另计。');
     return '<section class="project-money"><div class="between"><strong>'+esc(limit?.hard?'预算上限':'项目预算')+'</strong>'+(variation?pill(variation,delta<0?'gold':'green'):'')+'</div>'+
-      (changes.length?changes:[limit].filter(Boolean)).map(r=>'<p>'+esc(r.text)+' <small>（'+esc(r.source)+'）</small></p>').join('')+
+      limits.map(r=>'<p>'+esc(r.text)+' <small>（'+esc(r.source)+'）</small></p>').join('')+
       (values?'<dl>'+cell('计划开销',values.planned)+cell('预备金',values.reserve)+cell('费用合计',values.sum)+cell('已付金额',values.paid)+'</dl>':'')+
       '<small>'+esc(detail)+'</small></section>';
   }
@@ -779,7 +815,7 @@ function createTeamBoard({modal,current,events,visible,sync,toast,problem,curren
     }
     if(fee)return button('team-day-limit','调整费用上限','settings','primary slim',j.id,busy);
     if(blocked)return '<small>所需轮数超过项目上限 120 轮，请先精简要求或分工。</small>';
-    const canFix=localRemedy(j);
+    const canFix=!!(j.checks?.ok===false&&!j.question&&j.canCorrect);
     const action=canFix&&more?'请 AI 补交 · 增加 '+more+' 轮':more?(answer?'补充并调整轮数':'还需 '+more+' 轮 · 调整并继续'):
       pro.length?'确认模型后继续':answer?'补充并继续':canFix?'请 AI 补交':j.audit?.canShorten?'继续分段检查':'继续处理';
     return button('team-resume',action,'play','primary slim',j.id,busy||!!inactive);
@@ -817,6 +853,13 @@ function createTeamBoard({modal,current,events,visible,sync,toast,problem,curren
     return !!(j.canCorrect&&DeliveryIntent.inferred(daily.carryText(j.brief,j.edition||{}),j.requirements?.names,(j.sources||[]).map(x=>x.name)).length&&
       j.checks?.errors?.some(t=>/缺少指定文件|缺少.*（\.|只收到/.test(t)));
   }
+  function issue(j){
+    if(!['failed','paused'].includes(j.stage)||j.question||!j.checks?.errors?.length)return '';
+    const errors=j.checks.errors.join(' ');
+    if(/缺少指定文件|缺少.*（\.|只收到/.test(errors))return '交付要求有待核对';
+    if(/只有占位|缺少.*正文/.test(errors))return '内容待补充';
+    return /元|金额|预算|单价|超支|合计/.test(errors)?'金额待核对':'交付条件待核对';
+  }
   function attention(j,inactive){
     const check=fileState(j),errors=j.checks?.errors||[],notes=j.checks?.notes||[];
     const changed=check?.files?.filter(f=>f.status!=='intact')||[];
@@ -825,12 +868,15 @@ function createTeamBoard({modal,current,events,visible,sync,toast,problem,curren
     const reasons=[...priority,...changed.map(f=>f.name+({missing:' 已移动或缺失',damaged:' 已损坏或无法读取，请另存原稿',changed:' 已被修改',unsafe:' 目前无法核实'}[f.status]||' 需要核实')),...errors,...notes];
     if(!reasons.length||!['done','paused','failed','waiting'].includes(j.stage))return '';
     const canEdit=localRemedy(j);
-    const verb=errors.length?'交付条件未满足 · 需修正':changed.length?'本机文件有变化':j.saved?'文件已保存':'尚未保存';
+    const verb=errors.length?(issue(j)||'交付条件未满足')+' · 需修正':changed.length?'本机文件有变化':j.saved?'文件已保存':'尚未保存';
     return '<aside class="result-alert" role="status"><b>'+esc(verb)+(errors.length?'':' · 还有 '+reasons.length+' 项请确认')+'</b>'+
       '<p>'+esc(priority.length?priority.join('、'):reasons[0])+'</p>'+
       (missing.length?'<p>'+esc(j.usage?.needed?'请 AI 补交还需至少 '+j.usage.needed+' 轮，确认后才会继续。':'请 AI 补交会使用新一轮额度。')+
         (canEdit?' 识别有误可在本机修改清单后重检，不调用 AI。':'')+'</p>':'')+
-      (canEdit?continueButton(j,false,inactive)+button('team-editFiles','识别有误 · 本机重检','settings','slim',j.id):'')+
+      (j.canRecheck?'<p>可用当前规则复查旧稿。不会增加轮数，也不改变原要求。'+(j.mode==='direct'?'通过后保存到本机。':'通过后等你确认再交给 AI 复核。')+'</p>'+
+        button('team-recheckOriginal','按原要求本机重检','shield','primary slim',j.id,busy||!!inactive):'')+
+      (canEdit?button('team-editFiles','识别有误 · 本机重检','settings','slim',j.id,busy||!!inactive):'')+
+      (canEdit||j.canRecheck?continueButton(j,false,inactive):'')+
       (changed.length?button('team-viewFile','查看有变化的文件','files','slim',j.result.files.indexOf(changed[0].name)):
         notes.length||errors.length?button('team-risks','查看全部核对结果','shield','slim',j.id):'')+
       '<small>'+esc(j.checks?.ok?'本机核对已完成':'本机核对待修正')+' · '+esc(j.mode==='direct'?'未另请 AI 复核':j.contentPassed?'AI 已复核':'等待 AI 复核')+' · 事实内容由你确认</small></aside>';
@@ -842,23 +888,28 @@ function createTeamBoard({modal,current,events,visible,sync,toast,problem,curren
     const last=j.recent?.at(-1);
     const from=last?.driver?label(last.driver):label(j.leader);
     const names=j.participation?.filter(x=>x.roles.length).map(x=>label(x.driver))||[];
-    const state=done?(fileState(j)?.ok===false?'此前已保存，当前文件有变化':'文件已保存'):j.stage==='ended'?'已结束':j.question?'等你补充信息':
-      localRemedy(j)?'交付要求有待核对':planning?'分工计划已生成，尚未派发':
+    const game=j.result?.files?.some(n=>/\.html?$/i.test(n))&&/贪吃蛇|网页游戏|小游戏|游戏.{0,8}(?:运行|游玩|试玩)/.test(j.brief);
+    const expected=j.criteria?.names&&j.criteria?.types?DeliveryIntent.items(j.criteria).reduce((n,x)=>n+x.quantity,0):0;
+    const state=done?(fileState(j)?.ok===false?'此前已保存，当前文件有变化':game?'文件已保存 · 尚未试玩':'文件已保存 · 内容待确认'):j.stage==='ended'?'已结束':j.question?'等你补充信息':
+      issue(j)?issue(j):planning?'分工计划已生成，尚未派发':
       stop?({fee:'受费用上限限制',connection:'连接中断',rounds:'轮数不足',parked:'已暂停'})[j.attention]||'已停下，等待处理':
       from+' · '+stages[j.stage]?.[0];
     const remaining=j.usage?.needed;
     const suggested=/贪吃蛇|网页游戏/.test(j.brief)?'先检查源码，再在隔离环境试玩，程序未运行游戏':
       /旅行|旅游|游玩|攻略/.test(j.brief)?'出行前请核实票价、房价和开放时间':'打开成果，核对事实与文意';
-    const next=done?(fileState(j)?.ok===false?'检查本机文件变化':j.checks?.notes?.length?'查看待确认项和成品':suggested):
+    const next=done?(fileState(j)?.ok===false?'检查本机文件变化':game?'确认源码后在隔离环境试玩，程序未运行游戏':j.checks?.notes?.length?'查看待确认项和成品':suggested):
       j.stage==='ended'?'如需接着做，请先恢复进度':j.question?'在下方回答，确认后才会发送':
+      j.canRecheck?'先按原要求本机重检，不增加轮数':
       localRemedy(j)?'缺文件可继续补交。识别有误可在本机重检，不增加调用':
+      issue(j)==='金额待核对'?'先核对总额和分项上限。需要时可调整项目要求，再决定是否补做':
+      issue(j)==='内容待补充'?'先查看缺少的内容，确认后可请 AI 补交':
       j.contentPassed&&stop?'重新保存已有成果，不用重新生成':
       planning?'核对负责人、资料和费用，再决定是否执行':
       stop?j.attention==='connection'?'重新连接，确认后从中断处继续':
         j.attention==='fee'?'先核实工具和额度，调整后自行继续':
         '核对下方原因，再决定是否继续'+(remaining?'（预计至少 '+remaining+' 轮）':''):
       '暂时不用操作，需要补充时会停下';
-    const kept=done?(j.result.files.length+' 份文件'+(j.mode==='direct'?'，本机已检查':'，已完成复核')):
+    const kept=done?((expected?'清单要求 '+expected+' 份，':'')+'已保存 '+j.result.files.length+' 份文件'+(j.checks?.ok?'，清单已核对':'')+(j.mode==='direct'?'，未另请 AI 复核':'，已完成复核')):
       j.contentPassed?'内容已通过验收':planning?j.steps.length+' 项分工，已保存在本机':
       j.steps.length?'分工通过 '+verified+' / '+j.steps.length+(j.checks?.ok===false?'，最终交付还需修正':'，已有记录保留'):
       j.product||j.checks?'已有原稿，未覆盖磁盘文件':'需求已保留';
@@ -899,7 +950,7 @@ function createTeamBoard({modal,current,events,visible,sync,toast,problem,curren
       (showQuestions?questionsFor(j):j.usage?.editable&&j.attention==='parked'?'<div>确认后才会派发。也可以结束并保留计划。</div>':
         '<div role="status">'+icon(held?'alert':done?'done':'activity',18)+esc(ProjectCosts.message(j))+'</div>')+
       (ended?button('team-day-reopen','恢复进度，不自动发送','back','slim',j.id,busy):reconnect?button('channelNative','重新连接 Harness','connect','primary slim','dsh',busy||dsh.busy):
-        done||held&&(j.contentPassed||localRemedy(j))?'':held?continueButton(j,showQuestions,inactive)+
+        done||held&&(j.contentPassed||localRemedy(j)||j.canRecheck)?'':held?continueButton(j,showQuestions,inactive)+
         (j.audit?.canShorten?button('team-shorten','缩短后重新整合','note','slim',j.id,busy||!!inactive):''):
         '')+'</div>'+
       (held&&!j.contentPassed?j.members.filter(id=>!(reconnect&&id==='dsh')&&ChannelView.handles(id)&&!source().channels?.[id]?.ready&&
@@ -1028,6 +1079,7 @@ function createTeamBoard({modal,current,events,visible,sync,toast,problem,curren
     if(busy)return;
     if(key==='team-decide'){
       const choice=pendingChoice;
+      if(choice?.validate&&!choice.validate())return;
       pendingChoice=null;
       remember();$('modal').close();
       if(!choice||choice.snapshot!==JSON.stringify([epoch,brief,requirements,options,daily.state().data]))
@@ -1052,6 +1104,12 @@ function createTeamBoard({modal,current,events,visible,sync,toast,problem,curren
       return previewRequest();
     }
     if(key==='team-editFiles')return editOutput(id?pick():null);
+    if(key==='team-recheckOriginal'){
+      const j=pick();
+      if(!j?.canRecheck||id!==j.id)throw Error('项目已更新，请重新打开。');
+      await window.relay.team('recheckOriginal',{id:j.id,updated:j.updated});
+      last='';await sync();update();toast('已按原要求重新核对，未向 AI 发送请求。');return;
+    }
     if(key==='team-delivery'||key==='team-planDetails'){
       if(id!==pick()?.id)throw Error('项目已切换，请重新打开。');
       const node=document.querySelector(key==='team-delivery'?'.team-result':'.adjust-plan');

@@ -1,6 +1,7 @@
 'use strict';
 // Keep a separate, sourced constraint for each subject. Never use a model's
 // own cost estimates to loosen a user limit. Chinese units are parsed as words.
+const scopes=require('./budget-scope.cjs');
 const categories=[
  ['餐费',/餐饮|早餐|午餐|晚餐|餐食|餐费|吃喝|餐点|饮食|午饭|晚饭|餐券|饮料|水果|小吃|零食|茶歇|饮水|矿泉水|餐钱|聚餐|盒饭|用餐|饭费/],
  ['交通',/交通|出行|包车|大巴|车费|车租|油费|车票|路费|停车|打车|公交|高铁|地铁|车资|租车/],
@@ -86,15 +87,18 @@ function entries(j){
 // Only carry a subject across a directly adjacent money adjustment.
 // "住宿上限 500 元再加 100" belongs to accommodation, not to the team.
 const adjustment=/^(?:元|块钱?|圆)?(?:现(?:在)?|后(?:来)?|已|又|再|直接|然后|并|最终|最后|现已)*(?:(?:增(?:加)?|加|追加|提高|提升|上调|下调|调低|调高|降(?:低)?|减(?:少)?|削减|调整?|改|修改|变更|更正|替换|涨|跌)(?:到|至|为|成)|(?:追加|增加|增补|新增|再加|再增|多加|加上|补充|提高|调高|上调|加|降低|减少|减去|削减|下调|调低|扣除|减)(?:了|约|共|额外|:|=)*)$/;
-function rules(job,{historical=false}={}){
+function rules(job,{historical=false,previous=false}={}){
+  const scoped=!historical&&!previous;
   const parts={},soft={},unresolved={},records=[];
   // Replay only the immutable user inputs. No previous calculated balance is fed back.
   const personal=new Set();
   for(const {text,source} of entries(job)){
-    const clauses=normal(String(text||'').replace(/((?:[一二三四五六七八九十两\d]+个?人|全家|全队|全程|大家)\s*(?:总共|共计|合计|一共|总计))(?=\s*\d+(?:\.\d+)?(?:万|千)?元)/g,'$1总预算').replace(/[\r\n]+/g,'。')).split(/[，,；;。！？!?\n]/);
+    const flat=normal(String(text||'').replace(/((?:[一二三四五六七八九十两\d]+个?人|全家|全队|全程|大家)\s*(?:总共|共计|合计|一共|总计))(?=\s*\d+(?:\.\d+)?(?:万|千)?元)/g,'$1总预算').replace(/[\r\n]+/g,'。'));
+    const clauses=flat.split(/[，,；;。！？!?\n]/);
+    const separators=flat.match(/[，,；;。！？!?\n]/g)||[];
     let anchor;
     for(let n=0;n<clauses.length;n++){
-      const clause=clauses[n];let last=0;
+      const clause=clauses[n];let last=0,moneyEnd=0;
       for(const match of clause.matchAll(patterns)){
         const raw=match[0],pos=match.index,end=pos+raw.length;
         const left=clause.slice(last,pos),right=clause.slice(end);
@@ -121,7 +125,14 @@ function rules(job,{historical=false}={}){
         if(!historical&&/(?:房价|每间|每晚|每房|每床|单价|票价|每张|每件|每瓶|每公里)/.test(scope)&&
             !/(?:总预算|预算总额|总费用|总额|总经费)/.test(scope))continue;
         if(model.test(scope)||/(?:能否|能不能|是否(?:可以|允许))/.test(scope))continue;
-        const name=prior?.name||subject(scope),cat=name!=='总额';
+        const local=scoped&&!prior&&!model.test(scope)&&(bound.test(qualified)||cost.test(scope)||deltaRe.test(scope)||replaceAmount.test(scope));
+        const context=local?scopes.resolve({scope,before:clause.slice(Math.max(moneyEnd,pos-90),pos),
+          previous:!moneyEnd&&separators[n-1]===','?clauses[n-1]:'',subject,hasTotal:!!(parts['总额']||soft['总额'])}):null;
+        let name=prior?.name||context?.name||subject(scope);
+        const phrase=((context?.context?context.context+'，':'')+(context?.ambiguous?clause.slice(Math.max(moneyEnd,pos-64),pos)+raw+suffix:qualified)+(foreign.test(right.slice(0,5))?right.slice(0,4):'')).slice(-64);
+        const pending=context?.ambiguous&&yuan(raw)!=null;
+        if(pending)name=scopes.answer(job,{phrase,value:yuan(raw)},subject)||name;
+        const cat=name!=='总额';
         const prev=parts[name]||soft[name],unresolvedBefore=unresolved[name];
         const explicit=replaceAmount.test(scope)||!historical&&(!!prior||cost.test(scope))&&/(?:调整到|(?:涨|跌)(?:到|至))$/.test(scope);
         const action=scope.replace(/(?:美元|港币|欧元|美金|日元|英镑|USD|JPY|EUR|GBP|HKD|[$€£])$/i,'');
@@ -142,14 +153,17 @@ function rules(job,{historical=false}={}){
         const personalUnit=/人均|每人|每位|单人|每组|每份|每桌/.test(scope)||/^(?:元|块)?(?:每人|每份|\/人|一人|人均)/.test(right);
         if(!personalUnit&&unit.test(scope))continue;
         const value=yuan(raw);
-        const row={name,value,hard,source,phrase:(qualified+(foreignMoney?right.slice(0,4):'')).slice(-64)};
+        moneyEnd=end;
+        const row={name,value,hard,source,phrase:scoped?phrase:(qualified+(foreignMoney?right.slice(0,4):'')).slice(-64)};
         if(personalUnit){
           personal.add(name);
           if(!verb&&!/还是|或者|或全|全队或|不确定/.test(clause))continue;
         }
         if(!verb&&!personalUnit)personal.delete(name);
         const unclearScope=personalUnit||verb&&personal.has(name)&&!/(总预算|全队|全程|整体|总额|合计)/.test(scope);
-        if(unclearScope)row.reason='请区分人均和全队金额';
+        if(pending&&name==='未明确分项'&&!foreignMoney){
+          row.reason='需要确认金额适用于哪一项';row.askScope=true;
+        }else if(unclearScope)row.reason='请区分人均和全队金额';
         else if(foreignMoney)row.reason='含有其他币种，不能直接和人民币相加';
         else if(verb){
           const direction=/减|降|扣|下调|调低|[-−]/.test(verb)?-1:1;
@@ -191,6 +205,7 @@ function overview(j){
     .concat(unknown.map(r=>({name:r.name,source:r.source,text:'待确认 '+r.phrase+(r.reason?'，'+r.reason:'')})));
 }
 function hint(r){
+  if(r.askScope)return scopes.question(r);
   const label=labelFor(r.name);
   return '请确认'+label+'。'+r.source+'中的“'+r.phrase+'”金额不明确'+(r.reason?'，'+r.reason:'')+
     '。调整后全队的'+label+(r.hard?'上限':'')+'是多少人民币？请直接填写最终数字，例如 10000 元。';
@@ -208,7 +223,9 @@ function verifyLimits(j,{ask=false,preflight=false}={}){
   throw Object.assign(Error(message),{pause:message});
 }
 function itemsFor(sheets,tables,category){
-  const wanted=categories.filter(([name])=>category.split('＋').includes(name));
+  const keys=category.split('＋');
+  const wanted=categories.filter(([name])=>keys.includes(name));
+  const local=keys.filter(scopes.isNarrow);
   const values=[];
   for(const s of sheets){
     const table=tables.find(t=>t.name===s.name);
@@ -219,6 +236,7 @@ function itemsFor(sheets,tables,category){
       const title=label<0?row.find((v,k)=>k!==s.col&&v):row[label];
       const source=categories.some(([,rx])=>rx.test(title||''))?title:s.name;
       const matched=wanted.filter(([,rx])=>rx.test(source)).map(([key])=>key);
+      for(const key of local)if(scopes.standalone(title,key,categories))matched.push(key);
       if(matched.length)values.push({name:table.name,line:i+2,amount:row[s.col],matched});
     }
   }

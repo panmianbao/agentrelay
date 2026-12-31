@@ -106,9 +106,9 @@ function printedTotals(source){
   }
   return totals;
 }
-function audit(job,tables,sources,product,check,note,{historical=false}={}){
+function audit(job,tables,sources,product,check,note,{historical=false,previous=false}={}){
   const request=money.entries(job).map(x=>x.text).join('\n');
-  const limits=money.rules(job,{historical}),target=limits.total;
+  const limits=money.rules(job,{historical,previous}),target=limits.total;
   for(const r of limits.unknown)check('核对'+r.name+'上限',false,r.source+'的“'+r.phrase+'”未能识别。请用明确的人民币数字补充'+r.name+'，例如总预算不超过 10000 元。');
   const docs=[...sources.filter(f=>['md','txt','html','pdf','docx','pptx'].includes(f.ext)),{name:'成果摘要',body:product.summary},{name:'交付正文',body:product.document}];
   require('./people.cjs').audit(request,tables,docs,check,note);
@@ -138,7 +138,7 @@ function audit(job,tables,sources,product,check,note,{historical=false}={}){
     for(const part of limits.parts){
       const items=money.itemsFor(chosen,tables,part.name);
       if(!items.length){
-        note(scope+'未找到可单独核算的'+part.name+'，请确认'+part.source+'上限 '+fmt(part.value)+'。');
+        note(scope+'未找到可单独核算的'+part.name+'，请确认'+part.source+'上限 '+fmt(part.value)+'。'+(require('./budget-scope.cjs').isNarrow(part.name)?'该项待核实，未将其他项目合并比较。':''));
         continue;
       }
       const missing=part.name.split('＋').filter(k=>!items.some(x=>x.matched.includes(k)));

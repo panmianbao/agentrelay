@@ -241,6 +241,7 @@ function summary(j){
     unsent:j.unsent||[],root:j.root.id,review:j.root.review,passes:j.root.passes,question:j.question,questions:groups(j).map(q=>({...q,...require('./editions.cjs').scope(j,q)})),round:j.root.round,
     changes:j.changes||[],drafts:j.drafts?.length||0,reviewer:j.reviewer||j.leader,tools,
     substitutions:j.substitutions,requirements:j.requirements,criteria:j.criteria,checks:j.checks,saved:j.saved,contentPassed:j.root.phase==='verified',
+    canRecheck:!!(j.root.delivery&&j.product&&j.checks?.ok===false&&['failed','paused'].includes(j.stage)&&!j.question&&j.root.id&&(!j.checks.revision||j.checks.revision<10)),
     assignment:j.assignment,settingsOnly:!!j.settingsOnly,ignoredFiles:j.ignoredFiles,canCorrect:!!(j.product&&j.checks&&!j.checks.ok&&['failed','paused'].includes(j.stage)&&!j.question&&!j.changes?.length),
     feeConflict:require('./fees.cjs').feeConflict(j),duplicateRows:j.duplicateRows,limits:require('./money-rules.cjs').overview(j),
     audit:j.audit?.mode==='parts'?{total:j.audit.count,done:j.audit.done.map(({name,start,end,report})=>({name,start,end,report})),

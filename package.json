@@ -1,6 +1,6 @@
 {
   "name": "agentrelay",
-  "version": "1.6.2",
+  "version": "1.6.3",
   "description": "Windows-first local multi-agent collaboration bus over MCP: task-level handoff, advisory file claims, and a live web board.",
   "type": "module",
   "license": "MIT",
@@ -16,7 +16,7 @@
     "desktop": "npm --prefix desktop start",
     "desktop:pack": "npm --prefix desktop run pack",
     "desktop:dist": "npm --prefix desktop run dist",
-    "test:desktop": "node --test test/desktop.test.cjs test/pickup.test.cjs test/team.test.cjs test/channels.test.cjs test/tuning.test.cjs test/delivery.test.cjs test/workspace.test.cjs test/office.test.cjs test/organize.test.cjs test/constraints.test.cjs test/guidance.test.cjs test/edition-integrity.test.cjs test/recheck-151.test.cjs test/recheck-152.test.cjs test/recheck-153.test.cjs test/recheck-160.test.cjs test/recheck-161.test.cjs test/recheck-162.test.cjs"
+    "test:desktop": "node --test test/desktop.test.cjs test/pickup.test.cjs test/team.test.cjs test/channels.test.cjs test/tuning.test.cjs test/delivery.test.cjs test/workspace.test.cjs test/office.test.cjs test/organize.test.cjs test/constraints.test.cjs test/guidance.test.cjs test/edition-integrity.test.cjs test/recheck-151.test.cjs test/recheck-152.test.cjs test/recheck-153.test.cjs test/recheck-160.test.cjs test/recheck-161.test.cjs test/recheck-162.test.cjs test/recheck-163.test.cjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.12.0",

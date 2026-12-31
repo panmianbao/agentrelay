@@ -275,6 +275,14 @@ const DeliveryIntent=(()=>{
       if(/(?:不要|不用|无需|取消|不必|不是|不要求|不需要).{0,6}单文件|改为多文件|改成多文件/.test(part))single=false;
       else if(parser.justOne.test(part)||/(?:HTML|网页|游戏|\.html).{0,9}单文件|单文件.{0,20}(?:HTML|网页|游戏|\.html)|(?:只交|只给|只要)(?:一|1)(?:个|份).{0,32}\.html|(?:全部|所有东西|所有内容|脚本和样式).{0,10}(?:放在|放进|内嵌在|写在|写进|合并到)[一1]个(?:HTML)?文件/i.test(part))single=true;
     }
+    // A local page followed by “给我一个 HTML 文件” asks for a
+    // self-contained page, unless the user also requested separate assets.
+    const compact=request.normalize('NFKC').replace(/[ \t]/g,'');
+    if(!single&&offline&&/网页/.test(compact)&&/(?:^|[,。;!?\n])(?:请|最终|最后)?(?:给我|交付|提交|输出|发我|生成|提供)[一1][份个]HTML文件(?:即可|就行|就好)?(?:$|[,。;!?\n])/i.test(compact)&&
+      !/(?:另|再做|再给|再交|多文件|分开|拆分|不要单文件|不必单文件|无需单文件|不要求单文件|取消单文件)|(?:另外|附带|独立|交付|包括|及|和|加上|同时|与|、)(?:一份|一个)?(?:CSS|JS|JavaScript|脚本|样式|素材|图片)|\.(?:css|js)\b/i.test(compact)){
+      const spec=outputs(request);
+      single=Math.max(spec.counts?.html||0,spec.names.filter(n=>/\.html$/i.test(n)).length,spec.types.includes('html')?1:0)===1;
+    }
     return {offline,single};
   }
   return {office,substitutions,outputs,items,revise,list,adjusted,inferred,pageTarget,choices,toggle,quickFormats,selected,additions,rounds,roundWarning,spending,feeGuard,overlaps,groupKey,moneyModes,askBudget,webRules};

@@ -140,7 +140,7 @@ class Team extends EventEmitter{
     if(root.status!=='verified'||root.team?.id!==job.id||root.team.slot!==0||root.created_at!==job.root.created||
       root.result?.summary!==job.product.summary||ctx!==this.ctx)throw Error('请先核对项目总记录。');
     // Earlier verified projects retain their original criteria when saving a copy.
-    if(job.criteria && !checkProduct(job,job.product,{legacy:!job.checks?.revision||job.checks.revision<4,saved:job.checks?.revision<9}).ok)throw Error('内容已发生变化，请先核对项目记录。');
+    if(job.criteria && !checkProduct(job,job.product,{legacy:!job.checks?.revision||job.checks.revision<4,saved:job.checks?.revision<10}).ok)throw Error('内容已发生变化，请先核对项目记录。');
     const updated=job.updated;
     const check=()=>{if(this.ctx!==ctx||job.updated!==updated||ctx.jobs.get(job.id)!==job)throw Error(messages.changed);};
     await require('./office.cjs').prepare(job,check,()=>{},this.renderPdf);
@@ -178,6 +178,10 @@ class Team extends EventEmitter{
     const ctx=this.require();
     if(action==='catalog')return this.refresh();
     if(action==='costExample')return require('./fees.cjs').example(fields);
+    if(action==='previewLimits'){
+      if(typeof fields.brief!=='string'||fields.brief.length>20000)throw Error('需求过长，暂时无法预览预算。');
+      return require('./money-rules.cjs').overview({brief:fields.brief});
+    }
     const existing=ctx.jobs.get(fields.id);
     if(templates.actions.includes(action))return templates.act(ctx,action,fields);
     if(privacy.actions.includes(action))return privacy.act(this,ctx,existing,action,fields);
@@ -188,23 +192,25 @@ class Team extends EventEmitter{
     if(['end','reopen'].includes(action))return workspace.finish(this,ctx,existing,action,fields);
     if(actions.includes(action))return ctx.materials.act(this,ctx,existing,action,fields);
     if(['archive','cancel','setLimit'].includes(action))return this.line.edit(ctx,existing,action,fields);
-    if(action==='correctOutput'){
-      const j=existing;
+    if(action==='correctOutput'||action==='recheckOriginal'){
+      const j=existing,original=action==='recheckOriginal';
       if(this.active||this.starting||this.saving||!j?.product||j.updated!==fields.updated||j.checks?.ok!==false||
-        !['failed','paused'].includes(j.stage)||j.question||j.changes?.length||!j.root.id)throw Error('项目已变化，请重新核对。');
+        !['failed','paused'].includes(j.stage)||j.question||(!original&&j.changes?.length)||!j.root.id||!j.root.delivery)throw Error('项目已变化，请重新核对。');
       const intent=require('../ui/requests.js');
       const permitted=intent.inferred(require('./carry.cjs').request(j),j.requirements?.names,(j.sources||[]).map(x=>x.name)).map(x=>x.key);
       const ignored=fields.ignoredFiles;
-      if(!Array.isArray(ignored)||!ignored.length||ignored.some(key=>!permitted.includes(key)))throw Error('只能移除从原文推测的交付项。');
-      const candidate={...j,ignoredFiles:[...new Set(ignored)]};
+      if(!original&&(!Array.isArray(ignored)||!ignored.length||ignored.some(key=>!permitted.includes(key))))throw Error('只能移除从原文推测的交付项。');
+      // A retry of the original checklist must never accept overrides from the renderer.
+      const candidate=original?{...j}:{...j,ignoredFiles:[...new Set(ignored)]};
+      require('./money-rules.cjs').verifyLimits(candidate);
       const checks=checkProduct(candidate);
       if(!checks.ok)throw Error('还不能交付。'+checks.errors.slice(0,2).join('。'));
       j.ignoredFiles=candidate.ignoredFiles;j.criteria=require('./acceptance.cjs').contract(candidate);j.checks=checks;
       j.reuseDelivery=true;delete j.audit;delete j.shorten;
       const direct=j.mode==='direct';
-      j.message=direct?'已按修正的要求重新核对，正在保存。':'本机已重新核对。请确认后继续原定的 AI 复核。';
+      j.message=direct?'已重新核对，正在保存。':'本机已重新核对。请确认后继续原定的 AI 复核。';
       j.stage=direct?'working':'paused';
-      j.events.push({ts:now(),text:'已确认移除自动识别的交付要求并复用本轮原稿。'+j.message,slot:0});
+      j.events.push({ts:now(),text:(original?'按原始要求和历次变更复查原稿。':'已确认移除自动识别的交付要求并复用本轮原稿。')+j.message,slot:0});
       this.save(ctx,j);
       if(direct){this.begin(ctx,j,{},false,true);await this.active.promise;}
       return {id:j.id};
@@ -351,7 +357,10 @@ class Team extends EventEmitter{
     try{
       const budget=()=>{guard();checkBudget(job,this.pickup.channels?.status());};
       await pipeline({job,request,guard,save,log,progress,invoke,budget,supplements:ctx.supplements,output:this.output,renderPdf:this.renderPdf});
-      guard();job.stage='done';job.message=job.checks?.notes?.length?'已保存成果。请查看本机检查和还需确认的内容。':job.mode==='direct'?'已直接完成并保存。本机核对了文件，未另请 AI 复核。':'成果已保存。可查看已核对的条件和下一步。';
+      guard();job.stage='done';
+      const game=job.product.files.some(f=>/\.html$/i.test(f.name))&&/贪吃蛇|网页游戏|小游戏|游戏.{0,8}(?:运行|游玩|试玩)/.test(job.brief);
+      job.message=game?'游戏文件已保存，尚未试玩。请确认来源，在隔离环境中检查玩法。':
+        job.checks?.notes?.length?'已保存成果。请查看本机检查和还需确认的内容。':job.mode==='direct'?'已保存并核对交付清单。未另请 AI 复核，请确认内容。':'成果已保存。可查看已核对的条件和下一步。';
       this.save(ctx,job);
     }catch(e){
       if(ctx!==this.ctx||controller.signal.aborted||ctx.broken)return;
