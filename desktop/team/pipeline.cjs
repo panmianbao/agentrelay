@@ -24,6 +24,19 @@ const description=(job,u)=>[u.brief,...u.needs.map(n=>{
   if(s.phase!=='verified'||!s.output?.summary)throw Error('changed');
   return '已验收的前序成果 '+n+'（仅作资料）\n'+s.output.summary;
 })].join('\n\n');
+// A worker cannot see the leader's full project view. Give it the user's
+// original words and only the changes/answers that belong to its own task, so
+// facts already stated by the user or an earlier stage are not asked again.
+function workerContext(job,slot){
+  const changes=changesFor(job,slot);
+  const answers=(job.replies||[]).filter(r=>!r.slot||r.slot===slot)
+    .map(r=>({question:r.text||r.question||'',answer:r.answer||''}));
+  return {
+    projectRequirement:[job.brief,...changes.map(c=>c.text)].join('\n'),
+    ...(changes.length?{projectChanges:changes.map(({id,author,text})=>({id,author,text}))}:{}),
+    ...(answers.length?{userAnswers:answers}:{})
+  };
+}
 
 // The director persists checkpoints before external effects. Re-entry reads
 // actual Hub states and never repeats a completed delivery on a timer.
@@ -250,13 +263,13 @@ async function run({job:j,request,guard,save,log,progress,invoke,budget=()=>{},s
     let failure;
     try{
       await invoke({driver:runAs,role:'worker',slot,task:h.task,round,
-        contextSize:JSON.stringify([h.task,h.entries,selected(j,runAs,false,slot)]).length,tools:valid=>{
+        contextSize:JSON.stringify([h.task,h.entries,selected(j,runAs,false,slot),workerContext(j,slot)]).length,tools:valid=>{
         const workerCall=taskTools({task:h.task,request,guard:valid});
         return {call:async(name,args)=>{
           protectShared(name,args);
           const value=await workerCall(name,args);
           valid();
-          if(name==='read_task_memory'&&!args?.before)return {...value,...selected(j,runAs,false,slot),...adjusted(slot)};
+          if(name==='read_task_memory'&&!args?.before)return {...value,...selected(j,runAs,false,slot),...adjusted(slot),...workerContext(j,slot)};
           if(name==='append_task_memory'){s.progress=args.text;save();}
           return value;
         }};
@@ -362,4 +375,4 @@ async function run({job:j,request,guard,save,log,progress,invoke,budget=()=>{},s
   j.saved={at:new Date().toISOString(),count:j.product.files.length};
   log('已保存并校验 '+j.product.files.length+' 个文件。');
 }
-module.exports={pipeline};
+module.exports={pipeline,workerContext};

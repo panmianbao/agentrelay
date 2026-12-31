@@ -6,9 +6,18 @@ const ext=n=>n.split('.').at(-1).toLowerCase();
 const lower=n=>n.toLowerCase();
 const typesOf=x=>new Set([...x.types,...x.names.map(ext)]);
 const limit=(x,t)=>Math.max(x.names.filter(n=>ext(n)===t).length,x.counts?.[t]||Number(x.types.includes(t)));
+// “只生成这三份源码，不额外交说明文件” is an exclusive source-code list.
+// It names no extension in the restrictive clause, so the general parser
+// alone cannot tell that the following prohibition is part of the same rule.
+function sourceOnly(brief){
+  const text=String(brief||'').replace(/[ \t]/g,'');
+  const restricted=/(?:^|[，,。；;！!\n])\s*(?:只|仅)(?:生成|交付|交|提交|输出|提供|保留)(?:这)?(?:[一二两三四五六七八九十\d]+)?(?:份|个|项|种)?(?:源码|代码|源文件|程序文件|程序源码|代码文件)(?=[，,。；;！!\n]|$)/.test(text);
+  const noExtras=/(?:不|不要|无需|不用|不得|禁止)(?:额外|另外|再)?(?:交|交付|附|附上|提供|生成|输出|增加|添加|附带)?(?:任何)?(?:说明文件|说明文档|附加文件|其他文件|别的文件|额外文件|额外说明)/.test(text);
+  return restricted&&noExtras;
+}
 function boundaries(job){
   const banned=new Set(),deleted=new Set(),reduced=new Set(),titles=new Map();
-  let only=/(?:只要|仅需|只需要|只交|仅交)[^。；;\n]{0,22}(?:文字|正文|文本)[，,]?(?:不要|无需|不交|不用|不需要)(?:再)?(?:任何|单独)?(?:交付?|提供|制作|生成)?(?:附件|文件)/.test(job.brief.replace(/[ \t]/g,''))||job.brief.split(/[。；;！!\n]/).some(clause=>intent.restrict(clause)&&
+  let only=sourceOnly(job.brief)||/(?:只要|仅需|只需要|只交|仅交)[^。；;\n]{0,22}(?:文字|正文|文本)[，,]?(?:不要|无需|不交|不用|不需要)(?:再)?(?:任何|单独)?(?:交付?|提供|制作|生成)?(?:附件|文件)/.test(job.brief.replace(/[ \t]/g,''))||job.brief.split(/[。；;！!\n]/).some(clause=>intent.restrict(clause)&&
     /(?:只|仅)(?:交付?|输出|提交|提供|生成|保留|给我?)\s*(?:[^。；，,\n]{0,40})(?:\.[\w]{1,8}\b|Word|PPTX?|Excel|CSV|PDF|Markdown|HTML|网页|文档|表格)/i.test(clause));
   const restrict=(type,name)=>banned.has(type)||name&&deleted.has(lower(name));
   function change(prior,next){

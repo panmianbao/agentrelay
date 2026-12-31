@@ -96,17 +96,19 @@ function gameList(text){
   return {found,count:explicit?indexes.size:items};
 }
 function listedRounds(text){return gameList(clean(text)).count;}
-function audit(request,tables,docs,check,note){
+function audit(request,tables,docs,check,note,event){
   const text=clean(request),evidence=[];
   const articles=docs.filter(d=>d.ext&&d.body);
   for(const t of [...tables,...articles.flatMap(markdown)]){
     const found=inspect(t,check,note);if(found)evidence.push(found);
   }
-  if(!/团建|联欢|游园|活动策划|组织活动|小游戏|分组|游戏安排/.test(text))return;
-  const target=integer([...text.matchAll(/(?<![\d.])(\d{1,5})\s*人(?:参加|出席|参与|团建|的团建|活动|[，,。；;、]|$)/g)]
-    .filter(m=>!/(?:组|队|每轮|每场|[男女](?:生|性|士)?(?:人数)?|员工|家属|志愿者|工作人员)\s*(?:各|每|有|为|:)?\s*$/.test(text.slice(Math.max(0,m.index-10),m.index))).at(-1)?.[1]);
+  if(!event?.groups&&!/团建|联欢|游园|活动策划|组织活动|小游戏|分组|游戏安排/.test(text))return;
+  // A revised roster is authoritative. Never derive attendance from the
+  // last number in a clause that changes just one group's headcount.
+  const target=event?.question?undefined:event?.people??integer([...text.matchAll(/(?<![\d.])(\d{1,5})\s*人(?:参加|出席|参与|团建|的团建|活动|[，,。；;、]|$)/g)]
+    .filter(m=>!/(?:组|队|每轮|每场|[男女](?:生|性|士)?(?:人数)?|员工|家属|志愿者|工作人员)\s*(?:各|每|有|为|:|的?人数|现为|改为|调整为|(?:从|由)?\d+\s*人?\s*(?:减|增|降|改|调整|减少|增加)(?:至|到|为))?\s*$/.test(text.slice(Math.max(0,m.index-25),m.index))).at(-1)?.[1]);
   const pair=gender(text).at(-1);
-  const groups=integer([...text.matchAll(/(?:共分成?|分成|分为|分作|分|共)\s*([一二三四五六七八九十两0-9]{1,3})\s*(?:个|支)?(?:小组|组|队)/g)].at(-1)?.[1]);
+  const groups=event?.groups?.length??integer([...text.matchAll(/(?:共分成?|分成|分为|分作|分|共)\s*([一二三四五六七八九十两0-9]{1,3})\s*(?:个|支)?(?:小组|组|队)/g)].at(-1)?.[1]);
   const round=[...text.matchAll(/(起码|至少|不少于|最少|不低于|安排|需要)?\s*([一二三四五六七八九十两0-9]{1,3})\s*轮\s*(?:小)?游戏/g)].at(-1);
   const needed=integer(round?.[2]),minimum=/起码|至少|不少于|最少|不低于/.test(round?.[1]);
   const seen={},missing=[];
@@ -141,11 +143,11 @@ function audit(request,tables,docs,check,note){
     const listed=d.ext&&gameList(body);
     if(listed?.found)test('listed','游戏轮数（逐项）',listed.count,needed,d.name,minimum);
   }
-  if(target&&!seen.count)missing.push('总人数');
+  if(target&&!seen.count&&!event?.groups)missing.push('总人数');
   if((pair&&(!seen.male||!seen.female))||(!pair&&/性别|男[女生性士]|女[男生性士]/.test(text)))missing.push('男女各有多少人');
-  if(groups&&!seen.groups)missing.push('分组数');
+  if(groups&&!seen.groups&&!event?.groups)missing.push('分组数');
   if(needed&&!seen.listed)missing.push('逐轮游戏安排');
   if(missing.length)note('没有充分证据，尚未核对'+missing.join('、')+'。请人工确认。');
-  if(target||needed)note('请确认实际参加人数、游戏内容与场地安排。程序只能对照明确写出的数字与列表。');
+  if(needed||target&&!event?.groups)note('请确认实际参加人数和场地安排。程序只能对照明确写出的数字与列表。');
 }
 module.exports={audit,integer,listedRounds,gender,markdown};

@@ -819,6 +819,7 @@ function createTeamBoard({modal,current,events,visible,sync,toast,problem,curren
     return '<div class="delivery-checks"><div class="buttons">'+
       pill(report?(fail?'程序检查有问题':report.notes?.length?'已检查列出条件，仍有待确认项':'列出的检查已通过'):'等待程序检查',report?(fail||report.notes?.length?'gold':'green'):'gray')+
       (j.mode==='direct'?pill('未另请 AI 复核'):pill(j.contentPassed?'内容已通过':label(j.reviewer||j.leader)+' 复核',j.contentPassed?'green':'gray'))+
+      (report?.code?pill(report.code.ok?'语法已检查':'代码静态检查有问题',report.code.ok?'blue':'gold')+pill('未运行测试','gray'):'')+
       pill(j.saved?'已保存并读回 '+j.saved.count+' 个文件':'还没保存',j.saved?'green':'gray')+'</div>'+
       (j.changes?.length&&['done','ended'].includes(j.stage)&&latestTerms(c)?'<p><b>按最新要求</b>　'+esc(latestTerms(c))+'</p>':'')+
       (rules.length?'<p>要核对的内容　'+esc(rules.join(' · '))+'</p>':'')+

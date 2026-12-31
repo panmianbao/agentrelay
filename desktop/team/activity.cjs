@@ -13,11 +13,19 @@ const reservation=/(?:另(?:外)?|额外|再)?(?:预留|留出|留|备用)(?:位
 // A reserve count can precede its label ("2 席预留"). Do not consume a
 // following clause such as "18 席预留 2 席", where 18 is still the total.
 const reserveTail=/^(?:个)?(?:(?:座位|席位|席)(?:为|是|作|用作|作为|留作|用于|列为|属于)?(?:预留|备用|机动)(?!(?:位子|座位|席位|名额|位|席)?(?:为|是|共|:|改为|变为|从|由)?[0-9一二两三四五六七八九十])|(?:预留|备用|机动)(?:座位|席位|位|席))/;
+// In “含 3 席预留共 26 席” the word 预留 belongs to the left quantity.
+// In “总共 26 席预留 3 席” it belongs to the right one. All three readers
+// (requested, reserved, and total seats) must group the words identically.
+const tailWithTotal=/^个?(?:座位|席位|席)(?:为|作|作为|留作|用于)?(?:预留|备用|机动)(?:席位|席|座位)?(?:在内)?(?:总共|共计|共需|共|合计|总计)(?=[0-9一二两三四五六七八九十]{1,7}个?(?:席位|座位|席))/;
+function afterReserveTotal(text,offset){
+  return /[0-9一二两三四五六七八九十]个?(?:座位|席位|席)(?:为|作|作为|留作|用于)?(?:预留|备用|机动)(?:席位|席|座位)?(?:在内)?(?:总共|共计|共需|共|合计|总计)$/.test(clean(text.slice(Math.max(0,offset-42),offset)));
+}
 function reserveDetail(text,offset){
-  return reserveTail.test(text.slice(offset,offset+36).replace(/[ \t]/g,''));
+  const tail=clean(text.slice(offset,offset+48));
+  return reserveTail.test(tail)||tailWithTotal.test(tail);
 }
 function reservations(text){
-  const values=[...text.matchAll(reservation)];
+  const values=[...text.matchAll(reservation)].filter(m=>!afterReserveTotal(text,m.index+m[0].lastIndexOf(m[2])));
   for(const hit of text.matchAll(/[0-9一二两三四五六七八九十]{1,7}(?=个?(?:座位|席位|席|预留|备用|机动))/g)){
     if(reserveDetail(text,hit.index+hit[0].length))
       values.push({index:hit.index,2:hit[0]});
@@ -83,6 +91,26 @@ function nextPlace(s){
   if(/待定|另定|不变|原地|另行|天气|如果|时间|上限|预算|费用|元$|号?签到|流程|人数/.test(place))return;
   return place;
 }
+// Scope required fields to the notices requested by the user. An unrelated
+// memo or a budget workbook does not need a copy of the entire invitation.
+function noticeScope(initial){
+  const clauses=[...initial.matchAll(/(?:每一?份|各份|所有|两份|两种|每种|每个)(?:活动|会务)?通知(?:文件|稿|书|版本)?(?:中|里)?(?:都|均|要|需|请|须|必须|务必|应|包含|写清|写明|列出|列明|说明|注明|包括|展示|呈现|标注|给出|提供|有|:){1,10}([^。;\n]{2,140})/g)];
+  if(!clauses.length)return;
+  const requested=clauses.map(m=>m[1]).join(',');
+  return {requested,time:/时间|时段|起止/.test(requested),date:/时间|日期/.test(requested),
+    place:/地点|地址|会场/.test(requested),groups:/(?:各组|每组|分组|各队|各小组)(?:的)?(?:人数|名额|数量|明细|成员)/.test(requested)};
+}
+function initialPlace(text){
+  const formal=nextPlace(text);
+  if(formal)return formal;
+  const hits=[...text.matchAll(/(?:在|于)([\p{Script=Han}A-Za-z0-9_-]{2,24}?(?:楼|室|厅|教室|馆|场|中心|大厅|门口|会议室|教研室|广场|礼堂|剧院|公园|校区|咖啡店|书店|基地|社区|楼层|号房|层))(?:举办|举行|开课|集合|开展|开始|进行|签到|见面|[,。;\n]|$)/gu)];
+  if(hits.length===1&&!/时间|活动组|日期|[年月日]|附近|线上/.test(hits[0][1]))return hits[0][1];
+}
+function noticeFile(sources,source){
+  if(!['html','docx','md','txt','pdf'].includes(source.ext)||/^@同稿\s/.test(source.body))return false;
+  return /通知|邀请函|告知书/.test(source.name+source.body.slice(0,50))||
+    ['html','docx'].includes(source.ext)&&sources.filter(s=>s.ext===source.ext).length===1;
+}
 function resolve(job,rule){
   const parts=require('./money-rules.cjs').entries(job).map(v=>clean(v.text));
   const initial=parts[0];
@@ -90,7 +118,8 @@ function resolve(job,rule){
   const roster=groupsOf(initial);
   const active=new Map(roster),removedGroups=new Set(),removedSteps=new Set();
   const changedDates=new Set(),changedTimes=new Set(),restoredSteps=new Set(),invalidCounts=new Set();
-  let place;
+  const notice=noticeScope(initial);
+  let place=notice?.place?initialPlace(initial):undefined;
   const showGroups=/(?:网页|页面|通知页|HTML|签到页)[^。;\n]{0,60}(?:各组|每组|每个组|所有组|分组|各小组|各队)(?:的)?(?:人数|名额|数量|明细|成员)/i.test(initial);
   let reserve,people,currentDay,currentTime,total,expression,question;
   let changed=false,seatEdit=false,validGroups=roster.size>0;
@@ -173,7 +202,7 @@ function resolve(job,rule){
     else if(listed.length)validGroups=true;
     if(people==null&&listed.length)people=whole(listed);
     const formula=[...s.matchAll(/(?:验收数字|核对数字|核对算式):((?:总座数|总席数|总座位数?|总席位数?|座位总数|席位总数|座位合计|座位数|席位数)=[0-9+*×÷./-]+)/g)].at(-1);
-    const fixed=[...s.matchAll(totalPhrase)].at(-1);
+    const fixed=[...s.matchAll(totalPhrase),...[...s.matchAll(/共(\d{1,6})个?(?:席位|座位|席)/g)].filter(m=>afterReserveTotal(s,m.index+1))].sort((a,b)=>a.index-b.index).at(-1);
     if((formula||fixed)&&(i||validGroups&&listed.length&&reserve!=null)){
       const stated=formula?rule(formula[1]):rule('总座位='+fixed[1]);
       if(validGroups&&listed.length&&reserve!=null&&people!=null&&stated.value!==people+reserve)
@@ -198,9 +227,9 @@ function resolve(job,rule){
   if(!expression&&validGroups&&rows.length&&reserve!=null){
     expression=rule('总座位='+[...rows.map(x=>x.count),reserve].join('+'));total=expression.value;
   }
-  const result={...(question?{question}:{}),...(place?{place}:{}),...(showGroups?{showGroups:true}:{}),
-    ...(restoredSteps.size?{restoredSteps:[...restoredSteps]}:{}),...(changedDates.size?{date:currentDay,previousDates:[...changedDates]}:{}),
-    ...(changedTimes.size?{time:currentTime,previousTimes:[...changedTimes]}:{}),
+  const result={...(question?{question}:{}),...(place?{place}:{}),...(showGroups?{showGroups:true}:{}),...(notice?{notice}:{}),
+    ...(restoredSteps.size?{restoredSteps:[...restoredSteps]}:{}),...(changedDates.size||notice?.date&&currentDay?{date:currentDay,previousDates:[...changedDates]}:{}),
+    ...(changedTimes.size||notice?.time&&currentTime?{time:currentTime,previousTimes:[...changedTimes]}:{}),
     ...(removedSteps.size?{removedSteps:[...removedSteps]}:{}),...(removedGroups.size?{removedGroups:[...removedGroups]}:{}),
     ...(validGroups&&rows.length?{groups:rows}:{}),...(people!=null?{people}:{}),...(reserve!=null?{reserve}:{}),
     ...(total!=null?{total}:{}),...(people!=null&&/签到(?:计数|人数|上限)|计数器/.test(initial)&&!removedSteps.has('签到')?{checkinLimit:people}:{})};
@@ -247,12 +276,15 @@ function inspect(event,sources,files,tables,check,note){
   if(!event)return;
   if(event.question)check('最终活动安排已确认',false,event.question);
   const {groups,removedGroups=[],removedSteps=[],reserve,checkinLimit}=event;
-  const changed=!!(event.previousDates||event.previousTimes||removedSteps.length||removedGroups.length);
-  for(const {name,ext,body} of sources){
+  const changed=!!(event.previousDates?.length||event.previousTimes?.length||removedSteps.length||removedGroups.length);
+  for(const source of sources){
+    const {name,ext,body}=source;
     if(!['html','docx','md','pptx','pdf','txt'].includes(ext))continue;
-    const text=clean(body);
+    const text=clean(body).replace(/[*_]/g,'');
     if(!text)continue;
-    const html=ext==='html',required=html&&sources.filter(f=>f.ext==='html').length===1;
+    const html=ext==='html',singlePage=html&&sources.filter(f=>f.ext==='html').length===1;
+    const notice=event.notice&&noticeFile(sources,source);
+    const required=singlePage||notice;
     const label=title=>name+' · '+title;
     if(event.date){
       const days=[...text.matchAll(dateRe)].map(date);
@@ -283,9 +315,9 @@ function inspect(event,sources,files,tables,check,note){
       check(label('恢复'+step),shown,name+' 请补回已恢复的“'+step+'”环节。');
     }
     for(const g of groups||[]){
-      const re=new RegExp(escaped(g.name)+'(?:人数|座位)?[:·|—-]?(?:共|为|有|计)?(\\d{1,5})(?:人|位|席|名)','g');
+      const re=new RegExp(escaped(g.name)+'(?:人数|座位)?[:·|—(\\-]?(?:共|为|有|计)?(\\d{1,5})(?:人|位|席|名|(?=\\|))','g');
       const values=[...text.matchAll(re)].map(m=>+m[1]);
-      if(values.length||required&&event.showGroups)check(label(g.name+' '+g.count+' 人'),values.length>0&&values.every(n=>n===g.count),
+      if(values.length||singlePage&&event.showGroups||notice&&event.notice.groups)check(label(g.name+' '+g.count+' 人'),values.length>0&&values.every(n=>n===g.count),
         name+(values.length?' 的'+g.name+'人数应为 ':' 未写明'+g.name+'人数，请补上 ')+g.count+' 人。');
     }
     checkReserve(event,text,name,check);
@@ -322,4 +354,4 @@ function inspect(event,sources,files,tables,check,note){
     }
   }
 }
-module.exports={resolve,inspect,counterBounds,reserveDetail,checkReserve};
+module.exports={resolve,inspect,counterBounds,reserveDetail,checkReserve,afterReserveTotal,noticeFile};

@@ -56,6 +56,17 @@ const Deliverables=(()=>{
     }
     return left.length-stem.length;
   }
+  // Runtime names such as “Node.js 24” are environment instructions, not files.
+  // Keep an explicitly named file (for example 请交付名为 Node.js 的文件).
+  function runtimeSuffix(text,name,start,end){
+    if(!/^node\.js$/i.test(name))return false;
+    const before=text.slice(Math.max(0,start-90),start);
+    const after=text.slice(end,end+90);
+    if(/(?:名为|名叫|叫做|命名为|名称为|文件名(?:称为|为|是|叫)?|文件(?:为|是)|交付(?:文件|物)?(?:为|是|包括|含|有)?|给我|发我|生成|创建|输出|提交|写出|保存为|另存为|导出为|放到)\s*[:：]?\s*[“\"'「『《（(]?\s*$/i.test(before))return false;
+    if(/[“\"「『《]\s*$/.test(before)&&/^\s*[”\"」』》]/.test(after))return false;
+    if(/^\s*(?:文件|源码|脚本|代码)(?:\s|$|[，,。])/.test(after)&&/(?:交付|生成|创建|做|写|保存|输出|提交|给|要|需要|文件名)/.test(before))return false;
+    return true;
+  }
   function tokens(text,sources){
     const found=[],masked=text.split('');
     let edge=0;
@@ -74,7 +85,7 @@ const Deliverables=(()=>{
       const name=start===at?'':text.slice(start,end);
       const invalid=(!quoted&&(/^(?:[./-]|.*\/\.)/.test(name)||/[:/\\]/.test(text[start-1]||'')&&!/[：:]\s*$/.test(text.slice(Math.max(0,start-2),start))||/^https?:/i.test(name)));
       const ext=m[1].toLowerCase();
-      if(!invalid)found.push({start,end,at,ext,name,mode:'suffix',kind:unsupported[ext]});
+      if(!invalid&&!runtimeSuffix(text,name,start,end))found.push({start,end,at,ext,name,mode:'suffix',kind:unsupported[ext]});
       masked.fill(' ',start,end);
       edge=end;
     }

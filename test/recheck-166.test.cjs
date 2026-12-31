@@ -217,7 +217,7 @@ test('1.6.6 · 新项目用新规则，已有验收记录单独读取，旧条�
   assert.ok(inspect(j,three,{saved:true}).ok);
   fail(j,three,/取消/);
   assert.equal(JSON.stringify(j),frozen);
-  assert.equal(pass(j,two).revision,13);
+  assert.equal(pass(j,two).revision,14);
 });
 
 test('1.6.6 · 先说表格内容再列交付项，同一张表只算一次，另外要的副本仍保留',()=>{

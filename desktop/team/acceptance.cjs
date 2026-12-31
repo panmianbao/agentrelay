@@ -4,6 +4,9 @@
 const {nameOf,validateFiles}=require('./product.cjs');
 const {audit,numberText,fen}=require('./amounts.cjs');
 const activity=require('./activity.cjs');
+// Earlier exports retain the contract they were checked against. Explicit
+// rechecks (including blocked drafts) always use the current rules.
+const CHECK_REVISION=14;
 const DeliveryIntent=require('../ui/requests.js');
 const unique=items=>[...new Set(items)];
 const split=text=>unique(text.split(/[,，、;；\r\n]/).map(x=>x.trim()).filter(Boolean));
@@ -136,6 +139,7 @@ const visible=text=>(text.match(/<body\b[^>]*>([\s\S]*?)<\/body\s*>/i)?.[1]||'')
   .replace(/<[^>]+>/g,' ').replace(/&nbsp;|&#160;/g,' ').replace(/\s+/g,' ').trim();
 
 function isSeatPart(text,offset){
+  if(activity.afterReserveTotal(text,offset))return false;
   // A single row in a printed/Markdown table may say "一组 | 8 人 | 8 席".
   const before=text.slice(Math.max(0,offset-45),offset).replace(/[|—·•、*:：,\x60]/g,' ').trimEnd();
   return /(?:预留|另留|留出|另加|加上|备用|追加|新增|增加|小计|每组|每人|每位|多留|再留|留|加|补|组|读者|志愿者|工作人员|区域|排|桌|\+)(?:席位|席|座位)?\s*(?:\d{1,7}\s*人\s*)?(?:了|共|有|为|各|需|需要|安排|各需|共需)?$/.test(before)||
@@ -176,6 +180,7 @@ function checkProduct(job,product=job.product,{legacy=false,saved=false}={}){
     if(spec.itinerary?.question)check('出行日期与天数一致',false,spec.itinerary.question);
   }
   const request=legacy||saved?'':userRequest(job);
+  const pages=new Map();
   const single=DeliveryIntent.webRules(request).single&&(spec.types.includes('html')||spec.names.some(n=>/\.html$/i.test(n)));
   const expectedPages=job.requirements?.fileCounts?.html?spec.counts?.html||1:1;
   if(single)check('HTML 单文件交付',files.filter(f=>/\.html?$/i.test(f.name)).length===expectedPages&&!files.some(f=>/\.(?:css|[mc]?js)$/i.test(f.name)&&!spec.names.includes(f.name)),
@@ -194,6 +199,7 @@ function checkProduct(job,product=job.product,{legacy=false,saved=false}={}){
       check(name+' 的可编辑逐页内容（'+pages.length+' 页）',pages.length>=2,name+' 缺少演示文稿正文');
     }
     if(ext==='html'){
+      if(!legacy&&!saved)pages.set(name,require('./html-evidence.cjs').evidence(text));
       body=visible(text);
       check(name+' 的页面正文',body.length>0||/<(?:canvas|svg|img|video)\b/i.test(text),name+' 缺少可见正文或完整 body');
       if(single)check(name+' 资源内嵌',
@@ -240,8 +246,12 @@ function checkProduct(job,product=job.product,{legacy=false,saved=false}={}){
   columnsFor(spec.columns,legacy?{}:spec.columnScope);
   for(const rule of sets)columnsFor(rule.columns,rule);
   if(!legacy)require('./same-copy.cjs').verifyCopies(job,files,check,msg=>notes.push(msg));
-  const finance=legacy?null:audit(job,tables,sources,product,check,msg=>{if(!notes.includes(msg))notes.push(msg);},{historical:saved&&(job.checks?.revision||0)<9,previous:saved&&(job.checks?.revision||0)<=9,revision10:saved&&job.checks?.revision===10,frozen:saved&&(job.checks?.revision||0)<13});
-  if(!legacy&&!saved)require('./delivery-check.cjs').verify(job,sources,tables,finance,check,msg=>notes.push(msg));
+  const finance=legacy?null:audit(job,tables,sources,product,check,msg=>{if(!notes.includes(msg))notes.push(msg);},{event:saved?undefined:spec.event,historical:saved&&(job.checks?.revision||0)<9,previous:saved&&(job.checks?.revision||0)<=9,revision10:saved&&job.checks?.revision===10,frozen:saved&&(job.checks?.revision||0)<13});
+  if(!legacy&&!saved){
+    require('./delivery-check.cjs').verify(job,sources,tables,finance,check,msg=>notes.push(msg));
+    require('./event-costs.cjs').verify(job,spec.event,sources,tables,pages,finance,check,msg=>notes.push(msg));
+    require('./code-check.cjs').verify(job,request,files,pages,check,msg=>notes.push(msg));
+  }
   for(const n of [...spec.numbers,...sets.flatMap(s=>s.numbers.map(n=>({...n,file:s.name})))]){
     const hits=[];
     for(const f of sources){
@@ -282,7 +292,9 @@ function checkProduct(job,product=job.product,{legacy=false,saved=false}={}){
     check(title,present&&!bad,bad?bad.name+' 写了 '+bad.v+'，应为 '+title:'请在交付文件中明确写出 '+title);
   }
   const errors=items.filter(x=>!x.ok).map(x=>x.detail);
-  return {revision:13,...(finance?{finance}:{}),notes,items:items.map(x=>x.ok?{label:x.label,ok:true}:x),errors,ok:!errors.length,
+  const codeItems=items.filter(x=>/语法（静态检查|本地资源引用|本地模块引用|导出名称|测试依赖|独立用例|调用真实交付模块/.test(x.label));
+  const code=!legacy&&!saved&&codeItems.length?{checked:true,ok:codeItems.every(x=>x.ok),ran:false}:undefined;
+  return {revision:CHECK_REVISION,...(finance?{finance}:{}),...(code?{code}:{}),notes,items:items.map(x=>x.ok?{label:x.label,ok:true}:x),errors,ok:!errors.length,
     files:files.map(({name,sha256,text})=>({name,sha256,characters:text.length}))};
 }
-module.exports={contract,checkProduct,table,equation,explicit};
+module.exports={contract,checkProduct,table,equation,explicit,CHECK_REVISION};

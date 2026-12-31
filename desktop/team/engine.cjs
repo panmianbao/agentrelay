@@ -8,7 +8,7 @@ const {runLocal}=require('./local.cjs');
 const {load,summary,now,running}=require('./store.cjs');
 const {verifyExport,inspectExport,exportProduct}=require('./product.cjs');
 const {destinations,localParent}=require('./destinations.cjs');
-const {checkProduct}=require('./acceptance.cjs');
+const {checkProduct,CHECK_REVISION}=require('./acceptance.cjs');
 const {randomUUID}=require('node:crypto');
 const {pipeline}=require('./pipeline.cjs');
 const proConsent=require('./pro-consent.cjs');
@@ -140,7 +140,7 @@ class Team extends EventEmitter{
     if(root.status!=='verified'||root.team?.id!==job.id||root.team.slot!==0||root.created_at!==job.root.created||
       root.result?.summary!==job.product.summary||ctx!==this.ctx)throw Error('请先核对项目总记录。');
     // Earlier verified projects retain their original criteria when saving a copy.
-    if(job.criteria && !checkProduct(job,job.product,{legacy:!job.checks?.revision||job.checks.revision<4,saved:job.checks?.revision<13}).ok)throw Error('内容已发生变化，请先核对项目记录。');
+    if(job.criteria && !checkProduct(job,job.product,{legacy:!job.checks?.revision||job.checks.revision<4,saved:job.checks?.revision<CHECK_REVISION}).ok)throw Error('内容已发生变化，请先核对项目记录。');
     const updated=job.updated;
     const check=()=>{if(this.ctx!==ctx||job.updated!==updated||ctx.jobs.get(job.id)!==job)throw Error(messages.changed);};
     await require('./office.cjs').prepare(job,check,()=>{},this.renderPdf);
@@ -369,7 +369,9 @@ class Team extends EventEmitter{
       await pipeline({job,request,guard,save,log,progress,invoke,budget,supplements:ctx.supplements,output:this.output,renderPdf:this.renderPdf});
       guard();job.stage='done';
       const game=job.product.files.some(f=>/\.html$/i.test(f.name))&&/贪吃蛇|网页游戏|小游戏|游戏.{0,8}(?:运行|游玩|试玩)/.test(job.brief);
+      const code=!!job.checks?.code;
       job.message=game?'游戏文件已保存，尚未试玩。请确认来源，在隔离环境中检查玩法。':
+        code?'文件已保存。代码已做语法和本地引用静态检查；没有运行代码或测试。'+(job.checks?.notes?.length?'请查看还需确认的内容。':''):
         job.checks?.notes?.length?'已保存成果。请查看本机检查和还需确认的内容。':job.mode==='direct'?'已保存并核对交付清单。未另请 AI 复核，请确认内容。':'成果已保存。可查看已核对的条件和下一步。';
       this.save(ctx,job);
     }catch(e){

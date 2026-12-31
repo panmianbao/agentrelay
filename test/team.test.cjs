@@ -146,6 +146,21 @@ test('OpenCode can lead without Codex, dependencies receive only accepted work a
   await assert.rejects(s.run({leader:'codex'}),/负责人/);
   await assert.rejects(s.team.act('resume',{id:j.id}),/无需继续/);
 });
+test('1.6.7 · 后项执行人读取到原始要求，交接不靠前项摘要',testOptions,async t=>{
+  let second;
+  const s=await setup(t,async r=>{
+    if(r.role==='worker'){
+      const h=await r.call('read_task_memory');
+      if(h.task.team.slot===2)second=h;
+    }
+    return regular(r);
+  });
+  const j=await s.run({brief:'原始要求：活动名称为星河读书会，主色为蓝色。做一份报告。'});
+  assert.equal(j.stage,'done',j.message);
+  assert.match(second.projectRequirement,/原始要求：活动名称为星河读书会，主色为蓝色。/);
+  assert.equal(second.projectRequirement,second.projectRequirement.trim());
+});
+
 test('quota before acceptance reassigns an existing task once, without implicit providers or paid retries',testOptions,async t=>{
   const s=await setup(t,async r=>{
     if(r.driver==='opencode')throw Error('quota');
