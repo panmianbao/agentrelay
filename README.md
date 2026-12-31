@@ -2,13 +2,11 @@
 
 **在一台电脑上，让不同的 AI 工具交接任务。** 通过本地 MCP 接入千问办公、Codex、OpenCode 和 DeepSeek Harness，用 Windows 桌面应用或网页看板查看分工、跟踪文件冲突、回放交付与验收过程。
 
-**Windows x64 · v1.5.3**　[下载与校验值](https://github.com/panmianbao/agentrelay/releases/tag/v1.5.3) · [本版说明](docs/release-1.5.3.md) · [桌面版指南](docs/desktop.md) · [参赛时的源码](https://github.com/panmianbao/agentrelay/tree/05292025cf924bd518cef4a8ae3e16d6e24240e4)
-
-输入“生成一份旅行攻略文档和一份可改价的预算表”，检查清单中是否各有一份 Word 和 Excel。想要演示稿时，本版会提示选择替代格式，不能直接生成 PPTX。
-
-请先用内置示例熟悉流程。使用真实模型前，核对资料接收人和额度。
+**Windows x64 · v1.6.0**　[下载与校验值](https://github.com/panmianbao/agentrelay/releases/tag/v1.6.0) · [本版说明](docs/release-1.6.0.md) · [桌面版指南](docs/desktop.md) · [参赛时的源码](https://github.com/panmianbao/agentrelay/tree/05292025cf924bd518cef4a8ae3e16d6e24240e4)
 
 安装后打开 **AgentRelay → 首页 → 免费体验**。免安装版请先完整解压，再运行文件夹里的 `AgentRelay.exe`。两种版本都自带运行环境，内置演示无需 AI 账号。真实协作使用各客户端自己的账号和权限。安装包未签名，请核对校验值。
+
+**v1.6.0 支持可编辑的 PPT。** 旅行攻略可以一次交付 Word、PPT 和 Excel。先补充人数、天数和预算，或明确只做估算。完成后可以逐份预览并用办公软件打开。[查看版本说明](docs/release-1.6.0.md)
 
 **v1.5.3 按清单收齐成品。** “文档和可改价的预算表”会列出 Word 和 Excel。先看份数、文件名和参考资料，少交一份会指出缺项。支持手动调整，也会保留旧项目验收时的要求。[交付清单示例](docs/release-1.5.3.md)
 
@@ -85,13 +83,15 @@ AgentRelay 由一个本机 Hub、12 个通用 MCP 工具和一块看板组成。
 
 ```bash
 node --version
-npm ci
+npm ci --ignore-scripts --no-audit --no-fund
 npm run demo
 ```
 
 使用 Node.js 24 或更高版本。两轮演示使用预设回复，各自分配临时端口、临时数据目录，结束会清理。第一轮复核发现 19 席漏计 2 个预留位，修正为 21 席，生成通知和 CSV 并核对。第二轮用真实 MCP 通信，在第 9 条记录看到占用提醒，最后输出 `E2E OK: 16 events, task verified, conflict warning demonstrated.`。无需登录，无需停用已安装的桌面应用。
 
-若要保留记录并自己操作网页看板，再按下文分终端运行。文件占用只提醒，不会阻止工具改动文件。服务限本机使用，不要通过转发、隧道或公网代理对外开放。
+若要保留记录并自己操作网页看板，再按下文分终端运行。文件占用只提醒，工具仍能改动文件。服务限本机使用，切勿转发到公网。
+
+**版本对照**　本文命令和测试数对应解压后的 v1.6.0 公开源码。早期参赛网页的 9 项测试对应 [0529202](https://github.com/panmianbao/agentrelay/tree/05292025cf924bd518cef4a8ae3e16d6e24240e4)。GitHub 默认分支和历史下载页有各自的版本，复测前可在源码根目录运行 `node -p "require('./package.json').version"`。
 
 ### 环境要求
 
@@ -99,45 +99,60 @@ npm run demo
 |---|---|
 | 操作系统 | Windows 10/11（macOS/Linux 亦可运行） |
 | Node.js | **≥ 24**（必须，内置 `node:sqlite`） |
-| 依赖安装 | 联网执行一次 `npm ci`，按锁文件安装 MCP 官方 SDK、ws 和 zod |
+| 依赖安装 | 初次下载通常需要联网。根目录和桌面目录各有一份锁文件，运行桌面测试前须安装第二份依赖。 |
 | AI 工具 | **不需要**。内置双模拟 agent，走真实 MCP stdio 链路复现全部协作流程 |
 
 ### 第 1 步：安装（约 1 分钟）
 
 ```bash
-# 请先进入解压后的 v1.5.3 源码根目录
+# 请先进入解压后的 v1.6.0 源码根目录
 node --version
-npm ci
+npm ci --ignore-scripts --no-audit --no-fund
 ```
 
-建议在新目录用 `npm ci` 按锁文件安装，也可用 `npm install`。默认配置开箱即用，无需复制任何令牌。请勿让两个 Hub 进程共用同一份数据库，独立演示可以按第 3 步设置新的数据目录和端口。
+已按上方步骤安装过根目录依赖时，可直接进行第 2 步。默认配置无需复制令牌。请勿让两个 Hub 共用数据库，独立演示的设置见第 3 步。
 
-### 第 2 步：跑单元与集成测试（约 10 秒）
+### 第 2 步　按需测试服务端和桌面端
 
 ```bash
 npm test
-# v1.5.3 预期 17 pass / 0 fail，早期快照 0529202 预期 9 pass / 0 fail
+# 服务端应有 17 项通过
+
+# 桌面测试还需安装这个目录的运行依赖，仍在根目录运行
+npm ci --prefix desktop --omit=dev --ignore-scripts --no-audit --no-fund
+node --test --test-concurrency=1 "test/*.test.cjs"
+# 桌面端应有 254 项通过
 ```
+
+为降低内存占用，这里逐个运行全部 16 个桌面测试文件。内存充足时，也可以用 `npm run test:desktop` 并行跑同一批测试。如果看到 `heap out of memory` 或 `VirtualAlloc failed`，请用上面的顺序命令完整复测，核对通过数和跳过数。
+
+只复现命令行演示时可以跳过桌面测试。这个精简安装不含 Electron 开发工具，若要打开开发窗口或打包，请按[桌面版指南](docs/desktop.md#从源码开发与构建)完整安装。
 
 ### 第 3 步：启动 Hub（常驻，开一个终端）
 
-桌面版也会启动本地服务。为免混入已有记录，可先在**两个终端**分别运行相同的 PowerShell 设置，选择新的空目录和空闲端口。看板地址随端口改变。若已运行过，请换一个新目录名。
+在**两个新的 PowerShell 终端**中，进入同一份源码根目录，分别粘贴下方相同的设置。示例使用 18790，默认端口 8790 留给日常桌面版。请选空闲端口和新的空目录，两边设置必须一致。
 
 ```powershell
 $env:RELAY_PORT = "18790"
-$env:RELAY_DATA_DIR = Join-Path $env:TEMP "AgentRelay-demo-110"
+$env:RELAY_URL = "http://127.0.0.1:$env:RELAY_PORT"
+$env:RELAY_DATA_DIR = Join-Path $env:TEMP "AgentRelay-demo-160"
+$env:RELAY_TOKEN = $null
 ```
 
-```bash
+**终端一** 运行下面的命令，等到出现 `board` 一行，保持终端打开。
+
+```powershell
 npm run hub
-# [AgentRelay] hub    http://127.0.0.1:8790
-# [AgentRelay] board  http://127.0.0.1:8790/
-# 首次启动自动生成 data/relay.db 与 data/token.txt（本地鉴权 token）
+# [AgentRelay] hub    http://127.0.0.1:18790
+# [AgentRelay] board  http://127.0.0.1:18790/  (token auto-injected)
+# 数据库 relay.db 和本机凭据 token.txt 在上方设置的临时目录里，请勿分享
 ```
 
-### 第 4 步：端到端演示（另开一个终端，约 10 秒）
+### 第 4 步　端到端演示
 
-```bash
+**终端二** 确认已运行第 3 步的四行环境设置，再执行下面的命令。
+
+```powershell
 npm run sim
 ```
 
@@ -158,8 +173,10 @@ npm run sim
 
 ### 第 5 步：打开看板
 
-浏览器访问 **http://127.0.0.1:8790/**（token 自动注入，无需登录）。
-点击「回放」可重看全部协作事件；再跑一次 `npm run sim`，可观察卡片与时间线的实时推送。
+打开**终端一启动日志中 `board` 那一行的地址**。按本例是 http://127.0.0.1:18790/ ，令牌会在本机自动注入。
+点击「回放」重看协作事件，终端二再跑一次 `npm run sim` 可观察实时推送。结束时回到终端一按 Ctrl+C，关闭这两个临时终端即可。
+
+**常见问题**　遇到 `EADDRINUSE` 时请在两边换同一个空闲端口，重新执行四行设置。看不到新任务时核对两个终端的端口和目录。首次运行前若提示找不到 `token.txt`，先确认终端一已成功启动。若桌面测试提示缺模块，请先执行第 2 步的 `npm ci --prefix desktop` 对应命令。
 
 ## 接入真实 AI 工具
 
