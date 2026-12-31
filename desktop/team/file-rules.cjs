@@ -7,6 +7,8 @@ function fields(input={}){
   const out={};
   const extra=require('../ui/requests.js').additions(input.formats);
   if(extra.length)out.formats=extra;
+  const counts=require('../ui/requests.js').countEdits(input.fileCounts);
+  if(Object.keys(counts).length)out.fileCounts=counts;
   const mode=input.tableMode??'';
   if(!modes.includes(mode))throw Error('请选择多份预算表之间的关系。');
   if(mode)out.tableMode=mode;

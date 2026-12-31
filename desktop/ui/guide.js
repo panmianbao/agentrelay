@@ -22,6 +22,9 @@ const TeamGuide=(()=>{
     return '<div class="ai-help"><h4>本机检查能确认什么？</h4>'+
       '<p>可以核对清单中的文件和能读出的金额、人数与日期。多人分摊不一、多套报价或行程没写清时，请确认计算口径。检查不会联网查票价、核实营业时间或运行生成的游戏。</p>'+
       '<p>「已保存」说明文件已写入并读回。「清单已核对」只覆盖列出的要求。单独的小项找不到对应金额时会提示待核实。只有占位说明的文件会退回补充，空白模板或预告页请在需求中注明。</p>'+
+      '<p>“将核对”列出要交的文件。点「调整交付项」可以改份数，一次合计最多 12 份。文件名已经指定时，请在更多设置中核对。清单识别错了，可以在暂停后选「识别有误 · 本机重检」，直接使用这轮原稿。</p>'+
+      '<p>“已完成”列出已保存文件或已通过的分工。“待补交”会点出还差什么。“需你确认”包括外部报价、未能逐项核对的限制和游戏实际玩法。只有标题的文档和缺少操作逻辑的游戏会要求补充。要提纲、模板或静态介绍页请明确说明。</p>'+
+      '<p>项目预算会分开看总额、分项和单价。请用“打印费上限 300 元”“每间每晚不超过 250 元”等明确说法，并在表格中写出对应项目、数量、单位和单价。遇到“待核实”，请检查未能匹配的费用。修改 Excel 后，Word 和 PPT 需要另行更新。</p>'+
       '<p>旧项目提示交付不符时，可先点「按原要求本机重检」。重新核对不会增加轮数。直接做的项目通过后会保存，多人协作仍需你确认继续复核。</p>'+
       '<h4>每轮能写多少，由谁决定？</h4>'+
       '<p>AgentRelay 在电脑上看这一步的要求、资料量和修改意见，不再调用一次 AI。负责人负责拆分、验收和整合，也按每一步的难度分配。</p>'+
@@ -269,6 +272,7 @@ const TeamGuide=(()=>{
     }).join('');
     return '<div class="result-todo'+(other.length||changed.length?' warn':'')+'"><b>已交付 '+names.length+' 份 · '+esc(unconfirmed)+'</b>'+
       '<small>'+esc(reviewed(j))+'</small>'+
+      (names.some(n=>/\.xlsx$/i.test(n))&&names.some(n=>/\.(docx|pptx)$/i.test(n))?'<div class="office-sync">改过 Excel 单价或数量后，点下方检查文件改动。'+[...new Set(names.map(n=>/\.docx$/i.test(n)?'Word':/\.pptx$/i.test(n)?'PPT':'').filter(Boolean))].join(' 和 ')+' 需要另行更新。</div>':'')+
       other.map(f=>'<div>'+esc(f.name)+(f.status==='missing'?' 已移动或缺失':' 无法核对')+'　'+link('team-viewFile','查看原稿',subset(f))+'</div>').join('')+
       details+'<div class="todo-next"><span>待确认　'+esc(reason)+'</span>'+
       (notes.length?link('team-risks','另有 '+notes.length+' 条核对提示',j.id):'')+

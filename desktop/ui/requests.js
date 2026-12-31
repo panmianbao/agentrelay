@@ -161,14 +161,57 @@ const DeliveryIntent=(()=>{
        values.some(v=>typeof v!=='string'||!Object.hasOwn(quickFormats,v)))throw Error('请重新选择交付格式。');
     return unique(values);
   }
-  function selected(auto,ignored,formats){
+  // An edit changes the minimum for that type, not the list of named
+  // deliverables. Never infer a count for an unknown or removed format.
+  function countEdits(value={}){
+    if(!value||typeof value!=='object'||Array.isArray(value)||
+       ![Object.prototype,null].includes(Object.getPrototypeOf(value)))throw Error('请重新确认交付份数。');
+    const out={};
+    for(const [type,n] of Object.entries(value)){
+      if(!Object.hasOwn(formats,type)||!Number.isInteger(n)||n<1||n>12)throw Error('每种成品请填写 1 到 12 的整数份数。');
+      out[type]=n;
+    }
+    return out;
+  }
+  function selected(auto,ignored,extra,edits){
     const result=adjusted(auto,ignored);
-    // A quick selection is a minimum, never an additional copy.
-    return {...result,types:unique([...result.types,...additions(formats)])};
+    result.types=unique([...result.types,...additions(extra)]);
+    for(const [type,n] of Object.entries(countEdits(edits))){
+      if(!result.types.includes(type))continue;
+      const count=Math.max(n,countNames(result.names,type));
+      if(count===1)delete result.counts[type];else result.counts[type]=count;
+    }
+    return result;
+  }
+  function editable(auto,manual,extra,edits){
+    const pinned=additions(extra),raw=selected(auto,[],pinned);
+    const rows=items(raw,manual),names=rows.filter(x=>x.key.startsWith('name:')).map(x=>x.label);
+    return rows.filter(r=>!r.fixed).map(r=>{
+      if(!r.key.startsWith('type:'))return r;
+      const type=r.key.slice(5),locked=pinned.includes(type);
+      if(!Object.hasOwn(formats,type)||countNames(names,type))return {...r,locked};
+      return {...r,type,locked,label:r.label.replace(/ × \d+$/,''),quantity:edits?.[type]??r.quantity,initial:r.quantity};
+    });
+  }
+  function verifyCounts(spec,value,manual=''){
+    const active=countEdits(value);
+    if(!Object.keys(active).length)return;
+    for(const type of Object.keys(active)){
+      if(!spec.types.includes(type)||countNames(spec.names,type)||countNames(list(manual),type))
+        throw Error('文件名或格式已变化，请重新确认交付份数。');
+    }
+    if(items(spec,manual).reduce((total,row)=>total+row.quantity,0)>12)throw Error('每次最多交付 12 份文件，请减少份数。');
+  }
+  function correctionAllowed(changes=[]){
+    // A later explicit change to the deliverables takes precedence.
+    return changes.every(({text})=>{
+      const parsed=parser.parse(text);
+      return !parsed.entries.length&&!parsed.drops.size&&!parsed.dropNames.size&&!parser.textOnly(text);
+    });
   }
   const itemType=k=>k.startsWith('type:')?k.slice(5):k.split('.').at(-1).toLowerCase();
-  function choices(raw,manual,ignored,formats){
-    const fixed=list(manual||''),current=items(selected(raw,ignored,formats),manual);
+  function choices(raw,manual,ignored,formats,edits){
+    const fixed=list(manual||''),current=items(selected(raw,ignored,formats,edits),manual);
     const rows=Object.entries(quickFormats).map(([type,label])=>{
       const matches=current.filter(r=>itemType(r.key)===type);
       return {type,label,locked:countNames(fixed,type)>0,count:matches.reduce((n,x)=>n+x.quantity,0)};
@@ -254,14 +297,14 @@ const DeliveryIntent=(()=>{
         !/不(?:要|用|应|必|能)?(?:共同|一起|合并|相加)|不能相加|不计入/.test(text))kinds.push('joint');
     return kinds;
   }
-  function askBudget(text,names=[],sources=[],ignored=[],formats=[]){
+  function askBudget(text,names=[],sources=[],ignored=[],formats=[],edits){
     const data=names.filter(n=>/\.(xlsx|csv|tsv|json)$/i.test(n));
     const expense=/预算|金额|经费|报价|报销|花费|餐费|车费|费用|开支|餐饮|吃喝|餐食|伙食|交通|住宿|场地费|材料费|成本|支出/;
     const named=data.filter(n=>expense.test(n.replace(/^.*\//,'')));
     if(!expense.test(text)&&!named.length||moneyModes(text).length===1)return false;
     if(named.length>=2)return true;
-    if(/(?:两|多|[2-9二三四五六七八九十])(?:份|张|套|个)(?:独立的?)?(?:预算|报价|金额|费用|开支|成本|支出)表|分别(?:出|做|列出|提供|制作|生成)(?:一张|一份)?(?:报价|预算|金额|费用)表/.test(text))return true;
-    const auto=selected(outputs(text,sources),ignored,formats);
+    if(!edits?.xlsx&&(/(?:两|多|[2-9二三四五六七八九十])(?:份|张|套|个)(?:独立的?)?(?:预算|报价|金额|费用|开支|成本|支出)表|分别(?:出|做|列出|提供|制作|生成)(?:一张|一份)?(?:报价|预算|金额|费用)表/.test(text)))return true;
+    const auto=selected(outputs(text,sources),ignored,formats,edits);
     const count=['xlsx','csv','tsv','json'].reduce((n,k)=>n+(auto.types.includes(k)?(auto.counts[k]||1):0),0);
     return count>1&&/预算|经费|报价|费用|支出|成本/.test(text)&&!/(?:名单|报名|花名册|人员表|座位|分组表)/.test(text);
   }
@@ -285,6 +328,6 @@ const DeliveryIntent=(()=>{
     }
     return {offline,single};
   }
-  return {office,substitutions,outputs,items,revise,list,adjusted,inferred,pageTarget,choices,toggle,quickFormats,selected,additions,rounds,roundWarning,spending,feeGuard,overlaps,groupKey,moneyModes,askBudget,webRules};
+  return {office,substitutions,outputs,items,revise,list,adjusted,inferred,pageTarget,choices,toggle,quickFormats,selected,additions,countEdits,editable,verifyCounts,correctionAllowed,rounds,roundWarning,spending,feeGuard,overlaps,groupKey,moneyModes,askBudget,webRules};
 })();
 if(typeof module!=='undefined')module.exports=DeliveryIntent;

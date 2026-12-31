@@ -20,18 +20,28 @@ function verifyFigures(files,request,finance,scope,alternatives,check,note,grid)
   const notice=new Set(),notify=s=>{if(!notice.has(s)){note(s);notice.add(s);}};
   // A request to label contingency costs does not create a second quote.
   // Keep the warning for priced, unclear or multiple alternatives.
-  let wording=all[0];
+  let wording=all[0],contingency=false;
   if(!alternatives&&grid&&/备选方案/.test(wording)){
     const options=all.slice(1).flatMap(t=>t.match(/备选[^\n。;|]*/g)||[]);
-    if(options.some(v=>/^备选\(免费\)/.test(v))&&options.every(v=>
+    // A single ledger may describe unpriced fallback routes in prose.
+    // Verify the stated base case only; never extend that result to a reroute.
+    const lines=all.slice(1).flatMap(t=>t.match(/备选[^\n|]*/g)||[]);
+    const oneLedger=Number.isSafeInteger(finance?.sum)&&Number.isSafeInteger(finance?.limit)&&
+      all.slice(1).some(t=>/费用合计/.test(t)&&/全程人均/.test(t)&&/预算余额/.test(t))&&
+      lines.length>0&&lines.every(v=>/^备选[:(]/.test(v)&&
+        /免费|不加门票|已计入|沿用原额度|计入市内交通|不另收费/.test(v)&&
+        !/[\d零一二两三四五六七八九十百千万]+(?:\.\d+)?元|另计|另付|加价|报价|自费|差价|需补|额外收费|方案[AB甲乙一二]|备选.*备选|(?:费用|合计|人均|余额|总计)\d/i.test(v));
+    if(oneLedger||options.some(v=>/^备选\(免费\)/.test(v))&&options.every(v=>
       /^备选(?:\(免费\)|不增加门票费)/.test(v)&&!/(?:\d+(?:\.\d+)?元|另计|另付|加价|报价|自费|方案[AB甲乙一二]|备选.*备选)/i.test(v))){
       wording=wording.replace(/备选方案(?:要|请|需|应)?(?:分清|标明|注明|说明|写明|标注)是否(?:计价|收费|另计|计费)(?=[,。;！!？?\n]|$)/g,'');
+      contingency=oneLedger&&wording!==all[0]&&lines.some(v=>/停航|改乘|改道|费用有变|不计船费|再用预备金/.test(v));
     }
   }
   if(alternatives||varied.test(wording)||all.slice(1).some(t=>varied.test(t))){
     if(contains)notify('待核对人均与余额。涉及不同报价、币种或分摊方式，请先确认采用哪份合计、哪些人分摊、是否含预备金。');
     return;
   }
+  if(contingency)notify('人均与余额按原行程明细复算。若改走备选路线，请按实际交通和活动重新计算。');
   require('./trip-costs.cjs').verifyDaily(files.filter(f=>f.ext==='docx'||f.ext==='pptx'),request,finance,scope,grid,check,notify);
   if(!contains)return;
   const {sum,limit}=finance||{},count=scope.people;

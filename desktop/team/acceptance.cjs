@@ -97,11 +97,15 @@ function contract(job,{allowUnsupported=false}={}){
   for(const term of require('./carry.cjs').chosen(job))update(term);
   // The editor shows the whole approved request. Apply its opt-outs after
   // carried terms and before any later, explicitly recorded user changes.
-  if(job.ignoredFiles?.length||job.requirements?.formats)
-    ({names,types,counts}=DeliveryIntent.selected({names,types,counts},job.ignoredFiles,job.requirements?.formats));
+  if(job.ignoredFiles?.length||job.requirements?.formats||job.requirements?.fileCounts){
+    ({names,types,counts}=DeliveryIntent.selected({names,types,counts},job.ignoredFiles,job.requirements?.formats,job.requirements?.fileCounts));
+    DeliveryIntent.verifyCounts({names,types,counts},job.requirements?.fileCounts);
+  }
   for(const change of job.changes||[])update(change);
   if(conflicts.length)throw Object.assign(Error('format'),{pause:'更改要求中包含暂不支持的 '+unique(conflicts.map(c=>c.label)).join('、')+'。请明确改用 .docx、.xlsx 或 .pptx 等支持的格式。'});
   const extra=require('./file-rules.cjs').contract(job,explicit,names,types,columns);
+  if(job.requirements?.fileCounts&&DeliveryIntent.items({names,types,counts}).reduce((n,row)=>n+row.quantity,0)>12)
+    throw Error('每次最多交付 12 份文件，请减少份数。');
   const {offline}=DeliveryIntent.webRules(userRequest(job));
   return {names,types,...extra,...(Object.keys(counts).length?{counts}:{}),columns,numbers:[...indexed.values()],offline,...(unsupported.length?{unsupported}:{})};
 }
@@ -150,8 +154,9 @@ function checkProduct(job,product=job.product,{legacy=false,saved=false}={}){
   }
   const request=legacy||saved?'':userRequest(job);
   const single=DeliveryIntent.webRules(request).single&&(spec.types.includes('html')||spec.names.some(n=>/\.html$/i.test(n)));
-  if(single)check('HTML 单文件交付',files.filter(f=>/\.html?$/i.test(f.name)).length===1&&!files.some(f=>/\.(?:css|[mc]?js)$/i.test(f.name)&&!spec.names.includes(f.name)),
-    '需要单个 HTML 文件，脚本和样式请写入同一文件，不能另附依赖');
+  const expectedPages=job.requirements?.fileCounts?.html?spec.counts?.html||1:1;
+  if(single)check('HTML 单文件交付',files.filter(f=>/\.html?$/i.test(f.name)).length===expectedPages&&!files.some(f=>/\.(?:css|[mc]?js)$/i.test(f.name)&&!spec.names.includes(f.name)),
+    (expectedPages>1?'需要 '+expectedPages+' 份独立 HTML 文件':'需要单个 HTML 文件')+'，脚本和样式请写入同一文件，不能另附依赖');
   const pageTarget=DeliveryIntent.pageTarget(request);
   for(const {name,text} of files){
     const ext=name.split('.').at(-1).toLowerCase();
@@ -194,6 +199,7 @@ function checkProduct(job,product=job.product,{legacy=false,saved=false}={}){
   if(!legacy&&!saved){
     const content=require('./content-check.cjs');
     for(const source of sources)content.inspect(source,request,check,msg=>notes.push(msg));
+    content.gameplay(files,request,check,msg=>notes.push(msg));
   }
   const sets=legacy?[]:spec.fileRules||[];
   function columnsFor(columns,scope={}){
@@ -208,7 +214,7 @@ function checkProduct(job,product=job.product,{legacy=false,saved=false}={}){
   columnsFor(spec.columns,legacy?{}:spec.columnScope);
   for(const rule of sets)columnsFor(rule.columns,rule);
   if(!legacy)require('./same-copy.cjs').verifyCopies(job,files,check,msg=>notes.push(msg));
-  const finance=legacy?null:audit(job,tables,sources,product,check,msg=>{if(!notes.includes(msg))notes.push(msg);},{historical:saved&&job.checks?.revision!==9,previous:saved});
+  const finance=legacy?null:audit(job,tables,sources,product,check,msg=>{if(!notes.includes(msg))notes.push(msg);},{historical:saved&&(job.checks?.revision||0)<9,previous:saved&&(job.checks?.revision||0)<=9,revision10:saved&&job.checks?.revision===10});
   if(!legacy&&!saved)require('./delivery-check.cjs').verify(job,sources,tables,finance,check,msg=>notes.push(msg));
   for(const n of [...spec.numbers,...sets.flatMap(s=>s.numbers.map(n=>({...n,file:s.name})))]){
     const hits=[];
@@ -250,7 +256,7 @@ function checkProduct(job,product=job.product,{legacy=false,saved=false}={}){
     check(title,present&&!bad,bad?bad.name+' 写了 '+bad.v+'，应为 '+title:'请在交付文件中明确写出 '+title);
   }
   const errors=items.filter(x=>!x.ok).map(x=>x.detail);
-  return {revision:10,...(finance?{finance}:{}),notes,items:items.map(x=>x.ok?{label:x.label,ok:true}:x),errors,ok:!errors.length,
+  return {revision:11,...(finance?{finance}:{}),notes,items:items.map(x=>x.ok?{label:x.label,ok:true}:x),errors,ok:!errors.length,
     files:files.map(({name,sha256,text})=>({name,sha256,characters:text.length}))};
 }
 module.exports={contract,checkProduct,table,equation,explicit};

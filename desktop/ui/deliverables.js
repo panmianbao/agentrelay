@@ -24,7 +24,7 @@ const Deliverables=(()=>{
     // "说明不要单独做文件" only applies to the named part.
     return /(?:^|[，,；;。！!\n])(?:请|这次|暂时|先)?(?:不用|无需|不要|不需要|不必|别|请勿)(?:再)?(?:生成|制作|创建|交付?|输出|导出|给我|提供|做|发)?(?:任何|实际的?)?文件(?:了|即可)?$/.test(end);
   }
-  const justOne=/(?:只(?:有|含|保留|需要|生成|要|交付?|给我?|输出|允许|用|做|留)?|仅(?:有|需|要|交付?|给|输出|允许|用)?|一共|总共|合成|合并成|最终只交|限制为|最终只要)\s*[一1]\s*[个份张]?\s*(?:可离线(?:运行|打开)?的?)?(?:HTML\b|网页|[\w.-]+\.html\b)/i;
+  const justOne=/(?:只(?:有|含|保留|需要|生成|要|交付?|给我?|输出|允许|用|做|留)?|仅(?:有|需|要|交付?|给|输出|允许|用)?|一共|总共|合成|合并成|最终只交|限制为|最终只要)\s*[一1]\s*[个份张]?\s*(?:(?:独立|可离线(?:运行|打开)?|单文件)的?\s*){0,2}(?:HTML\b|网页|[\w.-]+\.html\b)/i;
   const last=(s,re)=>[...s.matchAll(re)].at(-1);
   function units(prefix){
     // “两个文件：行程.docx 和 预算.xlsx” describes the whole list.
@@ -105,11 +105,13 @@ const Deliverables=(()=>{
     if(neg||/^(?:也)?(?:不必|不需要|不要求|不用|无需|不要|取消|去掉)(?:了|交付|提供|生成|做|另给|再做|重复(?:交|发|提交|提供|生成)|$)/.test(suffix))return 'exclude';
     // “制作一个介绍社团的网页” names the deliverable. “介绍如何制作网页”
     // requests an explanation. Do not let a noun undo an explicit request.
-    const intro=t.ext==='html'&&!known&&source?.[0]==='介绍'&&
+    const introType=t.ext==='html'||t.mode==='format'&&['docx','pptx','pdf'].includes(t.ext)&&
+      (/[(（]\s*$/.test(before)||/的\s*$/.test(before)&&/^(?:文档|演示稿|文件|版|$)/.test(suffix));
+    const intro=introType&&!known&&source?.[0]==='介绍'&&
       (output&&source.index>output.index||last(before.slice(0,source.index),quantity)&&!last(before.slice(0,source.index),input))&&
-      /^(?:[\p{L}\d]{0,20}的|页|用的)?\s*$/u.test(before.slice(source.index+2))&&
+      /^(?:[\p{L}\d]{0,20}的|网页|页面?|用的)?\s*(?:[（(]\s*)?$/u.test(before.slice(source.index+2))&&
       !/(?:怎么|如何|怎样|教学|教程|教我|请讲解|示例|例如|讲讲|解释一下|只写|文案|不交付)/.test(before)&&
-      !/^(?:的?\s*(?:设计|制作|文案|说明|教程|方案|内容|脚本|排版|操作|方法|步骤|用法|Word|PPT|PDF|文档|演示稿|幻灯片)|介绍)/i.test(suffix);
+      !(t.ext==='html'?/^(?:的?\s*(?:设计|制作|文案|说明|教程|方案|内容|脚本|排版|操作|方法|步骤|用法|Word|PPT|PDF|文档|演示稿|幻灯片)|介绍)/i:/^(?:教程|内容|文案|操作|使用方法|设计建议|如何)/).test(suffix);
     const force=intro||output&&(!source||output.index>=source.index);
     // In “一份预算表（Excel）仅供参考” the qualifier belongs to
     // both tokens. Do not emit the first noun as an extra spreadsheet.
@@ -121,7 +123,7 @@ const Deliverables=(()=>{
     // an input file, a negation and a tutorial must not create one.
     const assigned=/(?:方案|计划|攻略|行程|通知|策划书?|计划书|演讲稿|发言稿|公文|总结|简报|汇报|答辩|路演|报告|介绍材料|幻灯|展示|投屏|讲解材料|预算|经费|费用|明细|报价|开支|成本|数据表|报表|表格|表|文档|清单|账单|名单|统计|正文|说明书|成果|成品|交付物|游戏|页面|网站|代码|文件|材料|文稿|格式|原稿)\s*(?:请|都|就|要|分别|仍|改|可|需)?(?:使?用|采用|以|选)\s*(?:的\s*)?(?:Microsoft\s*)?$/i.test(before);
     const bracketed=/[（(]\s*$/.test(before)&&/^(?:文档|表格|格式|文件|版)?\s*[)）]/.test(suffix)&&
-      /(?:稿|书|表|单|案|划|报告|汇报|展示|答辩|总结|演示|介绍|通知|文档|材料|攻略|行程|预算|经费|费用|网页)\s*[（(]\s*$/.test(before);
+      /(?:稿|书|表格?|单|案|划|报告|汇报|展示|答辩|总结|演示|介绍|通知|文档|材料|攻略|行程|预算|经费|费用|网页|页面?)\s*[（(]\s*$/.test(before);
     if(bracketed&&!force&&['input','exclude'].includes(inherited))return inherited;
     if(t.mode==='format'&&!known&&(!source||force||/使用$/.test(before.trim())&&!last(before.trim().slice(0,-2),input))&&
        ((assigned||bracketed)&&!/^(?:的)?(?:内容|数据|原稿|作为参考|作参考|参考|模板中|还是|吗|么|行吗|可以吗)/.test(suffix)||
@@ -169,6 +171,26 @@ const Deliverables=(()=>{
     if(t.term==='表格'&&!editable&&!standalone&&!(force&&last(before,quantity)))return 'skip';
     return editable||standalone||force||inherited==='output'||last(before,quantity)||t.term==='电子表格'||t.term==='工作簿'?'output':'skip';
   }
+  // "两个文件，通知和讲解稿，都做成 Word" sets one quantity for
+  // the whole group. Do not apply a list's total to every individual type.
+  function groupSize(text,t,previous){
+    if(t.name||t.mode!=='format'||t.role==='exclude'||t.role==='skip')return 1;
+    const clause=text.slice(Math.max(previous?.end||0,t.start-150),t.start).split(/[。；;！!？?\n]/).at(-1);
+    const match=/(?:^|[^\d])([1-9]|1[0-2]|十一|十二|[一二两三四五六七八九十])\s*([份个张篇])\s*(?:独立的?)?(?:文件|成品|附件|交付物|文稿|材料)([^。；;！!？?\n]{0,90})$/u.exec(clause);
+    if(!match){
+      // Only distinct document nouns followed by an explicit distributive
+      // marker count as copies. "含通知和讲解稿的一份文档" stays one.
+      if(/参考|阅读|原有|包括|包含|合并|汇总|已有|不需要|不要|不交|我有|上传|输入|取消|无需|不用|怎么|如何|分别是|举例/.test(clause))return 1;
+      const list=clause.match(/((?:通知(?:书)?|讲解稿|演讲稿|主持稿|发言稿|说明书|活动方案|策划书|邀请函)(?:\s*(?:、|与|和|及|以及|[+＋])\s*(?:通知(?:书)?|讲解稿|演讲稿|主持稿|发言稿|说明书|活动方案|策划书|邀请函)){1,11})[，,\s]*(?:请|要|需要)?(?:分别|各自|都|均|全部|统一|各)[\s]*(?:做成|制成|保存为|写成|输出为|导出为|用|采用|使用|转成|交付|给|提供|是|为|一份|\s)*$/u);
+      if(!list||list.index>0&&/不要|无需|同一|一份|附上原|只写/.test(clause.slice(0,list.index)))return 1;
+      return new Set(list[1].split(/\s*(?:、|与|和|以及|及|[+＋])\s*/)).size;
+    }
+    const left=clause.slice(0,match.index+1),desc=match[3];
+    if(!/(?:都|均|全都|全部|统一|一律|每份|各自|分别)\s*(?:请|要|需|给我|用|交|给|采用|使用|输出|导出|做成|制成|保存为|写成|转成|为|是|以|提供|格式|的|\s)*$/u.test(desc))return 1;
+    if(/参考|阅读|原有|附件中|我有|输入|分析|收到|已发|合并|汇总成|整理成一|只交|不用|不做|不要|上传|素材|举例|如何|怎么/.test(left+desc))return 1;
+    if(/(?:另给|再做|另一个|其中|第[一二三四五六七八九十\d])/.test(desc))return 1;
+    return units(match[1]+match[2]);
+  }
   function parse(text='',sources=[]){
     const files=tokens(text,sources),entries=[],drops=new Set(),dropNames=new Set();
     let previous,plainContext;
@@ -203,7 +225,9 @@ const Deliverables=(()=>{
       if(previous?.role==='skip'&&previous.mode==='plain'&&t.term==='文档'&&!sentence.test(gap)&&/的/.test(before))
         t.role=classify(t,text.slice(Math.max(0,t.start-120),t.start).split(sentence).at(-1),after,carry,known);
       if(previous?.term==='文档'&&t.mode==='plain'&&t.ext==='xlsx'&&/^(?:里|中|内)/.test(before)&&!/另外|单独|另附/.test(before))t.role='skip';
-      t.count=t.name?1:units(before);
+      const group=known||how||refs?1:groupSize(text,t,previous);
+      if(group>1&&t.role==='input'&&(!last(before,input)||/讲解稿|(?:都|均|全部|统一|每份|各自|分别)\s*(?:使用|采用|用)\s*$/.test(before)))t.role='output';
+      t.count=t.name?1:Math.max(units(before),group);
       // A page count does not require separate presentations.
       if(t.ext==='pptx'&&t.mode!=='suffix'&&/[一二两三四五六七八九十百\d]\s*[张页]\s*(?:的)?$/.test(before)){
         t.count=1;
@@ -211,7 +235,7 @@ const Deliverables=(()=>{
       }
       // A second description of the same object ("Word 文档", "PDF 文档",
       // "CSV 预算表") must not ask for another file or change its format.
-      const adjacent=previous&&!separator&&!/(?:再做|另做|另附|另给|单独|另外|再给|另存|生成|导出|交付|转换?成|整理成|转为|写成|输出)/.test(gap);
+      const adjacent=previous&&!separator&&!/加\s*[一二两三四五六七八九十\d]+\s*[份个张]/.test(gap)&&!/(?:再做|另做|另附|另给|单独|另外|再给|另存|生成|导出|交付|转换?成|整理成|转为|写成|输出)/.test(gap);
       if(t.count===1&&t.name&&previous?.mode==='plain'&&adjacent&&previous.ext===t.ext)t.count=previous.count;
       if(adjacent&&previous.ext==='pptx'&&t.ext==='pptx'&&previous.role==='output'&&t.role==='output'&&!t.name&&!last(before,quantity)&&!/(?:另|再|还有|分别)/.test(gap))continue;
       if(adjacent&&t.mode==='plain'&&previous.mode!=='plain'&&t.role!=='exclude'){
@@ -261,7 +285,7 @@ const Deliverables=(()=>{
           // An instruction about the file format may follow gameplay or layout
           // details. Only a bare format restatement can share an earlier page.
           const samePage=!prior.name&&prior.ext==='html'&&t.mode==='format'&&prior.term==='网页'&&
-            /^(?:请|需要|最终|最后|交付时|格式|请最终|请最后|分别|都|最终请)?\s*(?:给我|给|提交|交付|输出|提供|保存为|做成|生成|返回|用|发我|交|要)?\s*(?:[一1]\s*[个份张])?\s*(?:单文件|可离线(?:运行|打开)?的?)?\s*$/i.test(before)&&
+            /^(?:请|需要|最终|最后|交付时|格式|请最终|请最后|分别|都|最终请)?\s*(?:给我|给|提交|交付|输出|提供|保存为|做成|生成|返回|用|发我|交|要)?\s*(?:[一1]\s*[个份张])?\s*(?:(?:独立|单文件|可离线(?:运行|打开)?|离线)的?\s*){0,2}$/i.test(before)&&
             /^(?:\s*(?:文件|格式|单文件|网页|版))?\s*(?:即可|就行|就好|给我|交付|下载|能打开|的文件)?\s*$/i.test(after);
           const describesOne=t.ext==='html'&&(samePage||justOne.test(before+'HTML')||
             prior.term==='网页'&&/(?:最后|最终|格式为|保存成|打包成|也就是|即|也称|输出为|保存为)(?:给我|交付|生成|给|输出)?(?:[一1][份个])?\s*$/.test(before.trim()));

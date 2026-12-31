@@ -26,7 +26,7 @@ const web='请制作一张招新介绍网页，另给 Excel 报名表。';
 const sheet={'报名表.xlsx':'编号,姓名,意向部门\n1,待填写,待填写'};
 const page={'招新.html':'<!doctype html><html><body><h1>摄影社纳新</h1><p>周五下午三点在图书馆集合，填写报名表即可。</p></body></html>'};
 const snake='做一份本机离线可玩的网页版贪吃蛇，方向键控制，给我一个 HTML 文件。';
-const game={'index.html':'<html><body><p>方向键移动，空格暂停。</p><canvas></canvas><script>throw new Error("never execute")</script></body></html>'};
+const game={'index.html':'<html><body><p>方向键移动，空格暂停。</p><canvas></canvas><script>onkeydown=e=>document.body.dataset.key=e.key;throw new Error("never execute")</script></body></html>'};
 const budget='团建总预算上限6000元。给优胜队买奖品，合计不超过300元。提交Excel预算表。';
 function bill(brief,rows,more){
   const total=Object.values(rows).reduce((a,b)=>a+b,0);

@@ -106,9 +106,30 @@ function printedTotals(source){
   }
   return totals;
 }
-function audit(job,tables,sources,product,check,note,{historical=false,previous=false}={}){
+function checkParts(limits,tables,chosen,check,note,scope=''){
+  for(const part of limits.parts){
+    if(part.price){
+      const result=money.inspectPrice(part,tables.filter(t=>chosen.some(s=>s.name===t.name)),fen,fmt);
+      for(const item of result.checks)check(scope+item.label,item.ok,scope+item.detail);
+      for(const warning of result.notes)note(scope+warning);
+      continue;
+    }
+    const items=money.itemsFor(chosen,tables,part.name);
+    if(!items.length){
+      note(scope+'未找到可单独核算的'+part.name+'，请确认'+part.source+'上限 '+fmt(part.value)+'。'+(require('./budget-scope.cjs').isNarrow(part.name)?'该项待核实，未将其他项目合并比较。':''));
+      continue;
+    }
+    const missing=part.name.split('＋').filter(k=>!items.some(x=>x.matched.includes(k)));
+    if(missing.length)note(scope+'未找到可单独核算的'+missing.join('、')+'，请确认是否已计入'+part.name+'的共同上限。');
+    const sum=items.reduce((n,x)=>n+fen(x.amount),0);
+    if(!Number.isSafeInteger(sum)){note(scope+part.name+'合计超出可安全计算的范围，请人工核对。');continue;}
+    check(scope+part.name+'合计 '+fmt(sum)+'，'+part.source+'上限 '+fmt(part.value),sum<=part.value,
+      scope+part.name+'合计 '+fmt(sum)+'，超过上限 '+fmt(part.value)+'，超出 '+diff(sum,part.value)+'（'+part.source+'）。请调整'+part.name+'明细');
+  }
+}
+function audit(job,tables,sources,product,check,note,{historical=false,previous=false,revision10=false}={}){
   const request=money.entries(job).map(x=>x.text).join('\n');
-  const limits=money.rules(job,{historical,previous}),target=limits.total;
+  const limits=money.rules(job,{historical,previous,revision10}),target=limits.total;
   for(const r of limits.unknown)check('核对'+r.name+'上限',false,r.source+'的“'+r.phrase+'”未能识别。请用明确的人民币数字补充'+r.name+'，例如总预算不超过 10000 元。');
   const docs=[...sources.filter(f=>['md','txt','html','pdf','docx','pptx'].includes(f.ext)),{name:'成果摘要',body:product.summary},{name:'交付正文',body:product.document}];
   require('./people.cjs').audit(request,tables,docs,check,note);
@@ -134,37 +155,28 @@ function audit(job,tables,sources,product,check,note,{historical=false,previous=
   if(!sheets.length&&!uncertain.length&&embedded.length&&!ambiguousDocs.size){
     sheets.push(embedded[0]);tables=[...tables,documentTables[0]];
   }
-  function checkParts(chosen,scope=''){
-    for(const part of limits.parts){
-      const items=money.itemsFor(chosen,tables,part.name);
-      if(!items.length){
-        note(scope+'未找到可单独核算的'+part.name+'，请确认'+part.source+'上限 '+fmt(part.value)+'。'+(require('./budget-scope.cjs').isNarrow(part.name)?'该项待核实，未将其他项目合并比较。':''));
-        continue;
-      }
-      const missing=part.name.split('＋').filter(k=>!items.some(x=>x.matched.includes(k)));
-      if(missing.length)note(scope+'未找到可单独核算的'+missing.join('、')+'，请确认是否已计入'+part.name+'的共同上限。');
-      const sum=items.reduce((n,x)=>n+fen(x.amount),0);
-      if(!Number.isSafeInteger(sum)){note(scope+part.name+'合计超出可安全计算的范围，请人工核对。');continue;}
-      check(scope+part.name+'合计 '+fmt(sum)+'，'+part.source+'上限 '+fmt(part.value),sum<=part.value,
-        scope+part.name+'合计 '+fmt(sum)+'，超过上限 '+fmt(part.value)+'，超出 '+diff(sum,part.value)+'（'+part.source+'）。请调整'+part.name+'明细');
-    }
+  function pendingParts(){
+    for(const part of limits.parts)note('待核实 · '+part.name+'不超过 '+fmt(part.value)+'（'+part.source+'）尚未核对。请先确认表格和明细的范围。');
   }
   const {mode,summaryName}=require('./file-rules.cjs').relation(job);
   let sheet=sheets[0];
   if(uncertain.length){
+    pendingParts();
     note('待确认 · '+uncertain.join('、')+' 未计入。'+(sheets.length?'已单独复算 '+sheets.map(s=>s.name).join('、')+'。':'')+'未核对跨表金额及总上限。');
     return;
   }
   if(mode==='summary'&&sheets.length<2){
+    pendingParts();
     note('待确认 · 一总多明细需要一份汇总表和至少一份明细表，暂未核对跨表金额。');return;
   }
   if(sheets.length>1){
     if(!mode){
+      pendingParts();
       note('待确认 · 有多份金额表，仅分别复算。请确认是共同计入、互为备选还是一总多明细，尚未核对跨表金额及上限。');return;
     }
     if(mode==='alternative'){
       for(const s of sheets){
-        checkParts([s],s.name+' · ');
+        checkParts(limits,tables,[s],check,note,s.name+' · ');
         if(target?.hard)check(s.name+' · 方案单独核对上限 '+fmt(target.value),s.sum<=target.value,
           s.name+' 合计 '+fmt(s.sum)+'，高于上限 '+fmt(target.value)+'，超出 '+diff(s.sum,target.value));
         else if(target)note(s.name+' 作为备选，合计 '+fmt(s.sum)+'，请对照目标 '+fmt(target.value)+'。');
@@ -173,6 +185,7 @@ function audit(job,tables,sources,product,check,note,{historical=false,previous=
     }
     const candidates=sheets.filter(s=>summaryName?s.name===summaryName:/汇总|总表|总预算|总清单/.test(s.name));
     if(mode==='summary'&&candidates.length!==1){
+      pendingParts();
       note('待确认 · 无法唯一识别汇总表，未合并金额。请指定汇总文件名并核对明细。');return;
     }
     const main=mode==='summary'?candidates[0]:null;
@@ -183,10 +196,10 @@ function audit(job,tables,sources,product,check,note,{historical=false,previous=
     if(main)check(main.name+' 与 '+detail.length+' 份明细相符，汇总表不重复计入',sum===main.sum,
       main.name+' 合计 '+fmt(main.sum)+'，'+breakdown+'＝'+fmt(sum)+'，相差 '+diff(sum,main.sum));
     else check('共同计入　'+breakdown+'＝'+fmt(sum),true);
-    checkParts(detail);
+    checkParts(limits,tables,detail,check,note);
     const aggregate=key=>detail.every(s=>s[key]==null)?null:detail.reduce((n,s)=>n+(s[key]??0),0);
     sheet={name:main?.name||'共同计入',sum,reserve:aggregate('reserve'),paid:detail.some(s=>s.paid==null)?null:aggregate('paid')};
-  }else checkParts(sheets);
+  }else checkParts(limits,tables,sheets,check,note);
   if(!sheet&&!target)return;
   const actuals=[...docs.flatMap(printedTotals),...embedded.map(x=>({name:x.name,value:x.sum,label:'表内合计'}))];
   const missing=articles.filter(d=>!actuals.some(x=>x.name===d.name)&&
@@ -254,4 +267,4 @@ function audit(job,tables,sources,product,check,note,{historical=false,previous=
   }
   return figures;
 }
-module.exports={examine,audit,numberText,fen,budgetOf,printedTotals};
+module.exports={checkParts,examine,audit,numberText,fen,budgetOf,printedTotals};

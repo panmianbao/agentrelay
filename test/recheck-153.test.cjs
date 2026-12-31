@@ -157,7 +157,8 @@ test('断网也能玩是实际的网页验收条件，缺文件或依赖外部�
     assert.deepEqual(contract(j).names,['index.html']);
     assert.equal(contract(j).offline,true);
     assert.equal(checkProduct(j,makeFiles({'index.html':'<html><body><canvas></canvas><script src="https://example.org/game.js"></script></body></html>'})).ok,false);
-    assert.equal(checkProduct(j,makeFiles({'index.html':'<html><body><canvas></canvas></body></html>'})).ok,true);
+    assert.equal(checkProduct(j,makeFiles({'index.html':'<html><body><canvas></canvas></body></html>'})).ok,false);
+    assert.equal(checkProduct(j,makeFiles({'index.html':'<html><body><canvas></canvas><script>onkeydown=e=>document.body.dataset.key=e.key</script></body></html>'})).ok,true);
   }
 });
 test('新一版调整沿用条件在前后端一致，本次明确追加仍须交付',()=>{

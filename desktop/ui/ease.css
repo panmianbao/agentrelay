@@ -77,3 +77,21 @@
   .first-example {padding:8px 10px}
   .composer .brief-frame #team-brief {min-height:76px}
 }
+
+/* Keep counts visible at normal and increased text sizes. */
+#modal .output-option {display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:10px 0;border-bottom:1px solid var(--line)}
+#modal .output-option label.fee-remove {flex:1 1 180px;min-width:0;padding:0;margin:0;display:flex;gap:9px;align-items:center}
+#modal .output-option .fee-remove span {overflow-wrap:anywhere}
+#modal .output-quantity {display:inline-flex;align-items:center;gap:8px;margin:0 0 0 auto;font-size:14px;color:var(--ink)}
+#modal .output-quantity input {width:82px;min-height:40px;padding:6px 8px;font-size:16px;font-weight:600;line-height:1.4;text-align:center;font-variant-numeric:tabular-nums}
+#modal .output-quantity input:disabled {color:var(--muted);background:var(--wash)}
+#modal #edit-count-info {margin:12px 0 0;color:var(--hover);font-weight:600}
+#modal #edit-count-info.invalid {color:#9d3f19}
+.team-current dl.where-now.needs-work {background:#fff8ed;border-color:#efdabe}
+.team-current .where-now.needs-work dt,.team-current .where-now.needs-work div:first-child dd {color:#814a21}
+.team-current .where-now.has-results div:nth-child(3) {border-top:1px solid #d4e3dd;padding-top:6px}
+.team-current .where-now.has-results div:nth-child(3) dt {color:#835321;font-weight:600}
+
+.team-create label.brief-label {display:flex;align-items:baseline;flex-wrap:wrap;gap:3px 10px;margin:12px 0 6px;color:#215750;font-weight:650}
+.brief-label span {font-size:13px;color:#556568;font-weight:400}
+.result-todo .office-sync {padding:5px 0;line-height:1.55;color:#614614;font-size:14px}

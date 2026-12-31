@@ -60,7 +60,7 @@ test('1.6.1 · 同份清单重述不加份数，另做和不同版本仍需足�
 });
 test('1.6.1 · 单文件 HTML 仅在明确要求时指定名字，拒绝漏交、外链和独立脚本',()=>{
   const s='贪吃蛇小游戏用 HTML 单文件交付，不要 Word、PPT 或 Excel。';
-  const file='<html><body><canvas></canvas><script>const demo=true</script></body></html>';
+  const file='<html><body><canvas></canvas><script>onkeydown=e=>document.body.dataset.key=e.key</script></body></html>';
   a.deepEqual(intent.outputs(s),{names:[],types:['html'],counts:{}});
   a.equal(checkProduct(make(s,{'蛇.html':file})).ok,true);
   for(const files of [{'文字.md':'已完成'},{'蛇.html':file,'蛇2.html':file},{'蛇.html':file,'蛇.js':'const x=2'},

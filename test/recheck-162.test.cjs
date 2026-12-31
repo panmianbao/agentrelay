@@ -68,7 +68,8 @@ test('1.6.2 · 只问步骤不用生成文件，文字模式也可中途调整',
 test('1.6.2 · 网页和 HTML 可说明同一份成品，单文件仍须能独立加载',()=>{
   for(const s of [single,'做一个离线网页，只交一份HTML 文件。','做一个网页版小游戏，最后给我一个 HTML 文件。']){
     same(s,['html']);
-    a.equal(errors(s,{'游戏.html':page}),'');
+    const game=page.replace('</body>','<button onclick="this.textContent=Number(this.textContent)+1">0</button></body>');
+    a.equal(errors(s,{'游戏.html':game}),'');
   }
   for(const files of [{'游戏.html':page,'帮助.html':page},{'游戏.html':remote},{'游戏.html':page,'游戏.js':'// 单独依赖'},{'游戏.html':page.replace('</body>','<img src="logo.png"></body>')}]){
     a.match(errors(single,files),/单文件|单个 HTML/);
@@ -165,7 +166,7 @@ test('1.6.2 · 旧版已保存的成果沿用原验收清单，新交付才使�
   const old=job('预算上限从1000元改为600。提交一份 Excel。',{'花销.xlsx':book});
   a.equal(checkProduct(old,old.product,{saved:true}).ok,true);
   a.match(checkProduct(old).errors.join(''),/高于|超出/);
-  a.equal(checkProduct(job()).revision,10);
+  a.equal(checkProduct(job()).revision,11);
 });
 
 test('1.6.2 · “包含”列出的三种办公成果都必须交付，参考与正文举例不算成品',()=>{
@@ -210,7 +211,7 @@ test('1.6.2 · “涨到”表示调整到最终金额，不会让单价或模�
   }
 });
 test('1.6.2 · 单个网页的 CSS 本地图片也要内嵌，允许页面内引用和数据图片',()=>{
-  const sheet=url=>page.replace('</body>','<style>.box{background-image:url('+url+')}</style></body>');
+  const sheet=url=>page.replace('</body>','<script>let score=0;document.addEventListener("keydown",()=>document.title=String(++score))</script><style>.box{background-image:url('+url+')}</style></body>');
   for(const source of ['bg.png',' ../img/bg.webp ','"bg.jpg"'])a.match(errors(single,{'游戏.html':sheet(source)}),/单文件/);
   for(const source of ['#logo','data:image/png;base64,dGVzdA==','"data:image/png;base64,dGVzdA=="'])a.equal(errors(single,{'游戏.html':sheet(source)}),'');
 });

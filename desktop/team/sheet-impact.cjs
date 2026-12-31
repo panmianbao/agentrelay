@@ -139,7 +139,14 @@ function analyze(job,file,other,report,hasChanges){
   const rules=require('./money-rules.cjs').rules(job),delta=total-sum;
   const cap=rules.unknown.some(r=>r.name==='总额')?null:rules.total;
   const many=job.product.files.filter(x=>/\.(xlsx|csv|tsv|json)$/i.test(x.name)).length>1;
-  const warning=many?'仅复算这一张表。请自行核对其他表与项目总额。':cap&&total>cap.value?'超过'+(cap.hard?'上限':'目标')+' '+money(total-cap.value)+'，请核对。':'';
+  const warnings=[];
+  const main=many?'仅复算这一张表。请自行核对其他表与项目总额。':cap&&total>cap.value?'超过'+(cap.hard?'上限':'目标')+' '+money(total-cap.value)+'，请核对。':'';
+  if(main)warnings.push(main);
+  if(!many&&rules.parts.length){
+    require('./amounts.cjs').checkParts(rules,[{name:file.name,headers,rows:output.slice(1)}],
+      [{name:file.name,totalRow:t,col:a}],(_title,ok,detail)=>{if(!ok)warnings.push(detail);},line=>warnings.push(line));
+  }
+  const warning=warnings.join('　');
   const documents=locations(job,sum,changes,many?undefined:cap?.value,reserve.length===1?fen(reserve[0][a]):null);
   const text=csv(output),result={sum,total,delta,warning,documents,
     totalLine:'本表合计 '+money(sum)+' → '+money(total)+'（'+signed(delta)+'）'+(fen(values[t+1][a])!==total?'，文件显示值还没同步':''),

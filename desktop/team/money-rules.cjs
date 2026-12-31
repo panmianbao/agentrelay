@@ -2,6 +2,7 @@
 // Keep a separate, sourced constraint for each subject. Never use a model's
 // own cost estimates to loosen a user limit. Chinese units are parsed as words.
 const scopes=require('./budget-scope.cjs');
+const prices=require('./price-rules.cjs');
 const categories=[
  ['餐费',/餐饮|早餐|午餐|晚餐|餐食|餐费|吃喝|餐点|饮食|午饭|晚饭|餐券|饮料|水果|小吃|零食|茶歇|饮水|矿泉水|餐钱|聚餐|盒饭|用餐|饭费/],
  ['交通',/交通|出行|包车|大巴|车费|车租|油费|车票|路费|停车|打车|公交|高铁|地铁|车资|租车/],
@@ -9,7 +10,7 @@ const categories=[
  ['保险',/保险|保费/],['奖品',/奖品|礼物|礼品/],['备用',/预备|备用|机动|应急/]
 ];
 const cost=/预算|经费|总(?:金额|花费|用费|费用|支出|额|开支|价|成本)|上限|金额|费用|花费|开销|开支|支出|成本|限额|控制在/;
-const bound=/上限|限额|不得超|不能超|不许超|不应超|不可超|不要超|不超|严禁超|最多|至多|不能高于|不高于|不得高于|控制在|≤|<=|小于等于|以内|之内|以下|封顶|不能多于|不得多于|别超/;
+const bound=/上限|限额|最高(?!价为|价格为|峰|气温)|不得超|不能超|不许超|不应超|不可超|不要超|不超|严禁超|最多|至多|不能高于|不高于|不得高于|控制在|≤|<=|小于等于|以内|之内|以下|封顶|不能多于|不得多于|别超/;
 const model=/(?:AI|接口|调用|模型|推理|Token|DeepSeek|Harness|Codex|OpenCode|千问|API)\s*(?:的|总|使用|服务费|调用|额外|本次|项目|推理|模型|费用|消耗|花费|金额|费|成本|预算|开支|额度|余额|最多|上限|不超过|限额)/i;
 const unit=/人均|每人|每位|单人|每组|每份|单价|每次|每桌|单项/;
 const normal=s=>String(s||'').normalize('NFKC').replace(/\s+/g,'').replace(/(\d),(?=\d{3}(?:\D|$))/g,'$1').replace(/人民币|RMB|CNY|¥/ig,'');
@@ -76,8 +77,13 @@ function entries(j){
       let text=r.answer;
       if(!text)continue;
       if(/^(?:约|最多|不超过|上限|控制在|人民币|¥)?[\d.,零一二两三四五六七八九十百千万wk]+元?(?:以内)?[。！]?$/.test(normal(text))&&cost.test(r.text||'')&&!model.test(r.text)){
-        const name=r.text.startsWith('请确认总预算')?'总额':subject(r.text);
+        const target=r.text.match(/^请确认(.{2,24}?)预算。/u)?.[1];
+        const name=r.text.startsWith('请确认总预算')?'总额':target||subject(r.text);
         text=(name==='总额'?'总预算':name+(name.includes('＋')?'合计':''))+(bound.test(r.text)?'上限':'')+text;
+      }
+      if(r.text?.startsWith('请确认这笔限额。')){
+        const hint=scopes.named(normal(r.text.match(/“([^”]+)”/)?.[1]||'').replace(/[\d.]+元?$/,''),subject);
+        if(hint)text=text.replace(/^(?:仅此项|只限此项|这一项|这项|此项)[,，\s]*(?=改为|调整为|改成|增加|减少|最多|上限|封顶|不超过)/,hint);
       }
       out.push({text,source:'补充回答'});
     }
@@ -87,9 +93,9 @@ function entries(j){
 // Only carry a subject across a directly adjacent money adjustment.
 // "住宿上限 500 元再加 100" belongs to accommodation, not to the team.
 const adjustment=/^(?:元|块钱?|圆)?(?:现(?:在)?|后(?:来)?|已|又|再|直接|然后|并|最终|最后|现已)*(?:(?:增(?:加)?|加|追加|提高|提升|上调|下调|调低|调高|降(?:低)?|减(?:少)?|削减|调整?|改|修改|变更|更正|替换|涨|跌)(?:到|至|为|成)|(?:追加|增加|增补|新增|再加|再增|多加|加上|补充|提高|调高|上调|加|降低|减少|减去|削减|下调|调低|扣除|减)(?:了|约|共|额外|:|=)*)$/;
-function rules(job,{historical=false,previous=false}={}){
+function rules(job,{historical=false,previous=false,revision10=false}={}){
   const scoped=!historical&&!previous;
-  const parts={},soft={},unresolved={},records=[];
+  const parts=Object.create(null),soft=Object.create(null),unresolved=Object.create(null),records=[];
   // Replay only the immutable user inputs. No previous calculated balance is fed back.
   const personal=new Set();
   for(const {text,source} of entries(job)){
@@ -122,16 +128,18 @@ function rules(job,{historical=false,previous=false}={}){
         const suffix=right.match(/^(?:元|块)?(?:以内|之内|以下|封顶|左右|上下|为上限)?/)?.[0]||'';
         const qualified=scope+raw+suffix;
         if(/已付|实付|已缴|已支付|已花|已支出|已用|待付|尚欠|未付|剩余|余额|已开销|计划开销|计划支出|计划花费|预计开销|预计支出|实际花费|实际支出/.test(scope)&&!/(?:全队|整体|总预算|预算上限)/.test(scope))continue;
-        if(!historical&&/(?:房价|每间|每晚|每房|每床|单价|票价|每张|每件|每瓶|每公里)/.test(scope)&&
+        const before=clause.slice(Math.max(moneyEnd,pos-90),pos);
+        const previousClause=!moneyEnd&&separators[n-1]===','?clauses[n-1]:'';
+        const price=scoped&&!revision10&&(prior?.price||prices.parse({before,right,previous:previousClause,bounded:bound.test(qualified),subject}));
+        if(!price&&!historical&&/(?:房价|每间|每晚|每房|每床|单价|票价|每张|每件|每瓶|每公里)/.test(scope)&&
             !/(?:总预算|预算总额|总费用|总额|总经费)/.test(scope))continue;
         if(model.test(scope)||/(?:能否|能不能|是否(?:可以|允许))/.test(scope))continue;
-        const local=scoped&&!prior&&!model.test(scope)&&(bound.test(qualified)||cost.test(scope)||deltaRe.test(scope)||replaceAmount.test(scope));
-        const context=local?scopes.resolve({scope,before:clause.slice(Math.max(moneyEnd,pos-90),pos),
-          previous:!moneyEnd&&separators[n-1]===','?clauses[n-1]:'',subject,hasTotal:!!(parts['总额']||soft['总额'])}):null;
-        let name=prior?.name||context?.name||subject(scope);
+        const local=scoped&&!price&&!prior&&!model.test(scope)&&(bound.test(qualified)||cost.test(scope)||deltaRe.test(scope)||replaceAmount.test(scope));
+        const context=local?scopes.resolve({scope,before,previous:previousClause,subject,legacy:revision10,hasTotal:!!(parts['总额']||soft['总额'])}):null;
+        let name=price?.name||prior?.name||context?.name||subject(scope);
         const phrase=((context?.context?context.context+'，':'')+(context?.ambiguous?clause.slice(Math.max(moneyEnd,pos-64),pos)+raw+suffix:qualified)+(foreign.test(right.slice(0,5))?right.slice(0,4):'')).slice(-64);
         const pending=context?.ambiguous&&yuan(raw)!=null;
-        if(pending)name=scopes.answer(job,{phrase,value:yuan(raw)},subject)||name;
+        if(pending)name=scopes.answer(job,{phrase,value:yuan(raw),legacy:revision10,suggest:context.suggest},subject)||name;
         const cat=name!=='总额';
         const prev=parts[name]||soft[name],unresolvedBefore=unresolved[name];
         const explicit=replaceAmount.test(scope)||!historical&&(!!prior||cost.test(scope))&&/(?:调整到|(?:涨|跌)(?:到|至))$/.test(scope);
@@ -145,16 +153,16 @@ function rules(job,{historical=false,previous=false}={}){
           ((/^(?:元|块|$)/.test(right)||foreign.test(right.slice(0,5))||foreign.test(scope))&&(!!prev||!!unresolvedBefore||source!=='原需求'||/元|块/.test(suffix)||standalone&&/追加|增加|减少/.test(scope)));
         const hard=bound.test(qualified)||/^(?:严禁|不能|不得|不可|请勿|不要|不许)超/.test(clauses[n+1]||'')||
           !!((replace||verb)&&(parts[name]||unresolvedBefore?.hard));
-        if(!cost.test(scope)&&!bare&&!(cat&&verb&&prev)&&!(hard&&/[元万千块wW]/.test(raw+suffix))&&!(cat&&/^(?:元|块)/.test(right)))continue;
+        if(!price&&!cost.test(scope)&&!bare&&!(cat&&verb&&prev)&&!(hard&&/[元万千块wW]/.test(raw+suffix))&&!(cat&&/^(?:元|块)/.test(right)))continue;
         if(!cost.test(scope)&&!hard&&!cat&&!bare)continue;
         if(!/[\d万千十百]/.test(raw)&&!/^元/.test(right))continue;
         const foreignMoney=foreign.test(scope)||foreign.test(right.slice(0,5));
         if(/(?:版本|第|表格|核对|格式|方案|任务|项目编号|[.])$/.test(scope)||/^(?:[.]\d|[年岁])/.test(right)||!foreignMoney&&/^[a-zA-Z]/.test(right))continue;
-        const personalUnit=/人均|每人|每位|单人|每组|每份|每桌/.test(scope)||/^(?:元|块)?(?:每人|每份|\/人|一人|人均)/.test(right);
-        if(!personalUnit&&unit.test(scope))continue;
+        const personalUnit=!price&&(/人均|每人|每位|单人|每组|每份|每桌/.test(scope)||/^(?:元|块)?(?:每人|每份|\/人|一人|人均)/.test(right));
+        if(!price&&!personalUnit&&unit.test(scope)&&!pending)continue;
         const value=yuan(raw);
         moneyEnd=end;
-        const row={name,value,hard,source,phrase:scoped?phrase:(qualified+(foreignMoney?right.slice(0,4):'')).slice(-64)};
+        const row={name,value,hard,source,...(price?{price}:{}),phrase:scoped?phrase:(qualified+(foreignMoney?right.slice(0,4):'')).slice(-64)};
         if(personalUnit){
           personal.add(name);
           if(!verb&&!/还是|或者|或全|全队或|不确定/.test(clause))continue;
@@ -176,7 +184,7 @@ function rules(job,{historical=false,previous=false}={}){
           }
         }else if(prev&&replace&&value!==null)row.previous=prev.value;
         records.push(row);
-        anchor={n,end,name,uncertain:uncertainAction.test(scope)};
+        anchor={n,end,name,price,uncertain:uncertainAction.test(scope)};
         if(row.reason||row.value===null){
           if(row.reason||hard||!cat)unresolved[name]=row;
         }else if(hard){
@@ -192,7 +200,7 @@ function rules(job,{historical=false,previous=false}={}){
   return {total:parts['总额']||soft['总额'],parts:Object.values(parts).filter(x=>x.name!=='总额'),unknown:Object.values(unresolved),records};
 }
 function describe(row){
-  const name=labelFor(row.name);
+  const name=row.price?row.name:labelFor(row.name);
   if(row.previous===undefined)return (row.name==='总额'?name:row.name)+(row.hard?'不超过':'约')+row.value/100+' 元';
   return name+(row.hard?'上限':'')+'原有 '+moneyText(row.previous)+'，'+
     (row.delta===undefined?'改为 ':((row.delta<0?'减少 ':'追加 ')+moneyText(Math.abs(row.delta))+'，现为 '))+moneyText(row.value);
@@ -201,6 +209,7 @@ function overview(j){
   const {total,parts,unknown}=rules(j);
   return [total,...parts].filter(row=>row&&!unknown.some(x=>x.name===row.name)).map(row=>({
     name:row.name,source:row.source,hard:row.hard,amount:row.value,text:describe(row),
+    ...(row.price?{per:row.price.per}:{}),
     ...(row.previous===undefined?{}:{previous:row.previous,delta:row.delta})}))
     .concat(unknown.map(r=>({name:r.name,source:r.source,text:'待确认 '+r.phrase+(r.reason?'，'+r.reason:'')})));
 }
@@ -242,4 +251,7 @@ function itemsFor(sheets,tables,category){
   }
   return values;
 }
-module.exports={rules,entries,itemsFor,overview,verifyLimits};
+function inspectPrice(part,grids,fen,fmt){
+  return prices.inspect({...part.price,value:part.value,source:part.source},grids,categories,fen,fmt);
+}
+module.exports={rules,entries,itemsFor,overview,verifyLimits,inspectPrice};

@@ -140,7 +140,7 @@ class Team extends EventEmitter{
     if(root.status!=='verified'||root.team?.id!==job.id||root.team.slot!==0||root.created_at!==job.root.created||
       root.result?.summary!==job.product.summary||ctx!==this.ctx)throw Error('请先核对项目总记录。');
     // Earlier verified projects retain their original criteria when saving a copy.
-    if(job.criteria && !checkProduct(job,job.product,{legacy:!job.checks?.revision||job.checks.revision<4,saved:job.checks?.revision<10}).ok)throw Error('内容已发生变化，请先核对项目记录。');
+    if(job.criteria && !checkProduct(job,job.product,{legacy:!job.checks?.revision||job.checks.revision<4,saved:job.checks?.revision<11}).ok)throw Error('内容已发生变化，请先核对项目记录。');
     const updated=job.updated;
     const check=()=>{if(this.ctx!==ctx||job.updated!==updated||ctx.jobs.get(job.id)!==job)throw Error(messages.changed);};
     await require('./office.cjs').prepare(job,check,()=>{},this.renderPdf);
@@ -195,22 +195,32 @@ class Team extends EventEmitter{
     if(action==='correctOutput'||action==='recheckOriginal'){
       const j=existing,original=action==='recheckOriginal';
       if(this.active||this.starting||this.saving||!j?.product||j.updated!==fields.updated||j.checks?.ok!==false||
-        !['failed','paused'].includes(j.stage)||j.question||(!original&&j.changes?.length)||!j.root.id||!j.root.delivery)throw Error('项目已变化，请重新核对。');
+        !['failed','paused'].includes(j.stage)||j.question||(!original&&!require('../ui/requests.js').correctionAllowed(j.changes))||!j.root.id||!j.root.delivery)throw Error('项目已变化，请重新核对。');
       const intent=require('../ui/requests.js');
       const permitted=intent.inferred(require('./carry.cjs').request(j),j.requirements?.names,(j.sources||[]).map(x=>x.name)).map(x=>x.key);
-      const ignored=fields.ignoredFiles;
-      if(!original&&(!Array.isArray(ignored)||!ignored.length||ignored.some(key=>!permitted.includes(key))))throw Error('只能移除从原文推测的交付项。');
-      // A retry of the original checklist must never accept overrides from the renderer.
-      const candidate=original?{...j}:{...j,ignoredFiles:[...new Set(ignored)]};
+      // Apply edits only to automatically detected deliverables. Never
+      // accept replacement field, amount or per-file rules from this dialog.
+      const candidate={...j,requirements:{...j.requirements}};
+      if(!original){
+        const ignored=fields.ignoredFiles;
+        if(!Array.isArray(ignored)||ignored.some(key=>!permitted.includes(key)))throw Error('只能移除从原文推测的交付项。');
+        candidate.ignoredFiles=[...new Set(ignored)];
+        const edits=intent.countEdits(fields.fileCounts??j.requirements?.fileCounts);
+        const changed=JSON.stringify(edits)!==JSON.stringify(j.requirements?.fileCounts||{})||
+          JSON.stringify(candidate.ignoredFiles)!==JSON.stringify(j.ignoredFiles||[]);
+        if(!changed)throw Error('请修改需要的格式或份数，再在本机重检。');
+        if(Object.keys(edits).length)candidate.requirements.fileCounts=edits;else delete candidate.requirements.fileCounts;
+      }
       require('./money-rules.cjs').verifyLimits(candidate);
       const checks=checkProduct(candidate);
       if(!checks.ok)throw Error('还不能交付。'+checks.errors.slice(0,2).join('。'));
-      j.ignoredFiles=candidate.ignoredFiles;j.criteria=require('./acceptance.cjs').contract(candidate);j.checks=checks;
+      const criteria=require('./acceptance.cjs').contract(candidate);
+      j.requirements=candidate.requirements;j.ignoredFiles=candidate.ignoredFiles;j.criteria=criteria;j.checks=checks;
       j.reuseDelivery=true;delete j.audit;delete j.shorten;
       const direct=j.mode==='direct';
       j.message=direct?'已重新核对，正在保存。':'本机已重新核对。请确认后继续原定的 AI 复核。';
       j.stage=direct?'working':'paused';
-      j.events.push({ts:now(),text:(original?'按原始要求和历次变更复查原稿。':'已确认移除自动识别的交付要求并复用本轮原稿。')+j.message,slot:0});
+      j.events.push({ts:now(),text:(original?'按原始要求和历次变更复查原稿。':'已确认交付清单和份数，复用本轮原稿。')+j.message,slot:0});
       this.save(ctx,j);
       if(direct){this.begin(ctx,j,{},false,true);await this.active.promise;}
       return {id:j.id};
