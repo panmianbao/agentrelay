@@ -9,8 +9,26 @@ const escaped=s=>s.replace(/[.*+?^$()|[\]\\]/g,'\\$&');
 const dateRe=/(?<!\d)(?:\d{4}[年./-])?(\d{1,2})[月./-](\d{1,2})(?:日|号)/g;
 const interval=/(上午|下午|晚上)?(?<!\d)(\d{1,2})(?::(\d{2})|[时点](?:(\d{1,2})分?)?)\s*(?:至|到|—|–|-|~)\s*(上午|下午|晚上)?(\d{1,2})(?::(\d{2})|[时点](?:(\d{1,2})分?)?)/g;
 const totalPhrase=/(?:总座数|总席数|总(?:座位|席位)(?:数|数量)?|座位总数|席位总数|共需|最终共|合计|总共|共计)(?:改为|调整为|改成|应为|为|是|共计|:)?(\d{1,6})个?(?:席位|座位|席)/g;
-const reservation=/(?:另(?:外)?|额外|再)?(?:预留|留出|留|备用)(?:位子|座位|席位|名额|位|席)?(减少到|减少至|减少|增加到|增加至|增加|改为|变为|改成|调整为|调整到|缩减至|减为|减到|只要|只留|为|共|:|减|加)?([0-9一二两三四五六七八九十]{1,5})(?:个)?(?:预留|备用)?(?:座位|席位|席|位|座|个|人|(?=[,。;、\n]|$))/g;
-const removed=/(?:不参加|不来|不再参加|取消|不出席|退出|不去了|不去|不参与|不再来)/;
+const reservation=/(?:另(?:外)?|额外|再)?(?:预留|留出|留|备用)(?:位子|座位|席位|名额|位|席)?(?:(?:从|由)\d{1,5}个?(?:预留)?(?:位子|座位|席位|名额|位|席|个)?)?(减少到|减少至|减少|增加到|增加至|增加|改为|变为|改成|调整为|调整到|调为|缩减至|减为|减到|减至|改到|只要|只留|为|共|:|减|加)?([0-9一二两三四五六七八九十]{1,5})(?:个)?(?:预留|备用)?(?:座位|席位|席|位|座|个|人|(?=[,。;、\n]|$))/g;
+// A reserve count can precede its label ("2 席预留"). Do not consume a
+// following clause such as "18 席预留 2 席", where 18 is still the total.
+const reserveTail=/^(?:个)?(?:(?:座位|席位|席)(?:为|是|作|用作|作为|留作|用于|列为|属于)?(?:预留|备用|机动)(?!(?:位子|座位|席位|名额|位|席)?(?:为|是|共|:|改为|变为|从|由)?[0-9一二两三四五六七八九十])|(?:预留|备用|机动)(?:座位|席位|位|席))/;
+function reserveDetail(text,offset){
+  return reserveTail.test(text.slice(offset,offset+36).replace(/[ \t]/g,''));
+}
+function reservations(text){
+  const values=[...text.matchAll(reservation)];
+  for(const hit of text.matchAll(/[0-9一二两三四五六七八九十]{1,7}(?=个?(?:座位|席位|席|预留|备用|机动))/g)){
+    if(reserveDetail(text,hit.index+hit[0].length))
+      values.push({index:hit.index,2:hit[0]});
+  }
+  return values.sort((a,b)=>a.index-b.index);
+}
+function checkReserve(event,body,name,check){
+  if(event?.reserve==null||!event.groups)return;
+  const values=reservations(clean(body)).map(m=>number(m[2]));
+  if(values.length)check(name+' · 预留 '+event.reserve+' 席',values.every(n=>n===event.reserve),name+' 预留数应为 '+event.reserve+' 席。');
+}
 const excluded=['抽奖','合影','致辞','颁奖','表演','茶歇','自由交流','互动游戏','开场白','闭幕式','签到'];
 function stamp(h,m,period){
   const hour=Number(h)+(period&&period!=='上午'&&+h<12?12:0);
@@ -24,11 +42,46 @@ const date=m=>+m[1]+'月'+ +m[2]+'日';
 const hypothetical=/(?:如果|考虑|是否|可能|假如|不必|不要改|不用改|暂不|别改|不要取消|不取消)/;
 function groupsOf(text){
   const list=new Map();
-  for(const m of text.matchAll(/(?:^|[、,。:;和与及+\n])(?:其中|参加者|参加人员为?|参与人员为?|分别为|分组|包括|还有|共|安排|恢复|增加|新增|再加|加上|保留|剩下|余下|取消|去掉|移除|减少|删去|除去){0,4}([\p{Script=Han}A-Za-z0-9_-]{1,12}?(?:组|队))(?:人数)?(?:共|:|有|为|各|改为|改成|调整为|剩)?(\d{1,5})(?:个)?(?:名|人|位)(?!次|均|民币)/gu)){
+  for(const m of text.matchAll(/(?:^|[、,。:;和与及+\n])(?:读书会|交流会|研讨会|见面会|其中|参加者|参加人员为?|参与人员为?|分别为|分组|包括|还有|共|安排|恢复|增加|新增|再加|加上|保留|剩下|余下|取消|去掉|移除|减少|删去|除去){0,4}([\p{Script=Han}A-Za-z0-9_-]{1,12}?(?:组|队))(?:人数)?(?:共|:|有|为|各|改为|改成|调整为|剩)?(\d{1,5})(?:个)?(?:名|人|位)(?!次|均|民币)/gu)){
     if(/^(?:全队|团队|每组|各组|每队|各队|总人数|每小组|小组|一共|共计|全组|活动组)$/.test(m[1]))continue;
     list.set(m[1],+m[2]);
   }
   return list;
+}
+// Resolve the quantity in the same clause as the group. An explicit
+// destination (“减少到”) replaces the count. “减少” alone subtracts.
+const participant=/^(?:的)?(?:参会)?(?:人数|名额)?(?:[,、]?(?:请|现在|本次|这次|最终|实际|一共|现|已|就|只需|只){0,3})(?:(?:原本|原有|原来|原为|从|由)?\d{1,5}(?:个)?(?:人|名|位)?(?=[,、]?(?:现|本次|改|调|缩|变|减|降|增|加|剩|只来)))?[,、]?(?:现在|本次|现|变动后)?(减少到|减少为|减少至|缩减到|缩减为|缩减至|增加到|增加至|调整为|调整到|调整至|调为|调到|改到|改为|改成|减到|减至|减为|降到|降为|变为|增到|增至|加到|剩下|仅剩|剩|还有|来|到场|出席|参加|增派|增加|新增|多来|加|少来|少了|减少|减去|减|共|:|有|为)?(?:了)?([0-9零一二两三四五六七八九十]{1,5})(?:个)?(?:人|名|位)(?!次|均|民币)/;
+function groupEdit(s,name,activeCount){
+  const short=escaped(label(name)),full=escaped(name);
+  const title=short.length>1?'(?:'+full+'|'+short+'(?=\\d+人))':full;
+  const pattern=new RegExp('(?:^|[、,和与及+:])((?:请|现在|本次|这次|原来|原本|只调整|仅调整|调整|只改|将|把|有|改为|其中|保留|剩下|取消|去掉|移除|减去|排除|删去|恢复|加回|新增|加上|重新加入){0,6})'+title,'g');
+  let value=activeCount,action,invalid=false;
+  for(const token of s.matchAll(pattern)){
+    const tail=s.slice(token.index+token[0].length,token.index+token[0].length+65);
+    if(/^(?:不减少|不要改|不要减|不改|不变|别改|不要取消|不取消)/.test(tail))continue;
+    const qty=participant.exec(tail);
+    const jointlyRemoved=/^(?:[、和与及][\p{Script=Han}A-Za-z0-9_-]{1,10}?(?:组|队)){1,7}(?:都|均|全部|一起)(?:取消|退出|不参加|不来|不出席)/u.test(tail);
+    const after=tail.slice(qty?.[0].length||0);
+    if(jointlyRemoved||/取消|去掉|移除|减去|排除|删去/.test(token[1])||
+       /^(?:也|都|这次|本次)?(?:不参加|不来|不再参加|取消|不出席|退出|不去了|不去|不参与|不再来)/.test(after)){
+      action='remove';invalid=false;continue;
+    }
+    if(qty){
+      const n=number(qty[2]);
+      const change=/^(?:减少|减|少来|少了|减去)$/.test(qty[1])?-1:/^(?:增加|新增|加|多来|增派)$/.test(qty[1])?1:0;
+      const next=change?value+n*change:n;
+      if(!Number.isSafeInteger(next)||next<0||next>99999){invalid=true;continue;}
+      invalid=false;value=next;action=next===0?'remove':'set';
+    }else if(/恢复|加回|保留|重新加入/.test(token[1])||/^(?:恢复|参加|重新参加)/.test(tail))action='set';
+  }
+  return {action,value,invalid};
+}
+function nextPlace(s){
+  const m=[...s.matchAll(/(?:活动地点|会场|场地|举办地|集合地点|地点|地址)(?:由[^,。;\n]{1,24})?(?:更改为|变更为|调整为|改到|移到|搬到|换到|改为|改成|更换为|换成|定在|设在|迁至|改至|为|:)([^,。;!\n]{2,36})/g)].at(-1);
+  if(!m)return;
+  const place=m[1].replace(/(?:举行|举办|举办活动|集合|就好|即可|吧|了)$/,'');
+  if(/待定|另定|不变|原地|另行|天气|如果|时间|上限|预算|费用|元$|号?签到|流程|人数/.test(place))return;
+  return place;
 }
 function resolve(job,rule){
   const parts=require('./money-rules.cjs').entries(job).map(v=>clean(v.text));
@@ -36,7 +89,9 @@ function resolve(job,rule){
   if(!/(?:座位|席位|总席|签到|活动时间|活动日期|交换会|交流会|见面会|读书会|聚会|研讨会|研讨活动|会议通知)/.test(initial))return;
   const roster=groupsOf(initial);
   const active=new Map(roster),removedGroups=new Set(),removedSteps=new Set();
-  const changedDates=new Set(),changedTimes=new Set();
+  const changedDates=new Set(),changedTimes=new Set(),restoredSteps=new Set(),invalidCounts=new Set();
+  let place;
+  const showGroups=/(?:网页|页面|通知页|HTML|签到页)[^。;\n]{0,60}(?:各组|每组|每个组|所有组|分组|各小组|各队)(?:的)?(?:人数|名额|数量|明细|成员)/i.test(initial);
   let reserve,people,currentDay,currentTime,total,expression,question;
   let changed=false,seatEdit=false,validGroups=roster.size>0;
   for(const [i,text] of parts.entries()){
@@ -58,10 +113,14 @@ function resolve(job,rule){
       if(i&&currentTime&&currentTime!==next){changedTimes.add(currentTime);changed=true;}
       currentTime=next;changedTimes.delete(next);
     }
+    if(i){
+      const next=nextPlace(s);
+      if(next){place=next;changed=true;}
+    }
     if(i)for(const step of excluded){
       const action=new RegExp('(?:取消|去掉|不再安排|删除|删去|省去|撤掉|不要)(?:现场|最后的|最后一个|原来的)?'+step+'(?!按钮|次数|上限|人数|名额)|'+step+'(?:环节)?(?:取消|不要了|不需要了|去掉|不再安排)').test(s);
-      if(action){removedSteps.add(step);changed=true;}
-      if(new RegExp('(?:加回|恢复|保留|重新安排|改回|还是要)'+step).test(s))removedSteps.delete(step);
+      if(action){removedSteps.add(step);restoredSteps.delete(step);changed=true;}
+      if(new RegExp('(?:加回|恢复|保留|重新安排|改回|还是要)'+step).test(s)&&removedSteps.delete(step))restoredSteps.add(step);
     }
     let recalc=false;
     const found=groupsOf(s);
@@ -71,16 +130,17 @@ function resolve(job,rule){
         roster.set(name,count);active.set(name,count);recalc=true;
       }
       for(const [name,count] of roster){
-        const short=escaped(label(name)),id=escaped(name);
-        const title=short.length>1?'(?:'+id+'|'+short+'(?=\\d+人))':id;
-        const hit=new RegExp('(?:^|[、,和与及+:])(?:请|将|把|有|改为|其中|保留|剩下|取消|去掉|移除|减去|排除|删去|恢复|加回|新增|加上)*'+title+'(?:人数)?(?:共|:|有|为|改为|改成|调整为|剩)?(?:(\\d{1,5})个?(?:名|人|位))?(?:也|都)?(?:不参加|不来|不再参加|取消|不出席|退出|不去了|不去|不参与|不再来|恢复|参加)?','g');
-        for(const token of s.matchAll(hit)){
-          if(removed.test(token[0])||/去掉|移除|减去|排除|删去/.test(token[0])){
-            active.delete(name);removedGroups.add(name);recalc=true;
-          }else if(token[1]||/恢复|加回|参加|保留/.test(token[0])){
-            active.set(name,token[1]?+token[1]:count);removedGroups.delete(name);recalc=true;
-          }
+        const {action,value,invalid}=groupEdit(s,name,active.get(name)??count);
+        if(invalid){invalidCounts.add(name);continue;}
+        if(!action)continue;
+        invalidCounts.delete(name);
+        if(action==='remove'){
+          active.delete(name);removedGroups.add(name);
+        }else{
+          // A restoration without a new number uses the last confirmed count.
+          active.set(name,value);roster.set(name,value);removedGroups.delete(name);
         }
+        recalc=true;
       }
       const keep=/(?:只保留|仅保留|保留)([^。;\n]{1,160}?)(?:(?:其余|其他)(?:分组|组|小组)(?:都|全部)?(?:取消|不来|退出|不要|不参加)|$)/.exec(s);
       if(keep&&(/^(?:只保留|仅保留)/.test(keep[0])||/(?:其余|其他)(?:组|分组|小组)/.test(keep[0]))&&
@@ -88,9 +148,9 @@ function resolve(job,rule){
         for(const k of active.keys())if(!keep[1].includes(k)){active.delete(k);removedGroups.add(k);recalc=true;}
       }
       if(before!==active.size)validGroups=active.size>0;
-      if(recalc&&active.size)people=undefined;
+      if(recalc&&roster.size)people=undefined;
     }
-    const hold=[...s.matchAll(reservation)].at(-1);
+    const hold=reservations(s).at(-1);
     if(hold){
       const n=number(hold[2]);
       const delta=/^(?:减|减少|加|增加)$/.test(hold[1]);
@@ -105,22 +165,23 @@ function resolve(job,rule){
       reserve=0;recalc=!!i;
     }
     const totalPeople=[...s.matchAll(/(?:参会人数|参加人数|签到人数|实际人数|总人数|人数|总共|共计|共|场地剩|剩下|只剩|总计|合计)(?:现为|为|是|改为|调整为|改成|:)?(\d{1,5})人(?!均|次|民币)/g)].at(-1);
-    if(totalPeople&&!/组$|队$/.test(s.slice(0,totalPeople.index))){
+    if(totalPeople&&!/(?:组|队)(?:的|人数|这次|实际|现在|本次|只|还|最终|暂时|目前|总|已){0,4}$/.test(s.slice(0,totalPeople.index))){
       people=+totalPeople[1];recalc=!!i;
     }
     const listed=Array.from(active,([name,count])=>({name,count}));
     if(people!=null&&listed.length)validGroups=people===whole(listed);
+    else if(listed.length)validGroups=true;
     if(people==null&&listed.length)people=whole(listed);
     const formula=[...s.matchAll(/(?:验收数字|核对数字|核对算式):((?:总座数|总席数|总座位数?|总席位数?|座位总数|席位总数|座位合计|座位数|席位数)=[0-9+*×÷./-]+)/g)].at(-1);
     const fixed=[...s.matchAll(totalPhrase)].at(-1);
-    if((formula||fixed)&&i){
+    if((formula||fixed)&&(i||validGroups&&listed.length&&reserve!=null)){
       const stated=formula?rule(formula[1]):rule('总座位='+fixed[1]);
-      if(recalc&&validGroups&&roster.size&&reserve!=null&&people!=null&&stated.value!==people+reserve)
+      if(validGroups&&listed.length&&reserve!=null&&people!=null&&stated.value!==people+reserve)
         question='请确认活动座位。按分组和预留应有 '+(people+reserve)+' 席，写明的总数是 '+stated.value+' 席。请补充最终参会人数、预留和总座位。';
       else if(!recalc&&stated.value!==people+reserve){validGroups=false;people=undefined;}
       else if(recalc||stated.value===people+reserve)question=undefined;
       expression=stated;total=stated.value;
-      seatEdit=true;
+      seatEdit=!!i;
     }else if(recalc&&i&&people!=null&&reserve!=null){
       if(validGroups)question=undefined;
       const counts=validGroups?listed.map(v=>v.count):[people];
@@ -129,12 +190,16 @@ function resolve(job,rule){
     }
     if(recalc&&i)seatEdit=true;
   }
+  if(invalidCounts.size)question='请确认活动座位。'+[...invalidCounts].join('、')+'的人数调整超出原有人数，请写明最终各组人数。';
+  else if(!active.size&&roster.size&&people==null)question='请确认活动座位。原分组均已取消，请补充最终参会人数和预留席数。';
+  else if(!validGroups&&active.size&&people!=null)question='请确认活动座位。分组共 '+whole(Array.from(active.values(),count=>({count})))+' 人，与填写的 '+people+' 人不一致。请补充最终各组或总人数。';
   if(!changed&&!seatEdit&&!question&&(!roster.size||reserve==null))return;
   const rows=Array.from(active,([name,count])=>({name,count}));
   if(!expression&&validGroups&&rows.length&&reserve!=null){
     expression=rule('总座位='+[...rows.map(x=>x.count),reserve].join('+'));total=expression.value;
   }
-  const result={...(question?{question}:{}),...(changedDates.size?{date:currentDay,previousDates:[...changedDates]}:{}),
+  const result={...(question?{question}:{}),...(place?{place}:{}),...(showGroups?{showGroups:true}:{}),
+    ...(restoredSteps.size?{restoredSteps:[...restoredSteps]}:{}),...(changedDates.size?{date:currentDay,previousDates:[...changedDates]}:{}),
     ...(changedTimes.size?{time:currentTime,previousTimes:[...changedTimes]}:{}),
     ...(removedSteps.size?{removedSteps:[...removedSteps]}:{}),...(removedGroups.size?{removedGroups:[...removedGroups]}:{}),
     ...(validGroups&&rows.length?{groups:rows}:{}),...(people!=null?{people}:{}),...(reserve!=null?{reserve}:{}),
@@ -209,21 +274,27 @@ function inspect(event,sources,files,tables,check,note){
         !/^(?:环节)?(?:已经|已|不再)?(?:取消|退出|不来|不参加|不安排|撤销)/.test(text.slice(m.index+m[0].length)));
       check(label('不再安排'+item),!conflict,name+' 仍包含已取消的“'+item+'”，请按最新安排移除。');
     }
-    if(!html)continue;
+    // Counts printed in a notice are just as binding as counts in HTML.
+    // Only HTML needs the interactive counter check below.
+    if(required&&event.place)
+      check(label('活动地点'),text.includes(event.place),name+' 请写明修改后的地点“'+event.place+'”。');
+    if(required)for(const step of event.restoredSteps||[]){
+      const shown=[...text.matchAll(new RegExp(escaped(step),'g'))].some(m=>!/(?:取消|不设|省去|不再安排|去掉|没有)$/.test(text.slice(0,m.index))&&!/^(?:环节)?(?:已)?(?:取消|不再安排)/.test(text.slice(m.index+step.length)));
+      check(label('恢复'+step),shown,name+' 请补回已恢复的“'+step+'”环节。');
+    }
     for(const g of groups||[]){
       const re=new RegExp(escaped(g.name)+'(?:人数|座位)?[:·|—-]?(?:共|为|有|计)?(\\d{1,5})(?:人|位|席|名)','g');
       const values=[...text.matchAll(re)].map(m=>+m[1]);
-      if(values.length)check(label(g.name+' '+g.count+' 人'),values.every(n=>n===g.count),name+' 的'+g.name+'人数应为 '+g.count+' 人。');
+      if(values.length||required&&event.showGroups)check(label(g.name+' '+g.count+' 人'),values.length>0&&values.every(n=>n===g.count),
+        name+(values.length?' 的'+g.name+'人数应为 ':' 未写明'+g.name+'人数，请补上 ')+g.count+' 人。');
     }
-    if(reserve!=null&&groups){
-      const values=[...text.matchAll(reservation)].map(m=>number(m[2]));
-      if(values.length)check(label('预留 '+reserve+' 席'),values.every(n=>n===reserve),name+' 预留数应为 '+reserve+' 席。');
-    }
+    checkReserve(event,text,name,check);
     if(checkinLimit==null||!required&&!/签到/.test(text))continue;
     const counters=[...text.matchAll(/(?:可签到(?:人数)?|签到上限|参会人数|实到上限|应到人数|签到人数上限|最多签到)(?:为|是|:)?(\d{1,6})(?:人|位|名)?/g)].map(m=>+m[1]);
+    if(counters.length)check(label('可签到 '+checkinLimit+' 人'),counters.every(n=>n===checkinLimit),name+' 显示的签到人数应为 '+checkinLimit+' 人，预留席不能算入。');
+    if(!html)continue;
     const page=files.find(f=>f.name===name).text;
     const limits=counterBounds(page);
-    if(counters.length)check(label('可签到 '+checkinLimit+' 人'),counters.every(n=>n===checkinLimit),name+' 显示的签到人数应为 '+checkinLimit+' 人，预留席不能算入。');
     if(limits.length){
       check(label('签到上限的代码数值（未运行）'),limits.every(n=>n===checkinLimit),
         name+' 签到逻辑中发现上限 '+limits.join('、')+'，应为 '+checkinLimit+' 人。请核对计数器，预留席不能签到。');
@@ -251,4 +322,4 @@ function inspect(event,sources,files,tables,check,note){
     }
   }
 }
-module.exports={resolve,inspect,counterBounds};
+module.exports={resolve,inspect,counterBounds,reserveDetail,checkReserve};

@@ -100,7 +100,7 @@ function decision(role,data,guard=()=>{},protectShared=()=>{}){
     (data.supplements?.length?'\nsupplements.source 给出本次补充对应的原始分派、提问和回答事件。变更前的提问保留在原任务，后来的新要求优先。':'')+
     (data.approved?.some(a=>a.workerRuns)?'\nworkerRuns.sessions 是本项目中执行会话的临时序号。同一工具可分多轮完成多项工作。请区分工具、会话和分工，只有不同会话不能证明来自不同工具或模型。':'')+
     (data.criteria?'\ncriteria 列出最终交付的必备文件名、类型、最低份数（如有 counts）、列名和核对数字。用户已在本机确认清单，按最终清单交付；不要因需求里提到参考格式而多交附件。若给出明确行程日期并要求每日安排，请用“## 月日和主题”逐日列标题，保持主标题人数、住宿晚数、人均及预算余款与最终全队口径一致。拆分时分配核对工作，整合时按原名逐一交付，在文件中明确写出数字标签和总数，验收时对照实际文件。可改价的预算表使用项目、数量、单价（元）、金额（元）、备注列，单价与数量可调整。Word 和 PPT 的数量及单价列也只用数字，“张、间夜、人次”等单位放在项目或备注中。简单金额表可用项目和金额（元）两列，用户指定列时依其要求，每项金额填数字，末行给合计。正文写清费用合计和预算目标，分开列明，数字须与表格一致。':'')+
-    (data.changes?.length?'\nchanges 中后来的变更优先于旧数据和旧验收条件。按 criteria 的最新清单交付。excludedTypes、excludedNames、excludedTitles 已取消，不补交同类替代品。onlyListed 表示仅交指定文件和份数。itinerary 是更新后的行程，重算间夜、人天与日程。event 里的 removedGroups 和 removedSteps 不放入成品，退出组不要写零人占位。checkinLimit 是实际可签到人数，reserve 是额外预留，total 才是总席数。网页写明确切日期及起止时间，签到代码使用与可签到人数一致的上限。':''),
+    (data.changes?.length?'\nchanges 中后来的变更优先于旧数据和旧验收条件。按 criteria 的最新清单交付。excludedTypes、excludedNames、excludedTitles 已取消，不补交同类替代品。onlyListed 表示仅交指定文件和份数。reducedTypes 里的格式只交最新份数，合并时保留要求的各部分内容。itinerary 是更新后的行程，重算间夜、人天与日程。event 给出 place 时请使用新场地，restoredSteps 是已恢复环节，showGroups 要求网页写出每组名称和最新人数。event 里的 removedGroups 和 removedSteps 不放入成品，退出组不要写零人占位。checkinLimit 是实际可签到人数，reserve 是额外预留，total 才是总席数。网页写明确切日期及起止时间，签到代码使用与可签到人数一致的上限。':''),
     prompt:'请完成本轮工作并提交决定。实际资料在 read_project 中。',
     result:()=>answer};
 }

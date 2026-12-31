@@ -10,7 +10,7 @@ const Deliverables=(()=>{
   const quantity=/(?:^|[^\d])([1-9]|1[0-2]|十一|十二|[一二两三四五六七八九十])\s*(?:[份张篇套]|个(?!人|孩子|房间|朋友|同事)|本(?!书店))/g;
   const input=/输入|上传|我有|用过|已发|收到|原文件|附件|提取|读入|读取|查看|参考|原有|原先的|以前的|之前的|现有|已有|分析|根据|基于|按照|导入|来自|所附|我(?:已|刚)?(?:发|提供[的了]|给你)|提供的|给出的|给你的|示例|例子|举例|例如|比如|模板中|总结|解读|比较|核对|检查|审阅|打开|解析|阅读|查阅|从(?![^，。；]{0,14}(?:出发|旅游|旅行|去往|到达|飞往|前往))|把|将|使用|兼容|讲解|介绍|研究|学习|教我|告诉我|解释|如何|怎么|支持/g;
   const instruction=/交付(?:文件|物)?|提供(?![的了])|随附|附上|附(?!件)|给我|给出|另附|另给|另交|再给|再交|额外给|最终交|最后交|只交|仅交|要有|另存(?:为)?|写(?:成|为)?|保存(?:为|到)?|修改为|改成|改为|替换为|换成|导出(?:为)?|生成|整理成|整理为|转(?:换)?[成为]|输出|提交|需要|制作|发我|打印|想要|我要|只要|只需|要一|做(?:成)?|文件名|必交(?:文件)?|指定文件|创建|命名(?:为)?|叫做|更名为/g;
-  const negative=/不必|不需要|不要求|不想要|不应|不用|无需|不要|请勿|切勿|避免|勿|不再|不单独|不另外|不另|不准|不许|(?<!分)别|不(?:生成|交付|输出|导出|提供|做|含|支持)|禁止|取消|去掉|撤掉|删掉|移除|忽略|排除|省去|无需再/g;
+  const negative=/不必|不需要|不要求|不想要|不应|不用|无需|不要|请勿|切勿|避免|勿|不再|不单独|不另外|不另|不准|不许|(?<!分)别|不(?:生成|交付|输出|导出|提供|做|含|支持)|禁止|取消|去掉|撤掉|删除|删掉|删去|移除|忽略|排除|省去|无需再/g;
   const positive=/^(?:请|我|你|再|也|另外|另外再|还有|同时|并且|并|另|单独|额外|另外再给我)?\s*(?:请|要|给|想要|交|来|生成|发|附|做|写|带上|制作|提供|需要|只需)/;
   const connected=/(?:以及|并且|另外|另附|并附|同时|和|与|及|或|加上|再(?:做|附|给|交|写)|[+＋、&])/;
   const sentence=/[，,。！!？?；;\n]/;
@@ -22,7 +22,7 @@ const Deliverables=(()=>{
     if(/(?:只要|只交|只保留|只需|仅需|仅要|只给|仅给)(?:给我|我|一段|一份)?(?:纯)?(?:正文|文字|文本)(?:说明|步骤|教程|回复|回答)?(?:即可|就好|就行|了)?$/.test(end))return true;
     if(/(?:只要|只给|仅给|仅需|只需)(?:给我|我)?(?:操作|转换|文字)?(?:步骤|教程)(?:即可|就好|就行)?$/.test(end))return true;
     // "说明不要单独做文件" only applies to the named part.
-    return /(?:^|[，,；;。！!\n])(?:请|这次|暂时|先)?(?:不用|无需|不要|不需要|不必|别|请勿)(?:再)?(?:生成|制作|创建|交付?|输出|导出|给我|提供|做|发)?(?:任何|实际的?)?文件(?:了|即可)?$/.test(end);
+    return /(?:^|[，,；;。！!\n])(?:请|这次|暂时|先)?(?:不用|无需|不要|不需要|不必|别|请勿)(?:再)?(?:生成|制作|创建|交付?|输出|导出|给我|提供|做|发)?(?:任何|实际的?)?(?:文件|附件)(?:了|即可)?$/.test(end);
   }
   const justOne=/(?:只(?:有|含|保留|需要|生成|要|交付?|给我?|输出|允许|用|做|留)?|仅(?:有|需|要|交付?|给|输出|允许|用)?|一共|总共|合成|合并成|最终只交|限制为|最终只要)\s*[一1]\s*[个份张]?\s*(?:(?:独立|可离线(?:运行|打开)?|单文件)的?\s*){0,2}(?:HTML\b|网页|[\w.-]+\.html\b)/i;
   const last=(s,re)=>[...s.matchAll(re)].at(-1);
@@ -30,7 +30,8 @@ const Deliverables=(()=>{
     // “两个文件：行程.docx 和 预算.xlsx” describes the whole list.
     // Only count a quantity attached to this item.
     const local=prefix.split(/[:：]|(?:份|个|套)(?:成品|交付物|文件)(?:分别是|分别为|包括|为|是)?/).at(-1);
-    const value=last(local,quantity)?.[1];
+    // “第二份是网页” designates the second item, not two webpages.
+    const value=last(local.replace(/第(?:十一|十二|[一二两三四五六七八九十]|\d{1,2})\s*(?:个|份|张|项|种|篇)\s*(?:是|为|用|做成)?\s*$/,''),quantity)?.[1];
     return !value?1:value==='两'?2:Number(value)||['零','一','二','三','四','五','六','七','八','九','十','十一','十二'].indexOf(value);
   }
   // Recognize the extension first. Keep quoted names opaque and prefer a
@@ -98,7 +99,10 @@ const Deliverables=(()=>{
   // is complete. "PPT 第三页不要了" and "不要超过 5 页" are edits.
   function withdrawn(after){
     const s=after.replace(/[ \t」』》”"'\x60]/g,'');
-    return /^(?:的?(?:主持稿|主持词|演讲稿|发言稿|讲解稿|汇报稿?|演示文稿|演示稿|说明书|报告|攻略|经费表|预算表|表格|文件|文档|版本?|成品))?(?:的)?(?:这次|目前|暂时|这份|这个|我|现在|先|也|都|就|已经|可以|直接|暂且|请|这回|改成|改为){0,6}(?:不必|不需要|不用|无需|不要|不再需要|不再|不做|不想要|免了|取消|去掉|撤掉|删掉|省去|移除)(?:掉|再|另外|继续|单独|提供|生成|保留|交付?|输出|出|给我?|发我?|做|写|制作|提交|准备|下载|这份|了|啦|吧|即可|就行|就好){0,6}$/.test(s);
+    // A removal from the list affects a file. “把 PPT 里的封面删除” edits
+    // its content and must never pass this complete-object test.
+    if(/^(?:文件|汇报|演示稿|报名表|通知|主持稿)?(?:请|也|先|直接)?(?:从|在)?(?:本次|最终)?(?:(?:交付|附件|文件|成果|成品|提交)(?:清单|列表|项|范围|名单)|清单|列表)(?:中|里|内|上)?(?:删除|移除|剔除|去掉|删去|撤下|拿掉|删掉)(?:了|吧)?$/.test(s))return true;
+    return /^(?:的?(?:主持稿|主持词|演讲稿|发言稿|讲解稿|通知|报名表|汇报稿?|演示文稿|演示稿|说明书|报告|攻略|经费表|预算表|表格|文件|文档|版本?|成品))?(?:的)?(?:这次|目前|暂时|这份|这个|我|现在|先|也|都|就|已经|可以|直接|暂且|请|这回|改成|改为){0,6}(?:不必|不需要|不用|无需|不要|不再需要|不再|不做|不想要|免了|取消|去掉|撤掉|删除|删去|删掉|省去|移除)(?:掉|再|另外|继续|单独|提供|生成|保留|交付?|输出|出|给我?|发我?|做|写|制作|提交|准备|下载|这份|了|啦|吧|即可|就行|就好){0,6}$/.test(s);
   }
   function classify(t,before,after,inherited,known){
     const output=last(before,instruction),source=last(before,input),exclude=last(before,negative);
@@ -237,6 +241,15 @@ const Deliverables=(()=>{
       if(previous?.role==='skip'&&previous.mode==='plain'&&t.term==='文档'&&!sentence.test(gap)&&/的/.test(before))
         t.role=classify(t,text.slice(Math.max(0,t.start-120),t.start).split(sentence).at(-1),after,carry,known);
       if(previous?.term==='文档'&&t.mode==='plain'&&t.ext==='xlsx'&&/^(?:里|中|内)/.test(before)&&!/另外|单独|另附/.test(before))t.role='skip';
+      const listContext=text.slice(Math.max(0,t.start-130),t.start).split(/[。；;！!\n]/).at(-1);
+      const enumerated=/(?:^|[，,。；;、])\s*(?:另(?:外)?|第)?[一二三123]\s*(?:个|份|种|项|版)\s*(?:是|为|用|做成)\s*$/.test(current);
+      if(enumerated&&/(?:我有|现有|已有|已经有|参考|我上传了?|已上传|已收到|我发给你|我提供)[^。；;！!\n]{0,40}?(?:文件|版本|附件|材料|资料)/.test(listContext)&&
+        !/(?:请做|再做|再交|请给|需要|交付|另外给|帮我做)[^，,。；;！!\n]{0,12}(?:版本|文件|格式)/.test(listContext))t.role='input';
+      // “一个是 Word，一个是网页” describes two deliverables, not a
+      // page mentioned as an example. Only accept an explicit enumeration.
+      if(t.role==='skip'&&!known&&!how&&!refs&&t.ext==='html'&&
+         enumerated&&
+         (previous?.role==='output'||/(?:要|给|交|出|做|提供|制作|生成|需要).{0,8}(?:版本|格式|文件|交付物|通知)/.test(listContext)))t.role='output';
       const group=known||how||refs?1:groupSize(text,t,previous);
       if(group>1&&t.role==='input'&&(!last(before,input)||/讲解稿|(?:都|均|全部|统一|每份|各自|分别)\s*(?:使用|采用|用)\s*$/.test(before)))t.role='output';
       t.count=t.name?1:Math.max(units(before),group);
@@ -256,7 +269,7 @@ const Deliverables=(()=>{
       }
       if(t.role==='exclude'){
         if(t.name)dropNames.add(t.name);
-        if(follows&&previous.role==='output'&&/^[\s」』》”"'\x60]*(?:全|都|均)?(?:不需要|不用|不要|无需|取消|去掉|撤掉|删掉)/.test(after)){
+        if(follows&&previous.role==='output'&&/^[\s」』》”"'\x60]*(?:全|都|均)?(?:先|暂时|暂且|现在|这次|也)?(?:不需要|不用|不要|无需|取消|去掉|撤掉|删除|删掉)/.test(after)){
           for(let k=entries.length-1;k>=0;k--){
             const prior=entries[k];drops.add(prior.kind||prior.ext);entries.pop();
             if(!prior.separate)break;
@@ -301,7 +314,16 @@ const Deliverables=(()=>{
             /^(?:\s*(?:文件|格式|单文件|网页|版))?\s*(?:即可|就行|就好|给我|交付|下载|能打开|的文件)?\s*$/i.test(after);
           const describesOne=t.ext==='html'&&(samePage||justOne.test(before+'HTML')||
             prior.term==='网页'&&/(?:最后|最终|格式为|保存成|打包成|也就是|即|也称|输出为|保存为)(?:给我|交付|生成|给|输出)?(?:[一1][份个])?\s*$/.test(before.trim()));
-          if(!again&&!/^(?:另外|另|再|单独|额外)/.test(before.trim())&&(describesOne||
+          // A layout note before the delivery list is not an extra item:
+          // “Excel 经费表仅列明细。通知用 Word，另交一份 Excel 经费表。”
+          // Keep explicit requests for additional copies and distinct subjects.
+          const heading=text.slice(prior.end,prior.end+44).match(/^\s*([\u4e00-\u9fff]{1,14}?(?:表格?|清单|明细|通知|方案|文稿|稿|报告))\s*(?:中|里|内|只列|仅列|列出|需列|须列|请列|请写|包含|包括|要写|须写|写明|表头|列名|按|分为)/)?.[1];
+          const describesListItem=heading&&!prior.name&&prior.count===1&&entries.at(-1)!==prior&&
+            !text.slice(Math.max(0,prior.start-60),prior.start).split(sentence).at(-1).trim()&&
+            !/(?:额外|再(?:交|做|给|加)|第二|追加|增加|新的|另一|不同|副本)/.test(before+after)&&
+            after.trimStart().startsWith(heading)&&sentence.test(between);
+          if(describesListItem)t.separate=false;
+          else if(!again&&!/^(?:另外|另|再|单独|额外)/.test(before.trim())&&(describesOne||
               !distinct&&(sentence.test(between)||entries.at(-1)!==prior&&/^(?:\s|和|、|及|与|[+＋]|以及)*$/.test(before))))t.separate=false;
         }
         entries.push(t);

@@ -318,8 +318,10 @@ function createTeamBoard({modal,current,events,visible,sync,toast,problem,curren
     else if(trip?.start)items.push(trip.start+'至'+trip.end+'，'+trip.days+' 天'+(trip.nights!=null?' '+trip.nights+' 晚':''));
     if(event?.question)items.push(event.question);
     else if(event){
-      const when=[event.date,event.time].filter(Boolean).join(' ');
+      const when=[event.date,event.time,event.place].filter(Boolean).join(' ');
       if(when)items.push(when);
+      if(event.groups?.length&&event.groups.length<=6)items.push(event.groups.map(g=>g.name+' '+g.count+' 人').join('、'));
+      if(event.restoredSteps?.length)items.push('已恢复'+event.restoredSteps.join('、'));
       if(event.checkinLimit!=null)items.push('最多签到 '+event.checkinLimit+' 人');
       else if(event.people!=null)items.push('参加 '+event.people+' 人');
       if(event.reserve!=null)items.push('预留 '+event.reserve+' 席');
@@ -331,6 +333,10 @@ function createTeamBoard({modal,current,events,visible,sync,toast,problem,curren
     const omitted=[...(c.excludedNames||[]),...(c.excludedTypes||[]).map(t=>names[t]||t.toUpperCase()),...Object.values(c.excludedTitles||{})];
     if(omitted.length)items.push('不再交付 '+omitted.join('、'));
     if(c.onlyListed)items.push('只交清单内的文件');
+    else if(c.reducedTypes?.length){
+      const kept=c.reducedTypes.filter(t=>c.types.includes(t)).map(t=>(names[t]||t.toUpperCase())+' 改为 '+(c.counts?.[t]||1)+' 份');
+      if(kept.length)items.push(kept.join('、'));
+    }
     return items.join(' · ');
   }
   function workingList(j){
@@ -775,9 +781,9 @@ function createTeamBoard({modal,current,events,visible,sync,toast,problem,curren
     const cash=n=>n==null?'未注明':(n/100).toLocaleString('zh-CN',{maximumFractionDigits:2})+' 元';
     const cell=(k,v)=>'<div><dt>'+k+'</dt><dd>'+esc(cash(v))+'</dd></div>';
     const delta=values?.limit!=null&&values.sum!=null?values.limit-values.sum:null;
-    const variation=delta==null||j.checks?.revision<12&&values.limit!==limit?.amount||!j.checks?.ok||values.missing?.length?'':(delta===0?'正好达到'+(values.hard?'上限':'目标'):(delta<0?'高出':'低于')+(values.hard?'上限 ':'目标 ')+cash(Math.abs(delta)));
+    const variation=delta==null||j.checks?.revision<13&&values.limit!==limit?.amount||!j.checks?.ok||values.missing?.length?'':(delta===0?'正好达到'+(values.hard?'上限':'目标'):(delta<0?'高出':'低于')+(values.hard?'上限 ':'目标 ')+cash(Math.abs(delta)));
     const detail=values?
-      (j.checks.ok?'':'有不一致，待更正。')+(j.checks.revision<12?'这是当时的验收结果，以上条件按新版识别。':'')+'依据 '+values.source+' 复算，AI 服务费另计。'+
+      (j.checks.ok?'':'有不一致，待更正。')+(j.checks.revision<13?'这是当时的验收结果，以上条件按新版识别。':'')+'依据 '+values.source+' 复算，AI 服务费另计。'+
         (values.reserve!=null?'预备金已计入合计。':'')+(values.paid!=null?'已付只作记录，不重复相加。':'未注明不等于 0 元。')+
         (values.missing?.length?' 还需核对 '+values.missing.join('、')+'。':''):
       (j.checks?.revision&&j.checks.revision<5?'历史项目仅展示当前规则对原始要求的解读，文件保持原验收记录。':'这是项目预算，AI 服务费另计。');

@@ -53,12 +53,20 @@ function named(text,subject,marked=false){
   if(subject(name)!=='总额'&&!/(租赁费?|布置费?|补贴|制作费|印刷费|补助|摄影费|管理费|服务费)$/.test(name))return '';
   return namedCost.test(name)||marked?name:'';
 }
-function resolve({scope,before,previous,subject,hasTotal,legacy=false}){
+// Determine the item before interpreting its old/new amount. Neither the
+// connector “从/由” nor the direction in “下调至” is part of the item's name.
+// Keep the complete original phrase as evidence in the caller.
+function adjustmentSubject(label){
+  return label.replace(/^(?:请|这次|现在)?(?:只|仅)(?:调整|修改|把|将|改动|改)/,'')
+    .replace(/(?:从|由|(?:改|修改|更改|调整?|变更|更正|替换|上调|提高|调高|提升|增(?:加)?|加|涨|降(?:低)?|下调|调低|减(?:少)?|削减|跌)(?:到|成|为|至))$/,'');
+}
+function resolve({scope,before,previous,subject,hasTotal,legacy=false,frozen=false}){
   const current=before.split(/其中|另外|另有|并且/).at(-1);
   const marked=/(?:其中|另外|另有|并且)/.test(before);
   if(!legacy){
     const pending=/(?:这(?:一)?项|该项|这(?:一)?笔|此项|本项|单项)/.test(current);
-    const direct=named(current,subject,marked);
+    const item=frozen?current:adjustmentSubject(current);
+    const direct=named(item,subject,marked)||(item!==current&&named(current,subject,marked));
     const reference=/^(?:仅此项|只限该项|只限此项|这一项|单项|此项|这项)$/.test(previous||'');
     const hint=direct||(!noContext.test(previous||'')&&named(previous||'',subject,/其中/.test(previous)))||'';
     if(pending&&detail(current,subject(current))==='总额')

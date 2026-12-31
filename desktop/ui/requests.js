@@ -272,21 +272,33 @@ const DeliveryIntent=(()=>{
   // cancel a "主持稿" without repeating Word. Do not assume an arbitrary
   // "汇报" implies PPT unless it was part of the requested deliverables.
   function titleEdits(current,text,history,parsed,withdrawals){
-    const single=new Map();
+    const single=new Map(),slots=new Map();
+    const edit=text.replace(/[ \t]/g,'');
     const prior=history.replace(/[ \t]/g,'');
     for(const [type,fmt,titles] of [
-      ['docx','(?:Word|docx|文档)',['主持稿','主持词','发言稿','演讲稿','讲解稿','邀请函','通知书','旅行攻略']],
-      ['pptx','(?:PPTX?|PowerPoint|幻灯片|演示文稿)',['汇报稿','汇报','演示汇报','汇报材料']]
+      ['docx','(?:Word|docx|文档)',['主持稿','主持词','发言稿','演讲稿','讲解稿','邀请函','通知书','通知','旅行攻略']],
+      ['pptx','(?:PPTX?|PowerPoint|幻灯片|演示文稿)',['汇报稿','汇报','演示汇报','汇报材料']],
+      ['xlsx','(?:Excel|xlsx|电子表格)',['报名表','签到表','费用表','预算表','经费表','明细表']]
     ]){
       for(const title of titles){
         const previous=new RegExp(fmt+'(?:版的?|格式的?|的)?'+title+'|'+title+'(?:都|请)?(?:做成|用|[（(]|采用|写成|[.])'+fmt,'i');
-        if(!previous.test(prior)&&!current.names.some(n=>n.includes(title)&&n.toLowerCase().endsWith('.'+type)))continue;
-        const ref=new RegExp('(?:^|[，,。；;！!、])(?:请|先|再交|再给|再附|再|之前说的|上次说的|之前的|原来的|原本的|另外|还有|那份|现在|这次|也|连|把|一份|只|仅|的|'+fmt+'|不要|取消|删掉|删去|删除|去掉|不需要|不用|无需|不再需要|恢复|保留|还要|还是要|还是需要|重新加上|重新要|重新交){0,8}'+title+'([^，,。；;！!、]*)','ig');
-        for(const m of text.replace(/[ \t]/g,'').matchAll(ref)){
+        // A list following a shared format is still a set of titled files,
+        // e.g. “两份 Word 文件，分别是通知和主持稿”。Do not cross a new format.
+        const listed=new RegExp(fmt+'(?:格式的?|版的?)?(?:文档|文件|材料|稿件)?[，,：:]?(?:分别为|分别是|包括|为|是|分别交付|分别做|分别写|分别提供)(?:[\\u4e00-\\u9fa5]{1,12}[、与和及，,]){0,8}'+title+'(?=和|以及|与|及|[、，,。；;！!\\n]|$)','i');
+        if(!previous.test(prior)&&!listed.test(prior)&&!current.names.some(n=>n.includes(title)&&n.toLowerCase().endsWith('.'+type)))continue;
+        if(!slots.has(type))slots.set(type,[]);
+        slots.get(type).push(title);
+        const ref=new RegExp('(?:^|[，,。；;！!、])(?:请|先|再交|再给|再附|再|之前说的|上次说的|之前的|原来的|原本的|另外|还有|那份|现在|这次|也|连|把|一份|只|仅|的|'+fmt+'|不要|取消|撤下|撤掉|删掉|删去|删除|移除|去掉|不需要|不用|无需|不再需要|不再|再做|做|交|提供|制作|单独|保留|还要|恢复|还是要|还是需要|重新加上|重新要|重新交){0,8}'+title+'([^，,。；;！!、]*)','ig');
+        for(const m of edit.matchAll(ref)){
           const before=m[0].slice(0,m[0].lastIndexOf(title));
-          const drop=parser.withdrawn(m[1])||!/不要取消|不用取消|别取消|不取消/.test(before)&&/取消|删除|删去|删掉|去掉|不需要|不要|不用|无需/.test(before)&&/^(?:了|吧)?$/.test(m[1]);
+          const replacement=new RegExp('^(?:请)?(?:格式)?(?:改用|改成|改为|改交|换成|替换为)(?:一[个份张])?'+formatWord,'i').exec(m[1]);
+          const to=replacement&&labels[replacement[1].toLowerCase()];
+          const drop=to&&to!==type&&parsed.entries.some(e=>e.ext===to)||parser.withdrawn(m[1])||!/(?:不要|不用|别|不|无需|不必)(?:再)?(?:取消|删除|删去|去掉|撤掉|移除|删掉)/.test(before)&&
+            /取消|撤下|撤掉|删除|移除|删去|删掉|去掉|不需要|不要|不用|无需|不再/.test(before)&&/^(?:了|吧|即可)?$/.test(m[1]);
           const refKey=type+':'+title;
           const priorDrop=withdrawals.get(refKey);
+          const keepEntry=e=>e.ext!==type||(e.name?!e.name.includes(title):
+            e.end!=null&&!text.slice(e.end).trimStart().startsWith(title));
           const files=current.names.filter(n=>n.toLowerCase().endsWith('.'+type));
           const count=Math.max(files.length,current.counts?.[type]||Number(current.types.includes(type)));
           if(!drop){
@@ -303,7 +315,7 @@ const DeliveryIntent=(()=>{
           // file of the same type. A later restoration recovers the name.
           if(priorDrop){
             if(count)parsed.drops.delete(type);
-            parsed.entries=parsed.entries.filter(t=>t.ext!==type||t.name&&!t.name.includes(title));
+            parsed.entries=parsed.entries.filter(keepEntry);
             continue;
           }
           const match=files.find(n=>n.includes(title));
@@ -313,25 +325,120 @@ const DeliveryIntent=(()=>{
             if(match)parsed.dropNames.add(match);
             else if(count>files.length)single.set(type,title);
           }else if(count)parsed.drops.add(type);
-          parsed.entries=parsed.entries.filter(t=>t.ext!==type||t.name&&!t.name.includes(title));
+          parsed.entries=parsed.entries.filter(keepEntry);
+        }
+      }
+    }
+    // Resolve role-only selections against the actual earlier declaration.
+    // No title ever supplies a new format when there was no binding.
+    for(const [type,titles] of slots){
+      const present=titles.filter(title=>!withdrawals.has(type+':'+title));
+      const named=current.names.filter(name=>name.toLowerCase().endsWith('.'+type));
+      const size=Math.max(current.counts?.[type]||Number(current.types.includes(type)),named.length);
+      if(!size||!present.length)continue;
+      for(const clause of edit.split(/[，,。；;！!\n]/)){
+        const keep=/^(?:请|现在|这次|最终)?(?:只留|只保留|仅保留|只需|只要|只交|仅交|除了?)((?:[一二两1-2]份)?[^。！？]{1,45})$/.exec(clause);
+        if(!keep||/修改|调整|改动|保留原|内容|封面|页数|标题|取消|删除|去掉/.test(keep[1]))continue;
+        const selected=present.filter(title=>keep[1].includes(title));
+        if(!selected.length)continue;
+        if(!parsed.entries.some(e=>e.ext===type))parsed.entries.push({ext:type,count:selected.length});
+        if(size===2&&present.length===2&&selected.length===1&&!single.has(type)){
+          const drop=present.find(title=>!selected.includes(title));
+          const name=named.find(n=>n.includes(drop));
+          if(name)parsed.dropNames.add(name);
+          else if(!named.length)single.set(type,drop);
+          else continue;
+          withdrawals.set(type+':'+drop,{name});
         }
       }
     }
     return single;
   }
+  const labels={word:'docx',docx:'docx',文档:'docx',excel:'xlsx',xlsx:'xlsx',表格:'xlsx',预算表:'xlsx',
+    ppt:'pptx',pptx:'pptx',powerpoint:'pptx',演示稿:'pptx',演示文稿:'pptx',幻灯片:'pptx',
+    pdf:'pdf',html:'html',网页:'html',csv:'csv',tsv:'tsv',markdown:'md',md:'md',json:'json'};
+  const formatWord='(?<![a-zA-Z0-9_.])('+Object.keys(labels).sort((a,b)=>b.length-a.length).join('|')+')(?![a-zA-Z0-9_])';
+  const units='([1-9]|1[0-2]|十二|十一|[一二两三四五六七八九十])(?:个|份|张|篇)';
+  const merge='(?:合并|整合|合|归并)(?:成|为|到|作|至|在)?';
+  const resize='(?:减至|减为|减到|减少到|减少为|缩减到|缩减为|精简为|缩为|调整为|改成|改为|改到|限为|只交|只要|只留|仅留|只保留|仅保留|保留|只需|需要|增加为|加到|增到|增至|扩为|'+merge+')';
+  const noun='(?:文件|文档|格式|版|报告|汇报材料|汇报|报名表|签到表|经费表|预算表|明细表|通知书?|主持稿|发言稿|演讲稿|说明书|表格|演示稿|演示文稿|稿件|材料|附件|成品|手册|攻略|方案|清单)';
+  function directives(text,parsed,partial,current){
+    // A format change and a quantity change are local to their clause.
+    // “另外两份不变” is neither a request for two extra CSVs nor a
+    // reason to remove files of unrelated formats.
+    const sizes=new Map(),add=new Set(),swap=new Set();
+    let except=false;
+    const short=text.normalize('NFKC').replace(/[ \t]/g,'');
+    const chunks=short.split(/[,。;!\n]/);
+    const suffix=new RegExp(formatWord+'(?:的?'+noun+')?(?:的)?(?:份数|数量)?(?:从|由)?(?:'+units+')?(?:全部|都|统一|请|一共|只需)?'+resize+units+'(?:文件|文档|表格|即可|就好|不变|了|$)','i');
+    const prefix=new RegExp('(?:'+merge+'|减少?到|改为|调整为|缩减为|精简为|数量减至)'+units+'(?:独立的?)?'+formatWord,'i');
+    const addition=new RegExp('(?:另外|另|再|增加|追加|额外|多)(?:加|附|交|做|给我?|写|出|提供|生成|要|增)?(?:给我)?'+units+'(?:新的?|独立的?|[\\u4e00-\\u9fa5]{1,8}?)?'+formatWord,'ig');
+    const substitute=new RegExp(formatWord+'(?:的?'+noun+'){0,2}(?:都|请|统一|直接)?(?:改为|改用|改成|替换为|换成|换为|转换为|变为|改交|改为交)'+
+      '(?:一[份个张])?(?:可编辑的?|离线的?|单文件的?)?'+formatWord,'ig');
+    for(let idx=0;idx<chunks.length;idx++){
+      const part=chunks[idx];
+      if(!part||/(?:别|不必|无需|不要|不用|不需要|不能)(?:再|把|将)?[^,。;!\n]{0,28}(?:改成|换成|改为|合并|合成|减到|减少为|减为|替换|增加)/.test(part))continue;
+      if(/^(?:请|最终|这次|现在)?除(?:了)?/.test(part)&&
+         /^(?:其他|其它|别的|剩下|其余)(?:的|文件|材料|附件|交付物|格式|一律|全部|都|先|暂时)*(?:不需要|不要|不用|取消|去掉|删掉|不交|不做)/.test(chunks[idx+1]||''))except=true;
+      for(const name of current.names){
+        const start=part.toLowerCase().indexOf(name.toLowerCase());
+        if(start<0)continue;
+        const rest=part.slice(start+name.length);
+        if(/^(?:改成|改为|换成|替换为|改名为|更名为)/.test(rest)&&
+            parsed.entries.some(e=>e.name&&e.name!==name&&rest.includes(e.name))){
+          parsed.dropNames.add(name);
+          parsed.entries=parsed.entries.filter(e=>e.name!==name);
+          swap.add(name);
+        }
+      }
+      for(const m of part.matchAll(substitute)){
+        const from=labels[m[1].toLowerCase()],to=labels[m[2].toLowerCase()];
+        if(from===to||!parsed.entries.some(e=>e.ext===to))continue;
+        if(!partial.has(from)&&![...parsed.dropNames].some(n=>n.toLowerCase().endsWith('.'+from)))parsed.drops.add(from);
+        parsed.entries=parsed.entries.filter(e=>e.ext!==from);
+        swap.add(from);
+      }
+      const right=suffix.exec(part),left=right?null:prefix.exec(part);
+      if(right||left){
+        const type=labels[(right?right[1]:left[2]).toLowerCase()];
+        const count=roundNumber(right?right[3]:left[1]);
+        if(count>=1&&count<=12&&!parsed.drops.has(type)){
+          sizes.set(type,count);
+          if(!parsed.entries.some(e=>e.ext===type))parsed.entries.push({ext:type,count});
+        }
+      }
+      for(const m of part.matchAll(addition))add.add(labels[m[2].toLowerCase()]);
+    }
+    return {sizes,add,swap,except};
+  }
   function revise(current,text,inputs=[],history='',withdrawals=new Map()){
     const parsed=parser.parse(text,inputs);
     const partial=titleEdits(current,text,history,parsed,withdrawals);
+    const edits=directives(text,parsed,partial,current);
     const next=parser.summarize(parsed.entries);
     const changed=next.types.length||next.names.length||parsed.entries.some(t=>t.kind);
     const onlyText=parser.textOnly(text)||/(?:只要|只交|只保留|只需|仅需|仅要)(?:给我|一段)?(?:正文|文字)(?:即可|就好|就行|了)?(?:[。！!，,；;\n]|$)/.test(text);
-    const target=/(文档|预算表|表格|Word|Excel|PDF|CSV|PPTX?|PowerPoint|幻灯片|演示文稿|演示稿)\s*(?:文件|格式)?\s*(?:都|请)?(?:改为|改成|替换为|换成)/i.exec(text);
-    const exclusive=!!(onlyText||changed&&!target&&restrict(text));
-    const replace=exclusive||!!(changed&&!target&&/(?:^|[\n。！!，,；;])\s*(?:请|现在|最后|最终|交付物|文件|格式|文件名|交付要求|需求|全部|都|统一|直接|请把交付物)*(?:改为|改成|替换为|换成|改交|指定文件|改名|更名)/.test(text));
+    const target=edits.swap.size?null:/(文档|预算表|表格|Word|Excel|PDF|CSV|PPTX?|PowerPoint|幻灯片|演示文稿|演示稿)\s*(?:文件|格式)?\s*(?:都|请)?(?:改为|改成|替换为|换成)/i.exec(text);
+    const exclusive=!!(onlyText||changed&&(edits.except||!target&&!edits.swap.size&&restrict(text)));
+    const replace=exclusive||!!(changed&&!target&&!edits.swap.size&&/(?:^|[\n。！!，,；;])\s*(?:请|现在|最后|最终|交付物|文件|格式|文件名|交付要求|需求|全部|都|统一|直接|请把交付物)*(?:改为|改成|替换为|换成|改交|指定文件|改名|更名)/.test(text));
     const {drops,dropNames}=parsed;
     if(changed&&target)drops.add(({文档:'docx',word:'docx',表格:'xlsx',预算表:'xlsx',excel:'xlsx',pdf:'pdf',csv:'csv',ppt:'pptx',pptx:'pptx',powerpoint:'pptx',演示文稿:'pptx',幻灯片:'pptx',演示稿:'pptx'})[target[1].toLowerCase()]);
+    for(const [type,n] of edits.sizes){
+      if(n>1)next.counts[type]=n;else delete next.counts[type];
+    }
     if(replace)return {...next,replace,drops,dropNames,exclusive,partial};
     const remove=new Set([...dropNames].map(n=>n.toLowerCase()));
+    for(const [type,n] of edits.sizes){
+      const named=current.names.filter(f=>f.toLowerCase().endsWith('.'+type));
+      if(named.length<=n)continue;
+      // Explicitly kept names survive. A merge with no chosen filename
+      // sets a new slot count rather than insisting on both old names.
+      const mentioned=named.filter(f=>next.names.includes(f)||text.includes('只需'+f.slice(0,f.lastIndexOf('.'))));
+      for(const f of named)if(!mentioned.includes(f)&&!next.names.includes(f)){
+        remove.add(f.toLowerCase());
+        if(mentioned.length)dropNames.add(f);
+      }
+    }
     const names=current.names.filter(n=>!remove.has(n.toLowerCase())&&!drops.has(n.split('.').at(-1).toLowerCase()));
     const kept={names,types:[],counts:{}};
     for(const t of current.types){
@@ -343,11 +450,12 @@ const DeliveryIntent=(()=>{
     }
     const combined=unique([...names,...next.names]);
     for(const t of next.types){
-      const add=/(?:另(?:外)?|再|增加|追加|多)(?:加|附|交|做|给我?|写|提供|生成|要|增)?\s*(?:[一二两三四五六七八九十0-9]+[份张个]|一份|一张)/.test(text);
+      const add=edits.add.has(t);
       const prior=kept.types.includes(t)?kept.counts[t]||1:0;
       const size=next.counts[t]||1;
-      const n=Math.max(countNames(combined,t),prior,add?prior+size:size);
+      const n=Math.max(countNames(combined,t),edits.sizes.get(t)??(add?prior+size:Math.max(prior,size)));
       if(n>1)kept.counts[t]=n;
+      else delete kept.counts[t];
     }
     return {names:combined,types:unique([...kept.types,...next.types]),counts:kept.counts,replace,drops,dropNames,exclusive,partial};
   }

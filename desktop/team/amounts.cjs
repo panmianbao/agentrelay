@@ -127,9 +127,9 @@ function checkParts(limits,tables,chosen,check,note,scope=''){
       scope+part.name+'合计 '+fmt(sum)+'，超过上限 '+fmt(part.value)+'，超出 '+diff(sum,part.value)+'（'+part.source+'）。请调整'+part.name+'明细');
   }
 }
-function audit(job,tables,sources,product,check,note,{historical=false,previous=false,revision10=false}={}){
+function audit(job,tables,sources,product,check,note,{historical=false,previous=false,revision10=false,frozen=false}={}){
   const request=money.entries(job).map(x=>x.text).join('\n');
-  const limits=money.rules(job,{historical,previous,revision10}),target=limits.total;
+  const limits=money.rules(job,{historical,previous,revision10,frozen}),target=limits.total;
   for(const r of limits.unknown)check('核对'+r.name+'上限',false,r.source+'的“'+r.phrase+'”未能识别。请用明确的人民币数字补充'+r.name+'，例如总预算不超过 10000 元。');
   const docs=[...sources.filter(f=>['md','txt','html','pdf','docx','pptx'].includes(f.ext)),{name:'成果摘要',body:product.summary},{name:'交付正文',body:product.document}];
   require('./people.cjs').audit(request,tables,docs,check,note);

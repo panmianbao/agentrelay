@@ -166,7 +166,7 @@ test('1.6.2 · 旧版已保存的成果沿用原验收清单，新交付才使�
   const old=job('预算上限从1000元改为600。提交一份 Excel。',{'花销.xlsx':book});
   a.equal(checkProduct(old,old.product,{saved:true}).ok,true);
   a.match(checkProduct(old).errors.join(''),/高于|超出/);
-  a.equal(checkProduct(job()).revision,12);
+  a.equal(checkProduct(job()).revision,13);
 });
 
 test('1.6.2 · “包含”列出的三种办公成果都必须交付，参考与正文举例不算成品',()=>{

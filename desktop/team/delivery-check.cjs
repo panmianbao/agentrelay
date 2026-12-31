@@ -123,12 +123,10 @@ function verify(job,files,tables,finance,check,note){
   if(trip)for(const f of files.filter(f=>f.ext==='xlsx'&&one?.name===f.name))compare(records.get(f),f);
   for(const f of docs){
     let dated=false;
-    const perDate=/(?:以|按|用)日期(?:作为?|为|当作|列出)?(?:每天|逐日|每日)的?(?:小?标题|行程|安排)|每天(?:一段|一条|一行|一个小?标题)(?:具体)?(?:路线|行程|安排)?/.test(request);
-    const every=/每日安排|每天安排|逐日安排|每日行程|逐日行程|每天的?行程|按天列/.test(request);
-    const daily=every||perDate&&f.ext==='docx';
+    const {daily,required,overview}=dates.dayPlan(texts,f.ext,docs.length);
     if(trip){
       compare(records.get(f),f);
-      dated=dates.checkDays(f,window.trip,daily&&(perDate&&f.ext==='docx'||f.ext==='pptx'||docs.length===1||/(?:各份|每份|攻略(?:正文)?(?:里|中)?(?:都|也)?(?:写明|列出|列明|包括|含))[^，。\n]{0,12}(?:每日|逐日)/.test(request)),check,note);
+      if(!overview)dated=dates.checkDays(f,window.trip,required,check,note);
     }
     const grids=markdown(f).map(grid=>({grid,cost:costs(grid)})).filter(x=>x.cost);
     if(grids.length===1){

@@ -93,7 +93,11 @@ function entries(j){
 // Only carry a subject across a directly adjacent money adjustment.
 // "住宿上限 500 元再加 100" belongs to accommodation, not to the team.
 const adjustment=/^(?:元|块钱?|圆)?(?:现(?:在)?|后(?:来)?|已|又|再|直接|然后|并|最终|最后|现已)*(?:(?:增(?:加)?|加|追加|提高|提升|上调|下调|调低|调高|降(?:低)?|减(?:少)?|削减|调整?|改|修改|变更|更正|替换|涨|跌)(?:到|至|为|成)|(?:追加|增加|增补|新增|再加|再增|多加|加上|补充|提高|调高|上调|加|降低|减少|减去|削减|下调|调低|扣除|减)(?:了|约|共|额外|:|=)*)$/;
-function rules(job,{historical=false,previous=false,revision10=false}={}){
+// “印刷费从 300 元降到 200 元” is one edit. The reference amount
+// should neither create a new total nor overwrite the last confirmed cap.
+// Leave relative changes (“减少 100”) and different units untouched.
+const transition=new RegExp('(?:从|由)(?:'+patterns.source+')(?:元|块钱?|圆)?(?=(?:调整|下调|上调|调高|调低|提高|提升|增(?:加)?|改|修改|调|减(?:少)?|降(?:低)?|削减|替换|更正|变更|加)(?:为|成|到|至)(?:'+patterns.source+'))','g');
+function rules(job,{historical=false,previous=false,revision10=false,frozen=false}={}){
   const scoped=!historical&&!previous;
   const parts=Object.create(null),soft=Object.create(null),unresolved=Object.create(null),records=[];
   // Replay only the immutable user inputs. No previous calculated balance is fed back.
@@ -104,7 +108,8 @@ function rules(job,{historical=false,previous=false,revision10=false}={}){
     const separators=flat.match(/[，,；;。！？!?\n]/g)||[];
     let anchor;
     for(let n=0;n<clauses.length;n++){
-      const clause=clauses[n];let last=0,moneyEnd=0;
+      const clause=scoped&&!revision10&&!frozen?clauses[n].replace(transition,''):clauses[n];
+      let last=0,moneyEnd=0;
       for(const match of clause.matchAll(patterns)){
         const raw=match[0],pos=match.index,end=pos+raw.length;
         const left=clause.slice(last,pos),right=clause.slice(end);
@@ -135,7 +140,7 @@ function rules(job,{historical=false,previous=false,revision10=false}={}){
             !/(?:总预算|预算总额|总费用|总额|总经费)/.test(scope))continue;
         if(model.test(scope)||/(?:能否|能不能|是否(?:可以|允许))/.test(scope))continue;
         const local=scoped&&!price&&!prior&&!model.test(scope)&&(bound.test(qualified)||cost.test(scope)||deltaRe.test(scope)||replaceAmount.test(scope));
-        const context=local?scopes.resolve({scope,before,previous:previousClause,subject,legacy:revision10,hasTotal:!!(parts['总额']||soft['总额'])}):null;
+        const context=local?scopes.resolve({scope,before,previous:previousClause,subject,legacy:revision10,frozen,hasTotal:!!(parts['总额']||soft['总额'])}):null;
         let name=price?.name||prior?.name||context?.name||subject(scope);
         const phrase=((context?.context?context.context+'，':'')+(context?.ambiguous?clause.slice(Math.max(moneyEnd,pos-64),pos)+raw+suffix:qualified)+(foreign.test(right.slice(0,5))?right.slice(0,4):'')).slice(-64);
         const pending=context?.ambiguous&&yuan(raw)!=null;

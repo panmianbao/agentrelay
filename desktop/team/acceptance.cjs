@@ -3,6 +3,7 @@
 // nor a reviewer's verdict may erase a concrete acceptance condition.
 const {nameOf,validateFiles}=require('./product.cjs');
 const {audit,numberText,fen}=require('./amounts.cjs');
+const activity=require('./activity.cjs');
 const DeliveryIntent=require('../ui/requests.js');
 const unique=items=>[...new Set(items)];
 const split=text=>unique(text.split(/[,，、;；\r\n]/).map(x=>x.trim()).filter(Boolean));
@@ -115,9 +116,14 @@ function contract(job,{allowUnsupported=false}={}){
   const {offline}=DeliveryIntent.webRules(userRequest(job));
   const itinerary=require('./trip-dates.cjs').itinerary(require('./money-rules.cjs').entries(job).map(x=>x.text));
   if(itinerary)extra.itinerary=itinerary;
-  const meeting=require('./activity.cjs').resolve(job,rule);
+  const meeting=activity.resolve(job,rule);
   if(meeting){
-    if(meeting.expression&&(meeting.seatEdit||!indexed.has('#seats')))add(meeting.expression);
+    // A generic “N 人，另留 M 席” match may only see the last named group.
+    // Prefer the full roster. Conflicting user-supplied totals require a reply.
+    const manual=[...auto.numbers,...explicitRules.numbers].findLast(n=>n.seats);
+    if(meeting.expression&&meeting.event.groups?.length&&!meeting.seatEdit&&manual&&manual.value!==meeting.expression.value)
+      meeting.event.question='请确认活动座位。按分组和预留应有 '+meeting.expression.value+' 席，验收数字为 '+manual.value+' 席。请补充最终参会人数、预留和总座位。';
+    if(meeting.expression&&(meeting.seatEdit||meeting.event.groups?.length||!indexed.has('#seats')))add(meeting.expression);
     extra.event=meeting.event;
   }
   return {names,types,...extra,...bounds.fields(),...(Object.keys(counts).length?{counts}:{}),columns,numbers:[...indexed.values()],offline,...(unsupported.length?{unsupported}:{})};
@@ -148,7 +154,7 @@ function values(text,r) {
   }
   if(!r.seats)return out;
   for(const m of normalized.matchAll(/(\d{1,7})\s*(?:个)?(?:座位|席位|席)/g)){
-    if(isSeatPart(normalized,m.index))continue;
+    if(isSeatPart(normalized,m.index)||activity.reserveDetail(normalized,m.index+m[1].length))continue;
     out.push(Number(m[1]));
   }
   return out;
@@ -217,7 +223,9 @@ function checkProduct(job,product=job.product,{legacy=false,saved=false}={}){
     const content=require('./content-check.cjs');
     for(const source of sources)content.inspect(source,request,check,msg=>notes.push(msg));
     content.gameplay(files,request,check,msg=>notes.push(msg));
-    require('./activity.cjs').inspect(spec.event,sources,files,tables,check,msg=>notes.push(msg));
+    activity.inspect(spec.event,sources,files,tables,check,msg=>notes.push(msg));
+    activity.checkReserve(spec.event,product.summary,'摘要',check);
+    activity.checkReserve(spec.event,product.document,'正文',check);
   }
   const sets=legacy?[]:spec.fileRules||[];
   function columnsFor(columns,scope={}){
@@ -232,7 +240,7 @@ function checkProduct(job,product=job.product,{legacy=false,saved=false}={}){
   columnsFor(spec.columns,legacy?{}:spec.columnScope);
   for(const rule of sets)columnsFor(rule.columns,rule);
   if(!legacy)require('./same-copy.cjs').verifyCopies(job,files,check,msg=>notes.push(msg));
-  const finance=legacy?null:audit(job,tables,sources,product,check,msg=>{if(!notes.includes(msg))notes.push(msg);},{historical:saved&&(job.checks?.revision||0)<9,previous:saved&&(job.checks?.revision||0)<=9,revision10:saved&&job.checks?.revision===10});
+  const finance=legacy?null:audit(job,tables,sources,product,check,msg=>{if(!notes.includes(msg))notes.push(msg);},{historical:saved&&(job.checks?.revision||0)<9,previous:saved&&(job.checks?.revision||0)<=9,revision10:saved&&job.checks?.revision===10,frozen:saved&&(job.checks?.revision||0)<13});
   if(!legacy&&!saved)require('./delivery-check.cjs').verify(job,sources,tables,finance,check,msg=>notes.push(msg));
   for(const n of [...spec.numbers,...sets.flatMap(s=>s.numbers.map(n=>({...n,file:s.name})))]){
     const hits=[];
@@ -274,7 +282,7 @@ function checkProduct(job,product=job.product,{legacy=false,saved=false}={}){
     check(title,present&&!bad,bad?bad.name+' 写了 '+bad.v+'，应为 '+title:'请在交付文件中明确写出 '+title);
   }
   const errors=items.filter(x=>!x.ok).map(x=>x.detail);
-  return {revision:12,...(finance?{finance}:{}),notes,items:items.map(x=>x.ok?{label:x.label,ok:true}:x),errors,ok:!errors.length,
+  return {revision:13,...(finance?{finance}:{}),notes,items:items.map(x=>x.ok?{label:x.label,ok:true}:x),errors,ok:!errors.length,
     files:files.map(({name,sha256,text})=>({name,sha256,characters:text.length}))};
 }
 module.exports={contract,checkProduct,table,equation,explicit};
