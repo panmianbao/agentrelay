@@ -1,6 +1,6 @@
 # AgentRelay Windows 桌面版
 
-[下载 v1.6.6 的 Windows 程序](https://github.com/panmianbao/agentrelay/releases/tag/v1.6.6) · [命令行复现](../README.md#10-分钟极速复现指南) · [参赛提交时的版本](https://github.com/panmianbao/agentrelay/tree/05292025cf924bd518cef4a8ae3e16d6e24240e4)
+[下载 v1.6.7 的 Windows 程序](https://github.com/panmianbao/agentrelay/releases/tag/v1.6.7) · [命令行复现](../README.md#10-分钟极速复现指南) · [参赛提交时的版本](https://github.com/panmianbao/agentrelay/tree/05292025cf924bd518cef4a8ae3e16d6e24240e4)
 
 ## 只提一个需求
 
@@ -26,19 +26,19 @@
 
 ## 第一次打开
 
-请在 Windows x64 上选择一种方式。下列文件对应 [v1.6.6](release-1.6.6.md)。左下角可查看当前版本。
+请在 Windows x64 上选择一种方式。下列文件对应 [v1.6.7](release-1.6.7.md)。左下角可查看当前版本。
 
-中途缩短日期、取消附件或减少人数，请选「修改要求」。只想让其他参与者看到一条说明，可选「仅作备注」。[了解新版怎样检查减少要求后的交付](release-1.6.6.md)
+中途缩短日期、取消附件或减少人数，请选「修改要求」。只想让其他参与者看到一条说明，可选「仅作备注」。[了解新版怎样检查减少要求后的交付](release-1.6.7.md)
 
 | 文件 | 如何启动 |
 | --- | --- |
-| `AgentRelay-Setup-1.6.6-x64.exe` | 双击安装到当前用户。通过桌面或开始菜单的 AgentRelay 快捷方式打开。 |
-| `AgentRelay-1.6.6-win-x64.zip` | 解压到一个固定的本地文件夹，双击其中的 `AgentRelay.exe`。请保留同目录的 DLL、资源和子文件夹。 |
+| `AgentRelay-Setup-1.6.7-x64.exe` | 双击安装到当前用户。通过桌面或开始菜单的 AgentRelay 快捷方式打开。 |
+| `AgentRelay-1.6.7-win-x64.zip` | 解压到一个固定的本地文件夹，双击其中的 `AgentRelay.exe`。请保留同目录的 DLL、资源和子文件夹。 |
 
 两个包都自带运行环境。本版未使用代码签名证书。请在文件所在目录运行下方 PowerShell 命令，将对应文件的哈希与同一版本的 `SHA256SUMS.txt` 逐字核对。若不一致，请勿运行。公开版本以 Releases 为准。
 
 ```powershell
-Get-FileHash -Algorithm SHA256 -Path .\AgentRelay*1.6.6*x64.*
+Get-FileHash -Algorithm SHA256 -Path .\AgentRelay*1.6.7*x64.*
 ```
 
 首次启动时左下角显示本机服务状态。默认地址为 `127.0.0.1:8790`。桌面版自行启动 Hub，无需再运行命令行脚本。右上角「网页看板」可以在默认浏览器中打开同一工作区。
@@ -149,7 +149,7 @@ Get-FileHash -Algorithm SHA256 -Path .\AgentRelay*1.6.6*x64.*
 
 ## 只复测桌面逻辑
 
-在干净的 v1.6.6 源码根目录运行下列命令。服务端和桌面端使用不同的锁文件。只装根目录依赖可以运行命令行演示，运行桌面测试前还要执行带有 `--prefix desktop` 的安装命令。
+在干净的 v1.6.7 源码根目录运行下列命令。服务端和桌面端使用不同的锁文件。只装根目录依赖可以运行命令行演示，运行桌面测试前还要执行带有 `--prefix desktop` 的安装命令。
 
 ```powershell
 npm ci --ignore-scripts --no-audit --no-fund
@@ -159,7 +159,7 @@ npm ci --prefix desktop --omit=dev --ignore-scripts --no-audit --no-fund
 node --test --test-concurrency=1 "test/*.test.cjs"
 ```
 
-服务端预期 17 项通过，桌面端预期 360 项通过。上方按文件顺序检查，避免一次启动过多测试进程。下文开发与打包步骤使用的 `npm run test:desktop` 默认并行，内存不足时可改用上方的顺序命令。测试不会启动日常桌面窗口或请求真实模型。[单独重跑本版用例](release-1.6.6.md)和[保留演示记录](../README.md)分别有独立步骤。
+服务端预期 17 项通过，桌面端预期 367 项通过。上方按文件顺序检查，避免一次启动过多测试进程。下文开发与打包步骤使用的 `npm run test:desktop` 默认并行，内存不足时可改用上方的顺序命令。测试不会启动日常桌面窗口或请求真实模型。[单独重跑本版用例](release-1.6.7.md)和[保留演示记录](../README.md)分别有独立步骤。
 
 ## 从源码开发与构建
 

@@ -2,9 +2,11 @@
 
 **在一台电脑上，让不同的 AI 工具交接任务。** 通过本地 MCP 接入千问办公、Codex、OpenCode 和 DeepSeek Harness，用 Windows 桌面应用或网页看板查看分工、跟踪文件冲突、回放交付与验收过程。
 
-**Windows x64 · v1.6.6**　[下载与校验值](https://github.com/panmianbao/agentrelay/releases/tag/v1.6.6) · [本版说明](docs/release-1.6.6.md) · [桌面版指南](docs/desktop.md) · [参赛时的源码](https://github.com/panmianbao/agentrelay/tree/05292025cf924bd518cef4a8ae3e16d6e24240e4)
+**Windows x64 · v1.6.7**　[下载与校验值](https://github.com/panmianbao/agentrelay/releases/tag/v1.6.7) · [本版说明](docs/release-1.6.7.md) · [桌面版指南](docs/desktop.md) · [参赛时的源码](https://github.com/panmianbao/agentrelay/tree/05292025cf924bd518cef4a8ae3e16d6e24240e4)
 
 安装后打开 **AgentRelay → 首页 → 免登录体验一次**。免安装版请先完整解压，再运行文件夹里的 `AgentRelay.exe`。两种版本都自带运行环境，内置演示无需 AI 账号。真实协作使用各客户端自己的账号和权限。安装包未签名，请核对校验值。
+
+**v1.6.7 人数、席位、费用和源码交接更可靠。** 改要求时不会再把“某个小组的人数”当成全场人数，也不再把“含 3 席预留共 26 席”读成 3 席。费用逐项核对数量、单价与金额，总额相同也不能抵消错账。后项会收到原始要求、自身范围内的变更和补充回答；Node.js 24 不再被列成交付文件，普通脚本有新语法和本地引用检查。[本版修复与复现步骤](docs/release-1.6.7.md)
 
 **v1.6.6 按改完的要求逐份核对。** 例如，小鹿组从 3 人减为 1 人，印刷费上限从 300 元降到 200 元，同时删除汇报 PPT。核对时会重新合计人数，分别检查分项与总额，并检查取消的文件是否还在。通知要 Word 和网页两份时，两种格式都会列入清单。[六类修复与复现步骤](docs/release-1.6.6.md)
 
@@ -101,7 +103,7 @@ npm run demo
 
 若要保留记录并自己操作网页看板，再按下文分终端运行。文件占用只提醒，工具仍能改动文件。服务限本机使用，切勿转发到公网。
 
-**版本对照**　本文命令和测试数对应解压后的 v1.6.6 公开源码。早期参赛网页的 9 项测试对应 [0529202](https://github.com/panmianbao/agentrelay/tree/05292025cf924bd518cef4a8ae3e16d6e24240e4)。GitHub 默认分支和历史下载页有各自的版本，复测前可在源码根目录运行 `node -p "require('./package.json').version"`。
+**版本对照**　本文命令和测试数对应解压后的 v1.6.7 公开源码。早期参赛网页的 9 项测试对应 [0529202](https://github.com/panmianbao/agentrelay/tree/05292025cf924bd518cef4a8ae3e16d6e24240e4)。GitHub 默认分支和历史下载页有各自的版本，复测前可在源码根目录运行 `node -p "require('./package.json').version"`。
 
 ### 环境要求
 
@@ -115,7 +117,7 @@ npm run demo
 ### 第 1 步：安装（约 1 分钟）
 
 ```bash
-# 请先进入解压后的 v1.6.6 源码根目录
+# 请先进入解压后的 v1.6.7 源码根目录
 node --version
 npm ci --ignore-scripts --no-audit --no-fund
 ```
@@ -131,10 +133,10 @@ npm test
 # 桌面测试还需安装这个目录的运行依赖，仍在根目录运行
 npm ci --prefix desktop --omit=dev --ignore-scripts --no-audit --no-fund
 node --test --test-concurrency=1 "test/*.test.cjs"
-# 桌面端应有 360 项通过
+# 桌面端应有 367 项通过
 ```
 
-为降低内存占用，这里逐个运行全部 22 个桌面测试文件。内存充足时，也可以用 `npm run test:desktop` 并行跑同一批测试。如果看到 `heap out of memory` 或 `VirtualAlloc failed`，请用上面的顺序命令完整复测，核对通过数和跳过数。
+为降低内存占用，这里逐个运行全部 23 个桌面测试文件。内存充足时，也可以用 `npm run test:desktop` 并行跑同一批测试。如果看到 `heap out of memory` 或 `VirtualAlloc failed`，请用上面的顺序命令完整复测，核对通过数和跳过数。
 
 只复现命令行演示时可以跳过桌面测试。这个精简安装不含 Electron 开发工具，若要打开开发窗口或打包，请按[桌面版指南](docs/desktop.md#从源码开发与构建)完整安装。
 
@@ -145,7 +147,7 @@ node --test --test-concurrency=1 "test/*.test.cjs"
 ```powershell
 $env:RELAY_PORT = "18790"
 $env:RELAY_URL = "http://127.0.0.1:$env:RELAY_PORT"
-$env:RELAY_DATA_DIR = Join-Path $env:TEMP "AgentRelay-demo-166"
+$env:RELAY_DATA_DIR = Join-Path $env:TEMP "AgentRelay-demo-167"
 $env:RELAY_TOKEN = $null
 ```
 
