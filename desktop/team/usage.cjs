@@ -56,7 +56,11 @@ function checkBudget(job,channels){
   const why=(short?'本项目至少还需 '+needed+' 轮，剩余 '+left+' 轮，差 '+short+' 轮。':'')+shortages.map(r=>providers[r.driver].name+' 至少还需 '+r.needed+' 轮，授权剩 '+r.left+' 轮，差 '+r.short+' 轮。').join(' ');
   job.budgetHold=true;
   job.budgetStops=(job.budgetStops||0)+1;
-  throw Object.assign(Error('budget'),{pause:why+'已暂停，没有自动追加授权。'});
+  const errors=job.checks?.errors||[];
+  const gaps=errors.filter(s=>/缺少指定文件|缺少.*（\.|只收到/.test(s));
+  const reason=gaps.length?gaps.map(x=>x.replace('可编辑 PowerPoint 演示文稿（.pptx）',' PPT').replace('网页（.html）',' HTML')).join('、'):errors.find(x=>x!=='没有可交付的文件');
+  const issue=reason&&job.product&&!job.checks.ok?'上次交付待修正，'+reason.slice(0,230)+'。':'';
+  throw Object.assign(Error('budget'),{pause:issue+why+'已暂停，没有自动追加授权。'});
 }
 // Compact adjacent units only when the *same* selected tool already has all
 // the inputs. Keep each original brief and check. Never truncate to fit.

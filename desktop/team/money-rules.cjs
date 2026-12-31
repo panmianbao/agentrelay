@@ -88,7 +88,7 @@ function rules(job){
   // Replay only the immutable user inputs. No previous calculated balance is fed back.
   const personal=new Set();
   for(const {text,source} of entries(job)){
-    const clauses=normal(String(text||'').replace(/[\r\n]+/g,'。')).split(/[，,；;。！？!?\n]/);
+    const clauses=normal(String(text||'').replace(/((?:[一二三四五六七八九十两\d]+个?人|全家|全队|全程|大家)\s*(?:总共|共计|合计|一共|总计))(?=\s*\d+(?:\.\d+)?(?:万|千)?元)/g,'$1总预算').replace(/[\r\n]+/g,'。')).split(/[，,；;。！？!?\n]/);
     for(let n=0;n<clauses.length;n++){
       const clause=clauses[n];let last=0;
       for(const match of clause.matchAll(patterns)){

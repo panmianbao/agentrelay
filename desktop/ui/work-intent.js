@@ -45,13 +45,13 @@ const WorkIntent=(()=>{
     }
     return ambiguous||!assigned.worker&&!assigned.reviewer&&!assigned.leader?null:assigned;
   }
-  function advise(text){
+  function advise(text,chosen){
     const raw=String(text||'').trim(),s=prompt(raw);
     const edit=/润色|翻译|译成|翻成|改写|改得|改成|更礼貌|更客气|校对这句|精简|缩写/.test(s);
     const sentence=edit?s.split(/[：:]/)[0]:s;
     const multi=named(sentence).length>1||!!roles(sentence)||/多人协作|多人分工|分别(?:起草|核算)|独立(?:检查|复核|验收)|交叉(?:验证|复核)|自动分工/.test(sentence);
     const intent=typeof module!=='undefined'?require('./requests.js'):DeliveryIntent;
-    const files=intent.items(intent.outputs(edit?sentence:raw)).reduce((n,v)=>n+v.quantity,0);
+    const files=(chosen||intent.items(intent.outputs(edit?sentence:raw))).reduce((n,v)=>n+v.quantity,0);
     const complex=/(?:复核|核算|汇总|算出|对账|分组|统计|复算|检查|验收|计算|审核|规划|策划|列出明细|排期|核对|制作|编制)(?![的了])|(?:生成|整理|做|出|写|拟|给出|列)(?:一份|一张|个|.{0,50}并)?(?:方案|计划书|报表|表格|明细|预算表|清单|网页|日程)|先.{1,50}再|并(?:做|写|提供|生成|核对|提交|安排)/;
     const short=/通知|提醒|短句|简短|短信|邮件|文案|摘要|诗|取名|起名|标题|口号|祝福|改一句|改下|改一下|一句|建议|小贴士|压缩|校对|拟个|简写|美化|请假条|一段话/;
     const answer=(mode,why)=>({mode,why});

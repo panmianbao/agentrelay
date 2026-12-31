@@ -5,6 +5,8 @@ const modes=['','joint','alternative','summary'];
 const cells=['name','columns','numbers','sameAs'];
 function fields(input={}){
   const out={};
+  const extra=require('../ui/requests.js').additions(input.formats);
+  if(extra.length)out.formats=extra;
   const mode=input.tableMode??'';
   if(!modes.includes(mode))throw Error('请选择多份预算表之间的关系。');
   if(mode)out.tableMode=mode;

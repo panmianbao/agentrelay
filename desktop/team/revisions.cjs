@@ -13,7 +13,7 @@ function refreshTitle(j){
   const old=list.facts([j.brief]).people;
   const count=list.facts(parts).people;
   if(!count||!old||old===count)return;
-  const title=j.plan.title.replace(/(?<![每各组间限第\d一二两三四五六七八九十])([单双一二两三四五六七八九十\d]{1,5})\s*(个?人)(?=(?:的|同|出|结伴|度假|旅行|旅游|自驾|自由|游|行|攻略|[一二三四五六七八九十\d]+[天日]|[·｜，、\s]|$))/gu,
+  const title=j.plan.title.replace(/(?<![每各组间限第\d一二两三四五六七八九十])([单双一二两三四五六七八九十\d]{1,5})\s*(个?人)(?=(?:的|同|出|结伴|度假|旅行|旅游|自驾|自由|游|行|攻略|美食|拍照|摄影|城市|上海|北京|打卡|高铁|往返|亲子|周末|路线|团建|漫游|定制|计划|[一二三四五六七八九十\d]+[天日]|[·｜，、\s]|$))/gu,
     (v,n,unit)=>{
       const before=n==='双'?2:n==='单'?1:list.number(n);
       if(before!==old)return v;

@@ -46,3 +46,34 @@
   .team-create .crew-actions .start-choices .btn {padding-inline:12px}
   .connect-choices .link-list>div span {flex:1 1 180px}
 }
+
+/* Use the same lightweight controls in the home composer and a new project. */
+.first-example {display:flex;gap:10px 16px;align-items:center;flex-wrap:wrap;background:#edf8f5;color:#25564e;padding:10px 14px;border-radius:11px}
+.first-example>span {font-size:13px;line-height:1.52;flex:1 1 250px}
+.first-example small {display:block;color:#446b66;font-size:12px}
+.first-example .btn.try-offline {background:var(--accent);color:white;border:none;padding:9px 16px;font-weight:600;border-radius:9px}
+.first-example .btn.try-offline:hover:not(:disabled) {background:var(--hover)}
+.choose-files {display:flex;gap:6px;align-items:center;flex-wrap:wrap;line-height:1.4}
+.choose-files b {font-size:13px;margin-right:4px}
+.team-create .choose-files label {display:flex;align-items:center;gap:6px;flex:none;border:1px solid #dae3ea;background:#fff;color:#354c64;border-radius:8px;padding:6px 9px;cursor:pointer;line-height:1.35;font-size:13px;font-weight:500}
+.choose-files label:has(:checked){background:#eaf8f4;border-color:#9dcfc4;color:#116358}
+.choose-files label.fixed {border-style:dashed;cursor:default}
+.choose-files label:focus-within {outline:2px solid #268d81;outline-offset:2px}
+.team-create .choose-files input[type=checkbox] {flex:none;accent-color:var(--accent);width:15px;height:15px;margin:0;padding:0}
+.choose-files small {color:var(--soft);margin-left:auto;font-size:13px}
+.formats-hint {margin-top:3px;color:var(--soft);font-size:12px}
+.turns-before .review-choice {display:block;font-size:13px;line-height:1.5;margin:0 0 4px;color:#1f5f57;overflow-wrap:anywhere}
+.crew-card .crew-charge {display:block;color:#40635f;font-size:12px}
+.team-result .result-todo {margin:12px 0;display:grid;gap:5px;border-radius:10px;padding:12px 14px;background:#eff8f6;border:1px solid #cde6df;color:#254e4b;font-size:14px;overflow-wrap:anywhere}
+.team-result .result-todo.warn {background:#fffaec;border-color:#eddeba;color:#714816}
+.result-todo small {font-size:13px;color:inherit}
+.result-todo .todo-change {padding:7px 0;border-top:1px solid #e9dbbe;display:grid;gap:5px;justify-items:start}
+.result-todo .btn.link {white-space:normal;overflow-wrap:anywhere;text-align:left;line-height:1.45;padding:3px 4px;max-width:100%;text-decoration:underline;text-underline-offset:3px}
+.todo-next {display:flex;gap:4px 14px;align-items:center;flex-wrap:wrap}
+.todo-next>span {flex:1 1 220px}
+@media(max-width:1100px) {
+  .team-create .choose-files label {padding:5px 7px}
+  .choose-files b {font-size:12px}
+  .first-example {padding:8px 10px}
+  .composer .brief-frame #team-brief {min-height:76px}
+}

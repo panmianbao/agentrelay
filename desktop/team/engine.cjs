@@ -140,7 +140,7 @@ class Team extends EventEmitter{
     if(root.status!=='verified'||root.team?.id!==job.id||root.team.slot!==0||root.created_at!==job.root.created||
       root.result?.summary!==job.product.summary||ctx!==this.ctx)throw Error('请先核对项目总记录。');
     // Earlier verified projects retain their original criteria when saving a copy.
-    if(job.criteria && !checkProduct(job,job.product,{legacy:!job.checks?.revision||job.checks.revision<4,saved:job.checks?.revision<7}).ok)throw Error('内容已发生变化，请先核对项目记录。');
+    if(job.criteria && !checkProduct(job,job.product,{legacy:!job.checks?.revision||job.checks.revision<4,saved:job.checks?.revision<8}).ok)throw Error('内容已发生变化，请先核对项目记录。');
     const updated=job.updated;
     const check=()=>{if(this.ctx!==ctx||job.updated!==updated||ctx.jobs.get(job.id)!==job)throw Error(messages.changed);};
     await require('./office.cjs').prepare(job,check,()=>{},this.renderPdf);
@@ -209,7 +209,7 @@ class Team extends EventEmitter{
       if(direct){this.begin(ctx,j,{},false,true);await this.active.promise;}
       return {id:j.id};
     }
-    if(action==='checkFiles')return this.inspect(existing);
+    if(action==='checkFiles')return require('./preview.cjs').changeSummary(this,existing,this.inspect(existing));
     if(action==='saveCopy')return this.saveCopy(ctx,existing);
     if(action==='pause'){
       if(!existing||existing!==this.active?.job)throw Error('这个项目已经停下来了。');

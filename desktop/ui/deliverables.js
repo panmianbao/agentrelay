@@ -6,7 +6,7 @@ const Deliverables=(()=>{
     markdown:'md',html:'html',json:'json',csv:'csv',tsv:'tsv',网页:'html'};
   const unsupported={ppt:'legacySlides',pptm:'legacySlides',doc:'word',docm:'word',xls:'excel',xlsm:'excel'};
   const suffix=/\.(doc[xm]?|xls[xm]?|ppt[xm]?|pdf|md|txt|tsv|csv|json|html|css|js|cjs|mjs|jsx|ts|tsx|py|java|go|rs|sql|xml|vue|yaml|yml|toml|c|cpp|h|cs)(?![a-z0-9_])/ig;
-  const terms=/(?<![a-z0-9_.])(?:word|excel|docx|xlsx|pptx?|powerpoint|pdf|html|json|csv|tsv|markdown)\b|演示文稿|幻灯片|演示稿|文档|(?:预算(?:费用)?|费用|开支|报价|成本|报销|价格|支出|经费|收支|支出费用)(?:明细|清单|汇总)?表(?:格)?|明细表(?:格)?|行程表|工作簿|电子表格|表格|网页/ig;
+  const terms=/(?<![a-z0-9_.])(?:word|excel|docx|xlsx|pptx?|powerpoint|pdf|html|json|csv|tsv|markdown)\b|演示文稿|幻灯片|演示稿|文档|(?:预算(?:费用)?|费用|开支|报价|成本|报销|价格|支出|经费|收支|支出费用)(?:明细|清单|汇总)?表(?:格)?|明细表(?:格)?|行程表|工作簿|电子表格|表格|(?<=调价格的|改价格的|调价的|改价的)表|网页/ig;
   const quantity=/(?:^|[^\d])([1-9]|1[0-2]|十一|十二|[一二两三四五六七八九十])\s*(?:[份张篇套]|个(?!人|孩子|房间|朋友|同事)|本(?!书店))/g;
   const input=/输入|上传|我有|用过|已发|收到|原文件|附件|提取|读入|读取|查看|参考|原有|现有|已有|分析|根据|基于|按照|导入|来自|所附|我(?:已|刚)?(?:发|提供[的了]|给你)|提供的|给出的|给你的|示例|例子|举例|例如|比如|模板中|总结|解读|比较|核对|检查|审阅|打开|解析|阅读|查阅|从(?![^，。；]{0,14}(?:出发|旅游|旅行|去往|到达|飞往|前往))|把|将|使用|兼容|讲解|介绍|研究|学习|教我|告诉我|解释|如何|怎么|支持/g;
   const instruction=/交付(?:文件|物)?|提供(?![的了])|随附|附上|附(?!件)|给我|给出|另附|另存(?:为)?|写(?:成|为)?|保存(?:为|到)?|修改为|改成|改为|替换为|换成|导出(?:为)?|生成|整理成|整理为|转(?:换)?[成为]|输出|提交|需要|制作|发我|打印|想要|我要|只要|只需|要一|做(?:成)?|文件名|必交(?:文件)?|指定文件|创建|命名(?:为)?|叫做|更名为/g;
@@ -88,12 +88,19 @@ const Deliverables=(()=>{
     if(/^(?:(?:文档|模板|文件|表格|报告|稿|表|课件)?\s*(?:里|中|内|是我给|(?:只|都|仅)?是(?:例子|示例|输入|附件|参考)|仅供参考|作为(?:原始)?(?:输入|资料|来源|参考|模板)|是(?:原始|来源|输入)|仅(?:供|作)|已上传|为参考|用作参考|为例|为模板|用来|提取|转(?:换)?[成为]|另存为|导出为|改成|改为|替换为|换成|整理成|整理为)|(?:可以?|能|兼容|支持|也能)\s*(?:直接)?(?:打开|读取?|导入|查看|编辑)(?:的|格式)|教程|操作方法|使用方法|公式|函数|技巧|怎么|如何)/.test(suffix))return 'input';
     if(t.mode==='format'&&/(?:可以?|能|兼容|支持)\s*(?:直接|离线)?(?:打开|读取?|导入|查看|编辑)(?:的|格式)?\s*$/.test(before))return 'output';
     if(t.mode==='format'&&/(?:用|以)\s*(?:Microsoft\s*)?$/i.test(before)&&/^(?:制作|做|输出|生成|撰写|写|给出|给我|提交)/.test(suffix))return 'output';
+    // “方案用 Word” assigns a format to a deliverable. A tool name,
+    // an input file, a negation and a tutorial must not create one.
+    const assigned=/(?:方案|计划|攻略|行程|通知|策划|公文|总结|简报|汇报|答辩|路演|报告|介绍材料|幻灯|展示|投屏|讲解材料|预算|经费|费用|明细|报价|开支|成本|数据表|清单|账单|报表|名单|统计|正文|说明书|成果|成品|交付物|游戏|页面|网站|代码|文件|材料|文稿|格式|原稿)\s*(?:请|都|就|要|分别|仍|改|可|需)?(?:使?用|采用|以|选)\s*(?:的\s*)?(?:Microsoft\s*)?$/i.test(before);
+    if(t.mode==='format'&&!known&&(!source||force||/使用$/.test(before.trim())&&!last(before.trim().slice(0,-2),input))&&
+       (assigned&&!/^(?:的)?(?:内容|数据|原稿|作为参考|作参考|参考|模板中|还是|吗|么|行吗|可以吗)/.test(suffix)||
+        t.ext==='html'&&/^(?:格式)?(?:的)?(?:单文件|单页|一个文件)(?:版|形式|交付|提交|给我|输出|就行|即可|$)/.test(suffix)))return 'output';
     if((source&&!force)||(!force&&known))return 'input';
     if(/(?:如何|怎么|教我|讲解|介绍|研究|学习|示例|比如|例如|告诉我|解释)[^，。；]{0,42}$/.test(before)&&!/(?:再|另外|之后|然后|并)给我/.test(before))return 'input';
     if(/(?:填写|读一下|用|参考|分析|检查|来自|能否|是否支持|解读|使用|比较|总结|按照)\s*(?:这[份个张]|一个|一份|我的)?\s*$/.test(before)&&!force&&
       !(/(?:用|以)\s*(?:Microsoft\s*)?$/i.test(before)&&/^(?:制作|做|输出|生成|撰写|写|给出|给我|提交)/.test(suffix)))return 'input';
     if(!force&&(inherited==='input'||inherited==='exclude'))return inherited;
     if(t.mode==='suffix')return 'output';
+    if(t.mode==='plain'&&t.ext==='xlsx'&&/(?:改价|调价|调价格|修改价格|改单价)(?:格)?的?\s*$/.test(before)&&!/(?:文中|文内|正文|放在)/.test(before))return 'output';
     if(t.mode==='format'){
       if(t.ext==='html'&&/网页(?:设计|文案|方案|说明)/.test(after))return 'skip';
       return force||inherited==='output'||!before.trim()||!suffix||
@@ -111,6 +118,7 @@ const Deliverables=(()=>{
     const editable=/(?:可|能|方便|支持|可以|允许|便于|随时|自行|手动).{0,9}(?:改价|改(?:单)?价|调价|编辑|修改|调整|改动|更改|填写|改金额)|自动(?:算|计算|合计)|带公式|可调整/.test(before+suffix.slice(0,12));
     const standalone=/(?:单独|另做|另给|另交|另附|另外|独立|电子|新建|导出|下载|保存|交付)/.test(before);
     if(/^(?:在正文|放到|直接写|直接列|展示|显示|形式|呈现|列出|列明|表示|就放|放进|即可在)/.test(suffix))return 'skip';
+    if(!before.trim()&&/^(?:和|与|及|、|加).{1,24}(?:都要|各一|都给我)/.test(suffix))return 'output';
     if(t.term==='行程表'&&!editable&&!standalone)return 'skip';
     if(t.term==='表格'&&!editable&&!standalone&&!(force&&last(before,quantity)))return 'skip';
     return editable||standalone||force||inherited==='output'||last(before,quantity)||t.term==='电子表格'||t.term==='工作簿'?'output':'skip';
@@ -179,6 +187,15 @@ const Deliverables=(()=>{
           entries.pop();t.count=Math.max(t.count,alias.count);
         }
         t.separate=!!(follows||/另[给做交附外]|再(?:给|做|写|附)|还有|[、+＋]/.test(before)||last(before,quantity)&&separator);
+        // Restating a list in a later clause does not create extra copies.
+        // Preserve additions, distinct filenames and explicitly counted versions.
+        const prior=entries.findLast(e=>(e.kind||e.ext)===key);
+        if(prior&&t.separate&&!t.name){
+          const between=text.slice(prior.end,t.start);
+          const again=/(?:再|另|额外|追加|增加|补|多)(?:一|给|写|做|交|附|出|加|生成|要|提供|制作|留|来)|还有|第二份|不同版本/.test(before);
+          const distinct=last(before,quantity)&&!/(?:各|每)\s*[一1]份/.test(before);
+          if(!again&&!distinct&&(sentence.test(between)||entries.at(-1)!==prior&&/^(?:\s|和|、|及|与|[+＋]|以及)*$/.test(before)))t.separate=false;
+        }
         entries.push(t);
       }
       previous=t;

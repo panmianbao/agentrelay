@@ -97,7 +97,8 @@ function contract(job,{allowUnsupported=false}={}){
   for(const term of require('./carry.cjs').chosen(job))update(term);
   // The editor shows the whole approved request. Apply its opt-outs after
   // carried terms and before any later, explicitly recorded user changes.
-  if(job.ignoredFiles?.length)({names,types,counts}=DeliveryIntent.adjusted({names,types,counts},job.ignoredFiles));
+  if(job.ignoredFiles?.length||job.requirements?.formats)
+    ({names,types,counts}=DeliveryIntent.selected({names,types,counts},job.ignoredFiles,job.requirements?.formats));
   for(const change of job.changes||[])update(change);
   if(conflicts.length)throw Object.assign(Error('format'),{pause:'更改要求中包含暂不支持的 '+unique(conflicts.map(c=>c.label)).join('、')+'。请明确改用 .docx、.xlsx 或 .pptx 等支持的格式。'});
   const extra=require('./file-rules.cjs').contract(job,explicit,names,types,columns);
@@ -146,16 +147,30 @@ function checkProduct(job,product=job.product,{legacy=false,saved=false}={}){
     const label=formats[type]||type.toUpperCase()+' 文件';
     check(label+(n>1?' × '+n:''),found>=n,n>1?'需要 '+n+' 份'+label+'，只收到 '+found+' 份':'缺少'+label+'（.'+type+'）');
   }
+  const request=legacy||saved?'':require('./money-rules.cjs').entries(job).map(x=>x.text).join('\n').normalize('NFKC').replace(/[ \t]/g,'');
+  const single=/(?:HTML|网页|游戏|\.html).{0,9}单文件|单文件.{0,20}(?:HTML|网页|游戏|\.html)|(?:只交|只给|只要)(?:一|1)(?:个|份).{0,32}\.html/i.test(request)&&
+    !/(?:不要|不用|无需|取消|不必|不是|不要求).{0,6}单文件|改为多文件/.test(request)&&(spec.types.includes('html')||spec.names.some(n=>/\.html$/i.test(n)));
+  if(single)check('HTML 单文件交付',files.filter(f=>/\.html?$/i.test(f.name)).length===1&&!files.some(f=>/\.(?:css|[mc]?js)$/i.test(f.name)&&!spec.names.includes(f.name)),
+    '需要单个 HTML 文件，脚本和样式请写入同一文件，不能另附依赖');
+  const pageTarget=DeliveryIntent.pageTarget(request);
   for(const {name,text} of files){
     const ext=name.split('.').at(-1).toLowerCase();
     let body=text;
     if(ext==='pptx'){
       const pages=require('./powerpoint.cjs').layout(text);
+      if(pageTarget&&files.filter(f=>/\.pptx$/i.test(f.name)).length===1){
+        if(pageTarget.exact)check(name+' 严格页数 '+pageTarget.pages,pages.length===pageTarget.pages,
+          name+' 要求严格 '+pageTarget.pages+' 页，排版后实际 '+pages.length+' 页（含封面）。请调整页数后再交付');
+        else if(pages.length!==pageTarget.pages)notes.push(name+' 目标 '+pageTarget.pages+' 页，实际排版 '+pages.length+' 页（含封面），请确认页数。');
+      }
       check(name+' 的可编辑逐页内容（'+pages.length+' 页）',pages.length>=2,name+' 缺少演示文稿正文');
     }
     if(ext==='html'){
       body=visible(text);
       check(name+' 的页面正文',body.length>0||/<(?:canvas|svg|img|video)\b/i.test(text),name+' 缺少可见正文或完整 body');
+      if(single)check(name+' 资源内嵌',
+        !/<(?:script|img|iframe|link|video|audio|source|embed|object)\b[^>]*\b(?:src|href|srcset|poster|data)\s*=\s*["']?\s*(?!["'\s]|data:|blob:|#)[^"'\s>]+|(?:url\s*\(|@import\s+|fetch\s*\()\s*["'](?!data:|blob:|#)[^"'\s)]+/i.test(text),
+        name+' 含外部资源或依赖同目录文件，单文件无法独立使用，请把脚本、样式和素材嵌入 HTML');
       if(spec.offline)check(name+' 未引用网上资源',
         !/<(?:script|img|iframe|link|video|audio|source|embed|object)\b[^>]*\b(?:src|href|srcset|poster|data)\s*=\s*["']?\s*(?:https?:)?\/\/|(?:url\s*\(|@import\s+|fetch\s*\()\s*["']?\s*(?:https?:)?\/\//i.test(text),
         name+' 含外部资源地址，离线时可能无法加载');
@@ -231,7 +246,7 @@ function checkProduct(job,product=job.product,{legacy=false,saved=false}={}){
     check(title,present&&!bad,bad?bad.name+' 写了 '+bad.v+'，应为 '+title:'请在交付文件中明确写出 '+title);
   }
   const errors=items.filter(x=>!x.ok).map(x=>x.detail);
-  return {revision:7,...(finance?{finance}:{}),notes,items:items.map(x=>x.ok?{label:x.label,ok:true}:x),errors,ok:!errors.length,
+  return {revision:8,...(finance?{finance}:{}),notes,items:items.map(x=>x.ok?{label:x.label,ok:true}:x),errors,ok:!errors.length,
     files:files.map(({name,sha256,text})=>({name,sha256,characters:text.length}))};
 }
 module.exports={contract,checkProduct,table,equation,explicit};

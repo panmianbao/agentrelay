@@ -154,6 +154,8 @@ function inspect(team,ctx,job,fields){
   try{state=inspectExport(ctx.dest.resolve(source,team.output),source).files[fields.index].status;}catch{}
 
   const latest=team.inspect(job);
+  // Keep cross-file links accurate while navigating a user-requested comparison.
+  if(fields.refreshBudget===true)changeSummary(team,job,latest);
   const status={ok:latest.ok,files:latest.files,at:new Date().toISOString()};
   const out={mode,status,copies:copies.map(c=>c.at),copy:history?fields.copy:-1,index:fields.index,name:f.name,state,number:job.edition?.number||1,versions:older.map(o=>o.name),
     previous:older.indexOf(previous),prior:parent?.edition?.number||1,reason:job.edition?.reason||job.changes?.at(-1)?.text||'',
@@ -180,6 +182,24 @@ function inspect(team,ctx,job,fields){
   }
   return {...out,data,diff:compare(job,f,data,mode)};
 }
+// Limit this to a user-initiated local file check. No recalculation or
+// inspection of edited documents runs in a background refresh.
+function changeSummary(team,job,status){
+  if(status.ok||job.stage!=='done')return status;
+  for(const f of status.files){
+    if(f.status!=='changed'||!(/\.xlsx$/i.test(f.name)))continue;
+    try{
+      const file=job.product.files.find(v=>v.name===f.name);
+      const result=compare(job,file,content(file,diskBytes(team,job,file)),'disk').impact;
+      if(!result)continue;
+      const {totalLine,warning,why,cells,totalCell}=result;
+      f.budget={totalLine,warning,why,cells,totalCell,documents:(result.documents||[]).map(d=>({
+        name:d.name,pages:d.pages,lines:d.hits.map(h=>h.line)
+      }))};
+    }catch{/* Keep the authoritative file state even when a comparison fails. */}
+  }
+  return status;
+}
 function saveCalculation(team,fields,parent){
   const ctx=team.require(),job=ctx.jobs.get(fields?.id);
   if(!job||fields.mode!=='disk'||!fields.digest)fail();
@@ -187,4 +207,4 @@ function saveCalculation(team,fields,parent){
   if(fresh.state!=='changed'||!fresh.diff?.impact?.source)fail();
   return impact.save(fresh.name,fresh.diff.impact,fields.digest,parent);
 }
-module.exports={safeFolder,officePath,inspect,content,saveCalculation};
+module.exports={safeFolder,officePath,inspect,content,changeSummary,saveCalculation};

@@ -1,7 +1,7 @@
 'use strict';
 // The renderer never receives a local path or an unrestricted file reader.
 // A short-lived handle from the system picker identifies a frozen version.
-function createDailyBoard({modal,toast,problem,choice,pick,source,show,render,sync,remember,refresh,edit,epoch,forget}){
+function createDailyBoard({modal,toast,problem,choice,pick,source,show,render,sync,remember,refresh,edit,epoch,forget,selectedFiles}){
   const name=TeamGuide.name;
   const request=(op,args)=>window.relay.team(op,args);
   const btn=(key,title,ico='',cl='link',value='',disabled=false)=>button('team-day-'+key,title,ico,cl,value,disabled);
@@ -62,7 +62,7 @@ function createDailyBoard({modal,toast,problem,choice,pick,source,show,render,sy
   function hint(input){
     if(data.assignment)return '已按你确认的分工安排，断线会停下。';
     if(data.modeManual)return data.mode==='direct'?'已选直接做 · 一位 AI 出成品':'已选协作 · 分工后再检查';
-    const advice=WorkIntent.advise(input);
+    const advice=WorkIntent.advise(input,selectedFiles?.(input,data));
     if(advice.mode!==data.mode)return '当前设置已保留。'+advice.why;
     return advice.why;
   }
@@ -70,7 +70,7 @@ function createDailyBoard({modal,toast,problem,choice,pick,source,show,render,sy
     const text=el.value;
     const before=data.mode;
     if(!data.modeManual&&!choice()?.pendingReviewer&&!data.strictTeam&&!data.draftId&&!data.edition&&!ai.custom(data.tuning)){
-      data.mode=WorkIntent.advise(text).mode;
+      data.mode=WorkIntent.advise(text,selectedFiles?.(text,data)).mode;
       if(before!==data.mode){
         approvedPro='';
         for(const b of document.querySelectorAll('[data-act="team-day-mode"]'))b.setAttribute('aria-pressed',String(b.dataset.value===data.mode));
@@ -90,7 +90,7 @@ function createDailyBoard({modal,toast,problem,choice,pick,source,show,render,sy
       ai.buttonFor(data.tuning)+button('team-template-list','任务模板','note','link')+btn('rules','AI 使用限制')+'</div>';
   }
   function helpers(){
-    return '<div class="brief-helper"><div class="buttons">'+button('team-template-list','任务模板','note','link')+button('team-example','填入示例','','link')+
+    return '<div class="brief-helper"><div class="buttons">'+button('team-template-list','任务模板','note','link')+button('team-example','填入示例 · 只填文字','','link')+
       btn('pick','选文件','files')+btn('pins','引用约定','pin')+'</div>'+
       '<small class="file-types">Excel (.xlsx)、CSV、TXT、MD，限 1 MB。请勿填写密钥</small>'+button('team-draft',data.draftId?'更新草稿':'存草稿','archive','link')+'</div>';
   }
@@ -440,9 +440,13 @@ function createDailyBoard({modal,toast,problem,choice,pick,source,show,render,sy
   function typed(el){
     if(['fee-new','harness-new'].includes(el.id))showFeeImpact();
     if(el.id.startsWith('ai-'))return ai.typed(el);
-    if(el.id==='team-brief'||el.id==='team-names')delete data.ignoredFiles;
+    if((el.id==='team-brief'||el.id==='team-names')&&data.ignoredFiles?.length){
+      const words=carryText($('team-brief')?.value||'');
+      const keys=DeliveryIntent.inferred(words,$('team-names')?.value||'',data.items.map(f=>f.name)).map(f=>f.key);
+      data.ignoredFiles=data.ignoredFiles.filter(k=>keys.includes(k));
+    }
     if(el.id==='team-brief'&&!el.value.trim())delete data.substitutions;
-    if(el.id==='team-brief')return recommend(el);
+    if(el.id==='team-brief'||el.id==='team-names')return recommend($('team-brief'));
     if(el.id==='edition-note'&&data.edition)data.edition.reason=el.value;
     if(el.id==='project-limit')change(el);
     if(['cut-first','cut-last'].includes(el.id))updateCut();
@@ -660,5 +664,5 @@ function createDailyBoard({modal,toast,problem,choice,pick,source,show,render,sy
       data.harnessFen=j.harnessFen??null; // A new copy starts on automatic, with no paid model preselected.
       data[data.mode==='direct'?'directLimit':'limit']=j.limit??limit();
     },
-    draft:()=>data.draftId,state:()=>({data,query}),mode:()=>data.mode,dirty:()=>!!(data.items.length||data.edition||data.draftId||data.modeManual||data.manualTeam||data.strictTeam||data.feeFen!=null||data.harnessFen!=null||data.limit!==40||data.directLimit!==1||ai.custom(data.tuning))};
+    recommend,draft:()=>data.draftId,state:()=>({data,query}),mode:()=>data.mode,dirty:()=>!!(data.items.length||data.edition||data.draftId||data.modeManual||data.manualTeam||data.strictTeam||data.feeFen!=null||data.harnessFen!=null||data.limit!==40||data.directLimit!==1||ai.custom(data.tuning))};
 }

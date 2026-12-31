@@ -1,7 +1,7 @@
 'use strict';
 // The renderer gets a structured plain-text view of one selected file.
 // No active content, file URLs, paths supplied by the model or live embeds.
-function fileReader({pick,modal,epoch,save,refreshFiles}){
+function fileReader({pick,modal,epoch,save,refreshFiles,showingBudget}){
   let ticket=0;
   const states={intact:'本机文件与验收原稿一致',changed:'本机文件有修改，原稿已保留',damaged:'文件已损坏或无法读取。可以另存验收原稿',missing:'文件已移动或缺失。仍可另存原稿',unsafe:'无法核实本机路径，仅显示已保存原稿'};
   const pager=(page,pages)=>pages<2?'':'<div class="buttons file-nav">'+button('team-viewPage','上一页','','slim',page-1,page===0)+
@@ -45,11 +45,13 @@ function fileReader({pick,modal,epoch,save,refreshFiles}){
     if(!impact)return detail;
     return detail+'<section class="impact-note"><b>哪些内容可能需要同步</b>'+
       (impact.why?'<p>'+esc(impact.why)+'</p>':'')+
+      (impact.cells?.length?'<p>修改位置　'+esc(impact.cells.join('，'))+'　合计 '+esc(impact.totalCell)+'</p>':'')+
       (impact.totalLine?'<p><strong>'+esc(impact.totalLine)+'</strong></p>'+impact.lines.map(s=>'<p>'+esc(s)+'</p>').join('')+
         (impact.count>impact.lines.length?'<p>仅列前 '+impact.lines.length+' 行，合计已计入全部明细。</p>':''):'')+
       (impact.warning?'<p class="caution">'+esc(impact.warning)+'</p>':'')+
       (impact.documents.length?'<p>请对照以下验收原稿检查金额、单价和人均费用。手改的文件请另行核对。</p>':'')+
       impact.documents.map(doc=>'<div class="impact-excerpt"><strong>'+esc(doc.name)+'</strong>'+
+        (doc.pages?.length?'<p>验收原稿第 '+esc(doc.pages.join('、'))+' 页</p>':'')+
         (doc.hits.length?doc.hits.map(x=>'<p>原稿第 '+x.line+' 行　'+esc(x.text)+'</p>').join(''):'<p>没有可靠定位到旧金额。请检查摘要、分项和合计。</p>')+'</div>').join('')+
       (impact.digest?'<p><strong>新表使用系统原稿样式。</strong>只带入你改过的数量、单价，不保留手改的字体、颜色、列宽或批注。备注里写的数字不会自动更新，请核对。原文件和手改稿都保留，不改文稿，不调用 AI。</p>'+
         '<div id="calc-action" data-digest="'+esc(impact.digest)+'">'+button('team-viewCalc','另存复算草稿','archive','slim')+'</div>':'')+
@@ -71,12 +73,14 @@ function fileReader({pick,modal,epoch,save,refreshFiles}){
   async function act(key,value){
     const j=pick(),el=$('file-review');
     if(j?.stage!=='done')throw Error('请先选择已完成的项目。');
-    const direct=key==='team-viewFile';
+    const jump=key==='team-viewSource',changed=key==='team-viewChanged';
+    const direct=key==='team-viewFile'||jump||changed;
+    const [sourceIndex,sourcePage]=jump?String(value).split(':').map(Number):[];
     if(!direct&&(!el||el.dataset.id!==j.id||el.dataset.updated!==j.updated||!$('modal').open))throw Error('项目已变化，请重新打开文件。');
-    const index=direct?Number(value):Number(el.dataset.index);
-    const page=key==='team-viewPage'?Number(value):0;
+    const index=jump?sourceIndex:direct?Number(value):Number(el.dataset.index);
+    const page=jump?Math.max(0,sourcePage-1):key==='team-viewPage'?Number(value):0;
     const copy=direct?-1:Number($('file-copy')?.value??-1);
-    const mode=direct?'verified':key==='team-viewMode'?value:el.dataset.mode;
+    const mode=changed?'disk':direct?'verified':key==='team-viewMode'?value:el.dataset.mode;
     const fields={id:j.id,index,updated:j.updated,mode,copy};
     if(!direct&&$('file-prior'))fields.previous=Number($('file-prior').value);
     if(key==='team-viewCalc'){
@@ -94,9 +98,10 @@ function fileReader({pick,modal,epoch,save,refreshFiles}){
     }
     if(key==='team-viewFolder')return window.relay.team('browseFolder',fields);
     if(key==='team-viewSave'){$('modal').close();return save(j.id);}
-    const current=++ticket,stamp=epoch();
+    const current=++ticket,epochId=epoch();
+    if(showingBudget?.(j))fields.refreshBudget=true;
     const res=await window.relay.team('reviewFile',fields);
-    if(ticket!==current||stamp!==epoch()||j.id!==pick()?.id||j.updated!==pick()?.updated||(!direct&&(!$('modal').open||el!==$('file-review'))))return;
+    if(ticket!==current||epochId!==epoch()||j.id!==pick()?.id||j.updated!==pick()?.updated||(!direct&&(!$('modal').open||el!==$('file-review'))))return;
     if(res.status)refreshFiles(j,res.status);
     const option=(k,label)=>button('team-viewMode',label,'',mode===k?'primary slim':'slim',k);
     const parents=res.versions.length;
@@ -105,7 +110,7 @@ function fileReader({pick,modal,epoch,save,refreshFiles}){
       '</select></label>'+option('parent','重新比较')+'</div>'+
       (res.added.length?'<p>新增　'+res.added.map(esc).join('、')+'</p>':'')+(res.removed.length?'<p>上版有、本版未交付　'+res.removed.map(esc).join('、')+'</p>':''):'';
     const copies=res.copies.length?'<div class="review-controls"><label>要核对的本机位置<select id="file-copy"><option value="-1">最近保存</option>'+
-      res.copies.map((t,i)=>'<option value="'+i+'"'+(res.copy===i?' selected':'')+'>之前保存　'+esc(time(t,'long'))+'</option>').join('')+'</select></label>'+option('verified','检查这一份')+'</div>':'';
+      res.copies.map((t,i)=>'<option value="'+i+'"'+(res.copy===i?' selected':'')+'>之前保存　'+esc(stamp(t,'long'))+'</option>').join('')+'</select></label>'+option('verified','检查这一份')+'</div>':'';
     modal(res.name,'<div id="file-review" data-id="'+esc(j.id)+'" data-updated="'+esc(j.updated)+'" data-index="'+index+'" data-copy="'+res.copy+'" data-mode="'+esc(mode)+'">'+
       '<div class="buttons">'+option('verified','验收原稿')+(parents?option('parent','对比上一版'):'')+
       (['intact','changed'].includes(res.state)?option('disk','查看我的修改'):'')+'</div>'+

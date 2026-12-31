@@ -21,6 +21,10 @@ function createTeamBoard({modal,current,events,visible,sync,toast,problem,curren
   const links=()=>JSON.stringify([source().channels||{},source().busy||'',source().projects[0]?.updated]);
   const owner=()=>options?.leader;
   const reader=fileReader({pick,modal,epoch:()=>epoch,save:id=>act('team-saveCopy',id),
+    showingBudget(j){
+      const check=checksById.get(j.id);
+      return check?.updated===j.updated&&check.files.some(f=>f.budget);
+    },
     refreshFiles(j,status){
       if(pick()?.id!==j.id||pick().updated!==j.updated)return;
       checksById.set(j.id,{...status,updated:j.updated});
@@ -50,7 +54,12 @@ function createTeamBoard({modal,current,events,visible,sync,toast,problem,curren
     }else holder.replaceChildren(...next.childNodes);
     holder.scrollTop=scroll;$('body').scrollTop=top;
   }
-  const daily=createDailyBoard({modal,toast,problem,choice:()=>options,pick,source,show,sync,remember,epoch:()=>epoch,
+  function selectedFiles(input,state){
+    if(!requirements.formats?.length&&!requirements.names?.trim()&&!state.ignoredFiles?.length&&!state.items.length&&!state.edition)return;
+    const raw=DeliveryIntent.outputs(daily.carryText(input),state.items.map(f=>f.name));
+    return DeliveryIntent.choices(raw,requirements.names,state.ignoredFiles,requirements.formats).current;
+  }
+  const daily=createDailyBoard({modal,toast,problem,selectedFiles,choice:()=>options,pick,source,show,sync,remember,epoch:()=>epoch,
     render:()=>{
       const host=$('team-brief')?.closest('.team-create');
       if(!host)return;
@@ -243,7 +252,7 @@ function createTeamBoard({modal,current,events,visible,sync,toast,problem,curren
     },200);
   }
   function planDetails(text,names,raw,state){
-    const criteria=DeliveryIntent.adjusted(raw,state.ignoredFiles);
+    const criteria=DeliveryIntent.selected(raw,state.ignoredFiles,requirements.formats);
     if(names?.trim())criteria.names=DeliveryIntent.list(names);
     return ProjectChecklist.inspect(text,criteria,state.ignoredFiles);
   }
@@ -298,6 +307,33 @@ function createTeamBoard({modal,current,events,visible,sync,toast,problem,curren
     return '<div class="working-files"><div><b>交付清单</b>　'+esc(rows.map(r=>r.label).join('、'))+'</div>'+
       '<small>'+esc(message)+'</small>'+(missing.length?'<strong>尚未交齐　请对照上方缺失项核对。补交会再次调用 AI。</strong>':'')+'</div>';
   }
+  function formatBar(rows,items,manual){
+    const total=items.reduce((n,r)=>n+r.quantity,0);
+    const focus=rows.find(r=>!r.locked&&r.type===document.activeElement?.dataset.quick)||rows.find(r=>!r.locked);
+    return '<div class="choose-files" role="group" aria-label="选择需要交付的成品，左右键移动，空格勾选" title="按左右方向键切换，空格勾选"><b>想收到什么</b>'+
+      rows.map(({type,label,locked,count})=>'<label'+(locked?' class="fixed" title="已指定文件名，可在更多设置里更改"':'')+'>'+
+        '<input type="checkbox" id="quick-'+type+'" data-quick="'+type+'" tabindex="'+(focus?.type===type?0:-1)+'"'+(count?' checked':'')+(locked||busy?' disabled':'')+'>'+
+        '<span>'+esc(label)+(count>1?' × '+count:'')+'</span></label>').join('')+
+      '<small aria-live="polite">'+(total?'共 '+total+' 份':'按需求决定')+'</small></div>'+
+      (manual?'<small class="formats-hint">已指定文件名的格式请在「更多设置」修改。</small>':'');
+  }
+  function focusQuick(el){
+    if(!el)return;
+    for(const box of document.querySelectorAll('#quick-outputs [data-quick]'))box.tabIndex=box===el?0:-1;
+    el.focus({preventScroll:true});
+  }
+  function toggleFile(el){
+    if(busy)return;
+    remember();
+    const type=el.dataset.quick,state=daily.state().data;
+    const raw=DeliveryIntent.outputs(daily.carryText(brief),state.items.map(t=>t.name));
+    const {ignored,formats}=DeliveryIntent.toggle(raw,requirements.names,state.ignoredFiles,requirements.formats,type,el.checked);
+    if(formats.length)requirements.formats=formats;else delete requirements.formats;
+    if(ignored.length)state.ignoredFiles=ignored;else delete state.ignoredFiles;
+    if(daily.recommend($('team-brief')))showOptions();
+    previewRequest();
+    focusQuick($('quick-'+type));
+  }
   function previewRequest(){
     const box=$('output-preview');if(!box)return;
     const text=daily.carryText($('team-brief').value),names=$('team-names')?.value||'';
@@ -307,10 +343,24 @@ function createTeamBoard({modal,current,events,visible,sync,toast,problem,curren
     const office=DeliveryIntent.office(text,names,sources);
     const raw=DeliveryIntent.outputs(text,sources);
     const inferred=DeliveryIntent.items(raw,names).filter(v=>!v.fixed);
-    const items=DeliveryIntent.items(DeliveryIntent.adjusted(raw,state.ignoredFiles),names);
+    const {current:items,rows}=DeliveryIntent.choices(raw,names,state.ignoredFiles,requirements.formats);
+    const quick=$('quick-outputs');
+    const render=formatBar(rows,items,!!names.trim());
+    if(quick&&quick.renderedChoices!==render){
+      quick.innerHTML=render;quick.renderedChoices=render;
+      quick.onkeydown=e=>{
+        const items=[...quick.querySelectorAll('input:not(:disabled)')],index=items.indexOf(e.target);
+        if(index<0||e.altKey||e.ctrlKey||e.metaKey||e.shiftKey)return;
+        const pos={ArrowRight:index+1,ArrowLeft:index-1,Home:0,End:items.length-1}[e.key];
+        if(!Number.isInteger(pos))return;
+        e.preventDefault();focusQuick(items[(pos+items.length)%items.length]);
+      };
+    }
     const note=checklistNotice(planDetails(text,names,raw,state));
     const parts=[];
     if(office.choices.length)parts.push('需要确认格式　暂不能直接生成 '+office.choices.map(c=>c.label).join('、')+'。可改用'+[...new Set(office.choices.map(c=>c.desc))].join('和')+'。');
+    const target=DeliveryIntent.pageTarget(text);
+    if(target&&rows.find(r=>r.type==='pptx')?.count)parts.push(target.exact?'PPT 将核对含封面的实际页数。多份演示请分别确认。':'PPT 页数含封面，按内容自动排版，实际页数可能变化。');
     if(items.length)parts.push('将核对 '+items.reduce((n,v)=>n+v.quantity,0)+' 份成品　'+items.map(v=>v.label).join('、'));
     for(const change of DeliveryIntent.substitutions(state.substitutions))parts.push(change.text);
     const config=daily.config(options);
@@ -325,7 +375,7 @@ function createTeamBoard({modal,current,events,visible,sync,toast,problem,curren
     if(caution)parts.unshift(caution.message);
     if(!config.direct&&config.limit>0&&config.limit<7)parts.push('完整协作至少 7 轮。可以只生成分工计划，或调整上限。');
     box.classList.toggle('warning',rule.unknown||!!caution||!!office.choices.length||!!state.substitutions?.length||!config.direct&&config.limit<7);
-    if(state.ignoredFiles?.length)parts.push('已调整自动识别项，手动填写的交付要求仍有效。');
+    if(state.ignoredFiles?.length)parts.push('按勾选后的清单验收，手动填写的文件名仍有效。');
     box.hidden=!parts.length&&!inferred.length&&!sources.length&&!note;
     box.innerHTML=(sources.length?'<span>输入资料　'+esc(sources.join('、'))+'</span><br>':'')+esc(parts.join('　'))+
       (inferred.length?button('team-editFiles','调整交付项','settings','link'):'')+note;
@@ -337,7 +387,7 @@ function createTeamBoard({modal,current,events,visible,sync,toast,problem,curren
     if(!inferred.length)throw Error('没有自动识别的交付项。手动要求请在指定交付要求中核对。');
     const save=async onlyText=>{
       const ignored=inferred.filter((x,i)=>onlyText||!$('keep-auto-'+i)?.checked).map(x=>x.key);
-      if(!j){daily.state().data.ignoredFiles=ignored;previewRequest();return;}
+      if(!j){daily.state().data.ignoredFiles=ignored;if(daily.recommend($('team-brief')))showOptions();previewRequest();return;}
       const r=await window.relay.team('correctOutput',{id:j.id,updated:j.updated,ignoredFiles:ignored});
       if(r?.id===j.id){last='';await sync();update();toast('已用本轮内容重新核对，没有发起新请求。');}
     };
@@ -494,7 +544,7 @@ function createTeamBoard({modal,current,events,visible,sync,toast,problem,curren
     const state=daily.state().data;
     const check=planDetails(text,requirements.names||'',DeliveryIntent.outputs(text,state.items.map(f=>f.name)),state);
     if(check.questions.length){fillBrief(check);return true;}
-    if(!requirements.tableMode&&!agreed.separate&&DeliveryIntent.askBudget(daily.carryText(brief),names,state.items.map(t=>t.name),state.ignoredFiles)){
+    if(!requirements.tableMode&&!agreed.separate&&DeliveryIntent.askBudget(daily.carryText(brief),names,state.items.map(t=>t.name),state.ignoredFiles,requirements.formats)){
       promptChoice('这些预算需要相加吗？',
         '<p>交通和餐费都要支付时，选「共同计入」。多套方案只采用一套，选「互为备选」。另有汇总表，选「一总多明细」。</p>'+
         '<p>只逐表核对时，程序不会把各表相加判断是否超出总预算。</p>',
@@ -584,9 +634,10 @@ function createTeamBoard({modal,current,events,visible,sync,toast,problem,curren
     return '<section class="panel team-create'+(home?' composer':'')+'"><div class="between"><div class="intro-line">'+
       (home?'<h1>替我完成一个需求</h1>':'<h2>替我完成一个需求</h2>')+'<small class="key-note">Ctrl + N 写需求</small>'+
       '</div>'+
-      (home?'<div class="buttons">'+button('try-project','用示例试试','play','try-offline')+button('new','发给指定的 AI','right','link')+'</div>':'')+'</div>'+daily.bar(brief)+
+      (home?'<div class="buttons">'+button('new','发给指定的 AI','right','link')+'</div>':'')+'</div>'+
+      (home?'<div class="first-example">'+button('try-project','免登录体验一次','play','try-offline')+'<span>看读书会如何补回漏算的两席，拿到入场通知和人数表。<small>本机预设示例，不发需求，不用 AI 额度。</small></span></div>':'')+daily.bar(brief)+
       '<div class="brief-frame"><textarea rows="3" maxlength="10000" id="team-brief" aria-label="项目需求" aria-keyshortcuts="Control+N" aria-describedby="team-estimate" placeholder="例如，帮我安排读书会的座位，做一份入场通知和人数表。">'+esc(brief)+'</textarea></div><div id="role-prompt" class="role-prompt" role="status" hidden></div><div id="chosen-materials" hidden></div>'+
-      '<div id="team-options"></div>'+daily.helpers()+'<div id="project-more" hidden>'+daily.advanced()+
+      '<div id="quick-outputs"></div><div id="team-options"></div>'+daily.helpers()+'<div id="project-more" hidden>'+daily.advanced()+
       '<small>上限只用于此项目。调低轮数可能让协作提前暂停。</small>'+
       '<details class="crew-extra requirements"'+(Object.values(requirements).some(Boolean)?' open':'')+'><summary>指定交付要求（可选）</summary>'+
       '<p>只填需要的项目。'+(daily.mode()==='direct'?'程序检查文件和指定的数字。':'程序会先核对，再由 AI 检查内容。')+'可交付 Word（.docx）、可编辑 PowerPoint（.pptx）、Excel（.xlsx）、PDF、CSV、网页和文本。请自行确认文风与资料真实性。</p>'+
@@ -769,12 +820,17 @@ function createTeamBoard({modal,current,events,visible,sync,toast,problem,curren
   function attention(j,inactive){
     const check=fileState(j),errors=j.checks?.errors||[],notes=j.checks?.notes||[];
     const changed=check?.files?.filter(f=>f.status!=='intact')||[];
-    const reasons=[...changed.map(f=>f.name+({missing:' 已移动或缺失',damaged:' 已损坏或无法读取，请另存原稿',changed:' 已被修改',unsafe:' 目前无法核实'}[f.status]||' 需要核实')),...errors,...notes];
+    const missing=errors.filter(t=>/缺少指定文件|缺少.*（\.|只收到/.test(t));
+    const priority=missing.map(t=>t.replace('缺少可编辑 PowerPoint 演示文稿（.pptx）','缺少 PPT（PowerPoint · .pptx）').replace('缺少Word 文档（.docx）','缺少 Word（.docx）').replace('缺少Excel 表格（.xlsx）','缺少 Excel（.xlsx）').replace('缺少网页（.html）','缺少 HTML（.html）'));
+    const reasons=[...priority,...changed.map(f=>f.name+({missing:' 已移动或缺失',damaged:' 已损坏或无法读取，请另存原稿',changed:' 已被修改',unsafe:' 目前无法核实'}[f.status]||' 需要核实')),...errors,...notes];
     if(!reasons.length||!['done','paused','failed','waiting'].includes(j.stage))return '';
     const canEdit=localRemedy(j);
     const verb=errors.length?'交付条件未满足 · 需修正':changed.length?'本机文件有变化':j.saved?'文件已保存':'尚未保存';
     return '<aside class="result-alert" role="status"><b>'+esc(verb)+(errors.length?'':' · 还有 '+reasons.length+' 项请确认')+'</b>'+
-      '<p>'+esc(reasons[0])+'</p>'+(canEdit?continueButton(j,false,inactive)+button('team-editFiles','识别有误 · 本机重检','settings','slim',j.id):'')+
+      '<p>'+esc(priority.length?priority.join('、'):reasons[0])+'</p>'+
+      (missing.length?'<p>'+esc(j.usage?.needed?'请 AI 补交还需至少 '+j.usage.needed+' 轮，确认后才会继续。':'请 AI 补交会使用新一轮额度。')+
+        (canEdit?' 识别有误可在本机修改清单后重检，不调用 AI。':'')+'</p>':'')+
+      (canEdit?continueButton(j,false,inactive)+button('team-editFiles','识别有误 · 本机重检','settings','slim',j.id):'')+
       (changed.length?button('team-viewFile','查看有变化的文件','files','slim',j.result.files.indexOf(changed[0].name)):
         notes.length||errors.length?button('team-risks','查看全部核对结果','shield','slim',j.id):'')+
       '<small>'+esc(j.checks?.ok?'本机核对已完成':'本机核对待修正')+' · '+esc(j.mode==='direct'?'未另请 AI 复核':j.contentPassed?'AI 已复核':'等待 AI 复核')+' · 事实内容由你确认</small></aside>';
@@ -832,7 +888,7 @@ function createTeamBoard({modal,current,events,visible,sync,toast,problem,curren
       j.usage?.shortages?.some(r=>r.driver==='dsh')&&
       ['DeepSeek Harness · Flash','DeepSeek Harness · V4 Pro'].includes(j.recent?.findLast(t=>t.driver==='dsh'&&t.model)?.model);
     const reviewer=j.reviewer||j.leader;
-    const which=direct?'直接做 · 只在本机检查文件':reviewer===j.leader?'负责人分轮检查':label(reviewer)+' 单独复核';
+    const which=TeamGuide.reviewed(j);
     return '<section class="panel team-current">'+daily.modelBar(j,!done&&!ended&&!held&&!j.contentPassed&&j.stage!=='exporting',busy)+attention(j,inactive)+progressCard(j)+workingList(j)+formatNotice(j)+projectMoney(j)+'<div class="between"><div class="row">'+badge(j)+'<b>'+esc(label(j.leader))+' 负责</b>'+
       '<small>第 '+esc(j.editionNo||1)+' 版 · '+esc(which)+'</small></div><small>'+time(j.updated)+' 更新</small></div>'+
       (j.assignment&&!j.usage?.editable?'<p class="roles-confirmed">约定分工　'+esc(WorkIntent.caption(j.assignment))+'</p>':'')+
@@ -852,7 +908,7 @@ function createTeamBoard({modal,current,events,visible,sync,toast,problem,curren
       (held&&j.review?.changes?'<p>总验收意见　'+esc(j.review.changes)+'</p>':'')+
       daily.budget(j)+TeamGuide.usage(j,busy,source().channels)+
       (j.passes?revisions(j.root,'root'):'')+
-      (j.changes?.length?'<details class="crew-extra" data-open="changes" open><summary>要求已更新 '+j.changes.length+' 次</summary>'+
+      (j.changes?.length?'<details class="crew-extra" data-open="changes"'+(done?'':' open')+'><summary>要求已更新 '+j.changes.length+' 次</summary>'+
         j.changes.map(x=>'<p><b>'+esc(x.author)+' · 影响第 '+esc(x.affects.join('、'))+' 项</b><br>'+esc(x.text)+'</p>').join('')+'</details>':'')+
       (!done&&!ended&&j.root&&j.stage!=='exporting'&&!j.contentPassed?button('change','调整整个项目的要求','note','link',j.root):'')+'</section>'+
       (ended?'':TeamGuide.result(j,fileState(j),busy))+daily.references(j)+
@@ -918,6 +974,7 @@ function createTeamBoard({modal,current,events,visible,sync,toast,problem,curren
     $('body').scrollTop=scroll;
   }
   function change(el){
+    if(el.dataset.quick){toggleFile(el);return;}
     if(daily.change(el)){
       if(el.id==='strict-team'){showOptions();$('strict-team')?.focus({preventScroll:true});}
       return;
@@ -1160,7 +1217,20 @@ function createTeamBoard({modal,current,events,visible,sync,toast,problem,curren
     setTimeout(()=>{if(mark===epoch&&currentPage()==='team'&&visible())update();},0);
   });
   function typed(el){
-    if(daily.typed(el)&&el.id==='team-brief')showOptions();
+    // Replacing a brief must not silently carry a previous opt-out.
+    // Keep controls when appending context or filling missing information.
+    if(el.id==='team-brief'&&brief.trim()&&el.value!==brief&&!el.value.includes(brief.trim())){
+      const prev=brief.trim(),next=el.value.trim();
+      let left=0,right=0;
+      while(left<Math.min(prev.length,next.length)&&prev[left]===next[left])left++;
+      while(right<Math.min(prev.length,next.length)-left&&prev.at(-1-right)===next.at(-1-right))right++;
+      if(!next||(left+right)<Math.min(prev.length,next.length)*.75){
+        const state=daily.state().data;
+        delete state.ignoredFiles;delete requirements.formats;
+      }
+    }
+    if(['team-brief','team-names'].includes(el.id))remember();
+    if(daily.typed(el)&&['team-brief','team-names'].includes(el.id))showOptions();
     if(['team-brief','team-names','project-limit'].includes(el.id))previewRequest();
   }
   function closePatch(){

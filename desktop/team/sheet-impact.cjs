@@ -46,6 +46,17 @@ function locations(job,old,rows){
   // Match CNY amounts with context, not unrelated participant or time counts.
   return job.product.files.filter(x=>/\.(docx|pptx|pdf|md|txt)$/i.test(x.name)).map(f=>{
     const hits=[];
+    let pages=[];
+    if(/\.pptx$/i.test(f.name)){
+      try{
+        pages=require('./powerpoint.cjs').layout(f.text).flatMap((p,i)=>{
+          const cells=[p.title,...p.blocks.flatMap(b=>b.type==='table'?b.rows.flat():[b.value])];
+          const found=cells.some(value=>[...String(value).normalize('NFKC').matchAll(/(?:¥\s*)?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d\d?)?\s*元?/g)]
+            .some(m=>targets.has(fen(m[0]))&&(/[¥元]/.test(m[0])||String(value).trim()===m[0].trim()||/金额|合计|预算/.test(value))));
+          return found?[i+1]:[];
+        }).slice(0,6);
+      }catch{/* Older layouts may have no exact page reference. */}
+    }
     for(const [i,line] of f.text.split(/\r?\n/).entries()){
       const normal=line.normalize('NFKC');
       for(const m of normal.matchAll(/(?:¥\s*)?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d\d?)?\s*元?/g)){
@@ -56,7 +67,7 @@ function locations(job,old,rows){
       }
       if(hits.length===4)break;
     }
-    return {name:f.name,hits};
+    return {name:f.name,hits,...(pages.length?{pages}:{})};
   });
 }
 function analyze(job,file,other,report,hasChanges){
@@ -86,7 +97,8 @@ function analyze(job,file,other,report,hasChanges){
     total+=now;next[q]=row[q];next[u]=row[u];next[a]=decimal(now);
     if(Number(original[q])!==Number(row[q])||fen(original[u])!==fen(row[u])){
       const cell=column(a)+(i+2),cached=fen(row[a]);
-      changes.push({cell,was,now,delta:now-was,cached,
+      const edited=[...(Number(original[q])!==Number(row[q])?[column(q)+(i+2)]:[]),...(fen(original[u])!==fen(row[u])?[column(u)+(i+2)]:[])];
+      changes.push({cell,edited,was,now,delta:now-was,cached,
         line:cell+'　'+row[q]+' × '+row[u]+' 元，行金额 '+money(was)+' → '+money(now)+'（'+signed(now-was)+'）'+(cached!==now?'，文件显示值还没同步':'')});
     }else if(fen(row[a])!==now&&row[a]!=='（公式未计算）'){
       return manual('还有其他行金额与数量、单价不一致，请手动核对。');
@@ -99,6 +111,7 @@ function analyze(job,file,other,report,hasChanges){
   const warning=many?'仅复算这一张表。请自行核对其他表与项目总额。':cap&&total>cap.value?'超过'+(cap.hard?'上限':'目标')+' '+money(total-cap.value)+'，请核对。':'';
   const text=csv(output),result={sum,total,delta,warning,documents:locations(job,sum,changes),
     totalLine:'本表合计 '+money(sum)+' → '+money(total)+'（'+signed(delta)+'）'+(fen(values[t+1][a])!==total?'，文件显示值还没同步':''),
+    cells:changes.slice(0,16).map(c=>c.edited.join('、')+' → '+c.cell),totalCell:column(a)+(t+2),
     lines:changes.slice(0,16).map(c=>c.line),count:changes.length};
   if(text.length>48000)return {...result,why:'副本超出可安全另存的范围，请手动修改。'};
   result.digest=other.sha256;

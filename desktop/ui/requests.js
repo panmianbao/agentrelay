@@ -148,6 +148,43 @@ const DeliveryIntent=(()=>{
   }
   const outputs=parser.outputs;
   const countNames=(names,t)=>names.filter(n=>n.toLowerCase().endsWith('.'+t)).length;
+  function pageTarget(text){
+    const t=String(text||'').normalize('NFKC').replace(/[ \t]/g,'');
+    const matches=[...t.matchAll(/(?:PPTX?|PowerPoint|幻灯片|演示(?:文)?稿)([^，。；,;\n\d]{0,11})(\d{1,2})页(?!以内|左右|以下|以上|内|起|[到至~-]\d)|(?:^|[^\d])([^，。；,;\n\d]{0,9})(\d{1,2})页的?(?:PPTX?|PowerPoint|幻灯片|演示(?:文)?稿)/gi)];
+    const last=matches.at(-1);
+    if(!last||/至少|至多|不超|最多|不少|第|大约|不必|不要|原有|参考|已有|读取|约|可达/.test(last[1]||last[3]||''))return;
+    return {pages:Number(last[2]||last[4]),exact:/严格|恰好|刚好|必须|固定|正好|精确|限定为|只能是/.test(last[0])};
+  }
+  const quickFormats={docx:'Word',pptx:'PPT',xlsx:'Excel',pdf:'PDF',html:'HTML'};
+  function additions(values=[]){
+    if(!Array.isArray(values)||values.length>Object.keys(quickFormats).length||
+       values.some(v=>typeof v!=='string'||!Object.hasOwn(quickFormats,v)))throw Error('请重新选择交付格式。');
+    return unique(values);
+  }
+  function selected(auto,ignored,formats){
+    const result=adjusted(auto,ignored);
+    // A quick selection is a minimum, never an additional copy.
+    return {...result,types:unique([...result.types,...additions(formats)])};
+  }
+  const itemType=k=>k.startsWith('type:')?k.slice(5):k.split('.').at(-1).toLowerCase();
+  function choices(raw,manual,ignored,formats){
+    const fixed=list(manual||''),current=items(selected(raw,ignored,formats),manual);
+    const rows=Object.entries(quickFormats).map(([type,label])=>{
+      const matches=current.filter(r=>itemType(r.key)===type);
+      return {type,label,locked:countNames(fixed,type)>0,count:matches.reduce((n,x)=>n+x.quantity,0)};
+    });
+    return {current,rows};
+  }
+  function toggle(raw,manual,ignored=[],formats=[],type,on){
+    if(!Object.hasOwn(quickFormats,type)||countNames(list(manual||''),type))return {ignored,formats};
+    const inferred=items(raw,manual).filter(r=>!r.fixed).map(r=>r.key);
+    const group=inferred.filter(k=>itemType(k)===type);
+    const pinned=additions(formats).filter(t=>t!==type);
+    const optOut=ignored.filter(k=>inferred.includes(k)&&!group.includes(k));
+    if(!on)optOut.push(...group);
+    else if(!group.length)pinned.push(type);
+    return {ignored:unique(optOut),formats:pinned};
+  }
   function adjusted(auto,ignored=[]){
     if(!Array.isArray(ignored)||ignored.length>48||ignored.some(x=>typeof x!=='string'||x.length>130))throw Error('交付设置有变化，请重新确认。');
     const names=auto.names.filter(n=>!ignored.includes('name:'+n));
@@ -217,17 +254,17 @@ const DeliveryIntent=(()=>{
         !/不(?:要|用|应|必|能)?(?:共同|一起|合并|相加)|不能相加|不计入/.test(text))kinds.push('joint');
     return kinds;
   }
-  function askBudget(text,names=[],sources=[],ignored=[]){
+  function askBudget(text,names=[],sources=[],ignored=[],formats=[]){
     const data=names.filter(n=>/\.(xlsx|csv|tsv|json)$/i.test(n));
     const expense=/预算|金额|经费|报价|报销|花费|餐费|车费|费用|开支|餐饮|吃喝|餐食|伙食|交通|住宿|场地费|材料费|成本|支出/;
     const named=data.filter(n=>expense.test(n.replace(/^.*\//,'')));
     if(!expense.test(text)&&!named.length||moneyModes(text).length===1)return false;
     if(named.length>=2)return true;
     if(/(?:两|多|[2-9二三四五六七八九十])(?:份|张|套|个)(?:独立的?)?(?:预算|报价|金额|费用|开支|成本|支出)表|分别(?:出|做|列出|提供|制作|生成)(?:一张|一份)?(?:报价|预算|金额|费用)表/.test(text))return true;
-    const auto=adjusted(outputs(text,sources),ignored);
+    const auto=selected(outputs(text,sources),ignored,formats);
     const count=['xlsx','csv','tsv','json'].reduce((n,k)=>n+(auto.types.includes(k)?(auto.counts[k]||1):0),0);
     return count>1&&/预算|经费|报价|费用|支出|成本/.test(text)&&!/(?:名单|报名|花名册|人员表|座位|分组表)/.test(text);
   }
-  return {office,substitutions,outputs,items,revise,list,adjusted,inferred,rounds,roundWarning,spending,feeGuard,overlaps,groupKey,moneyModes,askBudget};
+  return {office,substitutions,outputs,items,revise,list,adjusted,inferred,pageTarget,choices,toggle,quickFormats,selected,additions,rounds,roundWarning,spending,feeGuard,overlaps,groupKey,moneyModes,askBudget};
 })();
 if(typeof module!=='undefined')module.exports=DeliveryIntent;
